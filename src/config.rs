@@ -613,6 +613,14 @@ fn test_base_dir() -> Option<PathBuf> {
     None
 }
 
+pub fn uses_default_paths() -> bool {
+    test_base_dir().is_none()
+        && BASE_DIR.get().is_none()
+        && CONFIG_FILE.get().is_none()
+        && STATE_FILE.get().is_none()
+        && LIBRARY_DIR.get().is_none()
+}
+
 pub fn config_dir() -> PathBuf {
     user_dir(".config", dirs::config_dir())
 }

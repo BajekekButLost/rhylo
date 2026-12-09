@@ -5,6 +5,7 @@ mod config;
 mod ipc;
 mod library;
 mod lyrics;
+mod migrate;
 mod now_playing;
 mod overrides;
 mod player;
@@ -104,6 +105,7 @@ async fn main() -> Result<()> {
         }
     }
     setup_base(&args.global);
+    let imported = migrate::from_lyrminal();
     if let Some(command) = args.command {
         unsafe {
             libc::signal(libc::SIGPIPE, libc::SIG_DFL);
@@ -141,6 +143,9 @@ async fn main() -> Result<()> {
     let server = ipc::serve(config::socket_path(), ipc_tx);
     let mut app = App::new(cfg, config_stamp, caps, player_tx, msg_tx);
     app.maybe_onboard(fresh);
+    if let Some(notice) = imported.notice() {
+        app.notify(notice);
+    }
     app.enable_update_checks();
     let mut gfx = Graphics::default();
     let mut backdrop = term::Backdrop::default();
