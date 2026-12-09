@@ -704,7 +704,7 @@ impl App {
                 };
                 match result {
                     Ok(path) => {
-                        self.notify(format!("Lyrminal v{} is installed · restart Lyrminal or press U", release.version));
+                        self.notify(format!("Rhylo v{} is installed · restart Rhylo or press U", release.version));
                         self.update = UpdateStatus::Installed { release, path };
                     }
                     Err(e) => {
@@ -1193,18 +1193,18 @@ impl App {
                 let version = release.version.clone();
                 self.update = UpdateStatus::Available(release);
                 if installable && self.cfg.updates.auto_install {
-                    self.notify(format!("Installing Lyrminal v{version}"));
+                    self.notify(format!("Installing Rhylo v{version}"));
                     self.install_update();
                 } else if installable {
-                    self.notify(format!("Lyrminal v{version} is available · U to update"));
+                    self.notify(format!("Rhylo v{version} is available · U to update"));
                 } else {
-                    self.notify(format!("Lyrminal v{version} is available, but there is no prebuilt binary for this system"));
+                    self.notify(format!("Rhylo v{version} is available, but there is no prebuilt binary for this system"));
                 }
             }
             Ok(None) => {
                 self.update = UpdateStatus::UpToDate;
                 if manual {
-                    self.notify(format!("Lyrminal v{} is up to date", update::CURRENT));
+                    self.notify(format!("Rhylo v{} is up to date", update::CURRENT));
                 }
             }
             Err(e) => {
@@ -2332,10 +2332,10 @@ mod tests {
         let mut app = app();
         app.on_player(snapshot());
         let wide = screen(&mut app, 160, 40);
-        assert!(wide[0].starts_with("╭ Welcome to Lyrminal"));
+        assert!(wide[0].starts_with("╭ Welcome to Rhylo"));
         assert!(wide.iter().any(|l| l.contains("✓ Following Test Player")));
         let narrow = screen(&mut app, 80, 40);
-        assert!(narrow[0].starts_with("╭ Welcome to Lyrminal"));
+        assert!(narrow[0].starts_with("╭ Welcome to Rhylo"));
         assert!(narrow[17].starts_with("╰"));
 
         press(&mut app, KeyCode::Enter);
@@ -2377,7 +2377,7 @@ mod tests {
         assert_eq!(app.guide.as_ref().unwrap().selected, 0);
         let looks = screen(&mut app, 160, 40);
         assert!(looks.iter().any(|l| l.contains("Tip: the Spicy Lyrics preset")));
-        assert!(looks.iter().any(|l| l.contains("› Preset") && l.contains("‹ Lyrminal ›")));
+        assert!(looks.iter().any(|l| l.contains("› Preset") && l.contains("‹ Rhylo ›")));
         assert!(looks.iter().any(|l| l[l.char_indices().nth(60).unwrap().0..].contains("first line")));
 
         press(&mut app, KeyCode::Char('?'));
@@ -2409,7 +2409,7 @@ mod tests {
         assert!(shown.iter().any(|l| l.contains("Library location")));
         assert!(shown.iter().any(|l| l.contains("Tab complete")));
 
-        let dir = std::env::temp_dir().join(format!("lyrminal-tour-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-tour-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("syncs-folder")).unwrap();
         app.guide.as_mut().unwrap().editing = Some(format!("{}/syncs-f", dir.display()));
         press(&mut app, KeyCode::Tab);
@@ -2427,11 +2427,11 @@ mod tests {
         let release = Release {
             version: "9.9.9".into(),
             tag: "v9.9.9".into(),
-            url: "https://github.com/BajekekButLost/lyrminal/releases/tag/v9.9.9".into(),
+            url: "https://github.com/BajekekButLost/rhylo/releases/tag/v9.9.9".into(),
             summary: "Big one.".into(),
             asset: Some(update::Asset {
-                name: "lyrminal-v9.9.9-x86_64-linux".into(),
-                url: "https://example.com/lyrminal".into(),
+                name: "rhylo-v9.9.9-x86_64-linux".into(),
+                url: "https://example.com/rhylo".into(),
                 size: 10,
             }),
         };
@@ -2452,7 +2452,7 @@ mod tests {
         app.update = UpdateStatus::Downloading { release, done: 0, total: 10 };
         app.on_msg(AppMsg::UpdateProgress { done: 5, total: 10 });
         assert!(screen(&mut app, 160, 40).iter().any(|l| l.contains("downloading 50%")));
-        let path = std::path::PathBuf::from("/tmp/lyrminal-new");
+        let path = std::path::PathBuf::from("/tmp/rhylo-new");
         app.on_msg(AppMsg::UpdateInstalled(Ok(path.clone())));
         assert!(matches!(app.update, UpdateStatus::Installed { .. }));
         press(&mut app, KeyCode::Enter);
@@ -2462,7 +2462,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_late_song_length_keeps_the_track_settings() {
-        let state = std::env::temp_dir().join(format!("lyrminal-state-test-{}.json", std::process::id()));
+        let state = std::env::temp_dir().join(format!("rhylo-state-test-{}.json", std::process::id()));
         crate::config::set_state_file(state);
         let with_length = |length: Option<f64>| {
             let PlayerEvent::Active(Some(mut s)) = snapshot() else { unreachable!() };
@@ -2493,7 +2493,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_slow_library_pick_keeps_lyrics_chosen_after_it_started() {
-        let state = std::env::temp_dir().join(format!("lyrminal-state-test-{}.json", std::process::id()));
+        let state = std::env::temp_dir().join(format!("rhylo-state-test-{}.json", std::process::id()));
         crate::config::set_state_file(state.clone());
         let mut app = app();
         app.guide = None;

@@ -232,7 +232,7 @@ async fn add_temporary(source: Source, pasted: Option<String>, format: Option<Fo
         Ok(v) => {
             println!("Showing temporary lyrics for “{}” until the song changes", v["title"].as_str().unwrap_or(""));
             if let Some(w) = v["warning"].as_str() {
-                eprintln!("lyrminal: {w}");
+                eprintln!("rhylo: {w}");
             }
             0
         }
@@ -267,7 +267,7 @@ async fn add(args: AddArgs) -> i32 {
     let summary = lib.get(&id).map(|e| e.summary()).unwrap_or_default();
     println!("Saved {} as {} ({summary})", describe(&track), &id[..SHORT_ID.min(id.len())]);
     if let Some(w) = warning {
-        eprintln!("lyrminal: {w}");
+        eprintln!("rhylo: {w}");
     }
     super::library_changed(LibraryChange {
         added: vec![key],
@@ -334,7 +334,7 @@ fn list(args: ListArgs) -> i32 {
 pub fn find_in(entries: &[Entry], id: &str) -> Result<Entry, String> {
     let want = id.trim().to_lowercase();
     if want.is_empty() {
-        return Err("give the id of a sync (see lyrminal library list)".into());
+        return Err("give the id of a sync (see rhylo library list)".into());
     }
     if let Some(e) = entries.iter().find(|e| e.id == want) {
         return Ok(e.clone());
@@ -473,7 +473,7 @@ async fn update(args: UpdateArgs) -> i32 {
         }
         Some(e) => {
             eprintln!(
-                "lyrminal: saved the change as a new sync ({}), but could not remove the old one ({}): {e}",
+                "rhylo: saved the change as a new sync ({}), but could not remove the old one ({}): {e}",
                 &saved.id[..SHORT_ID],
                 &old.id[..SHORT_ID]
             );

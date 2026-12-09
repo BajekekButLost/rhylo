@@ -461,16 +461,16 @@ impl Default for CacheConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
     SpicyLyrics,
-    Lyrminal,
+    Rhylo,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 2] = [Preset::SpicyLyrics, Preset::Lyrminal];
+    pub const ALL: [Preset; 2] = [Preset::SpicyLyrics, Preset::Rhylo];
 
     pub fn label(self) -> &'static str {
         match self {
             Preset::SpicyLyrics => "Spicy Lyrics",
-            Preset::Lyrminal => "Lyrminal",
+            Preset::Rhylo => "Rhylo",
         }
     }
 
@@ -573,8 +573,8 @@ pub fn socket_path() -> PathBuf {
         return path.clone();
     }
     match (base_dir(), dirs::runtime_dir()) {
-        (None, Some(run)) => run.join("lyrminal.sock"),
-        _ => state_dir().join("lyrminal.sock"),
+        (None, Some(run)) => run.join("rhylo.sock"),
+        _ => state_dir().join("rhylo.sock"),
     }
 }
 
@@ -600,7 +600,7 @@ fn user_dir(base_rel: &str, system: Option<PathBuf>) -> PathBuf {
         Some(base) => base.join(base_rel),
         None => system.unwrap_or_else(|| PathBuf::from(".")),
     }
-    .join("lyrminal")
+    .join("rhylo")
 }
 
 pub fn config_dir() -> PathBuf {
@@ -638,7 +638,7 @@ pub fn create_temp_base_dir() -> Result<PathBuf> {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
         h.write_u32(std::process::id());
-        let dir = root.join(format!("lyrminal-{:012x}", h.finish() & 0xffff_ffff_ffff));
+        let dir = root.join(format!("rhylo-{:012x}", h.finish() & 0xffff_ffff_ffff));
         match fs::create_dir(&dir) {
             Ok(()) => return prepare_base_dir(&dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -706,19 +706,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_match_the_lyrminal_preset() {
-        assert_eq!(Preset::detect(&Config::default(), true), Some(Preset::Lyrminal));
+    fn defaults_match_the_rhylo_preset() {
+        assert_eq!(Preset::detect(&Config::default(), true), Some(Preset::Rhylo));
     }
 
     #[test]
     fn creates_missing_and_temporary_base_directories() {
-        let root = std::env::temp_dir().join(format!("lyrminal-base-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rhylo-base-test-{}", std::process::id()));
         let nested = root.join("a/b");
         let made = prepare_base_dir(&nested).unwrap();
         assert!(made.is_dir() && made.is_absolute());
         let temp = create_temp_base_dir().unwrap();
         assert!(temp.is_dir());
-        assert!(temp.file_name().unwrap().to_string_lossy().starts_with("lyrminal-"));
+        assert!(temp.file_name().unwrap().to_string_lossy().starts_with("rhylo-"));
         let other = create_temp_base_dir().unwrap();
         assert_ne!(temp, other);
         let _ = fs::remove_dir_all(&root);
@@ -731,7 +731,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.appearance.renderer = Renderer::Cell;
         assert_eq!(Preset::detect(&cfg, true), None);
-        assert_eq!(Preset::detect(&cfg, false), Some(Preset::Lyrminal));
+        assert_eq!(Preset::detect(&cfg, false), Some(Preset::Rhylo));
     }
 
     #[test]
@@ -784,7 +784,7 @@ mod tests {
         assert_eq!(cfg.sync.offset_ms, 120);
         cfg.appearance.style = VisualStyle::Bloom;
         assert_eq!(Preset::detect(&cfg, true), None);
-        Preset::Lyrminal.apply(&mut cfg);
-        assert_eq!(Preset::detect(&cfg, true), Some(Preset::Lyrminal));
+        Preset::Rhylo.apply(&mut cfg);
+        assert_eq!(Preset::detect(&cfg, true), Some(Preset::Rhylo));
     }
 }

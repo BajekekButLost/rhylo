@@ -260,14 +260,14 @@ pub async fn run(args: NowPlayingArgs) -> i32 {
             if args.strict
                 && let Some(reason) = empty_reason(&data)
             {
-                eprintln!("lyrminal: {reason}");
+                eprintln!("rhylo: {reason}");
                 return EMPTY_EXIT;
             }
             println!("{}", args.line(&data));
             0
         }
         Err(e) => {
-            eprintln!("lyrminal: {e}");
+            eprintln!("rhylo: {e}");
             1
         }
     }

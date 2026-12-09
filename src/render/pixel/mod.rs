@@ -1547,7 +1547,7 @@ mod tests {
                 renderer.render(&input, 1 + name.len(), screen, area, (10.0, 22.0));
             }
             println!("{name}: {:.1} ms/frame", started.elapsed().as_secs_f64() * 1000.0 / 30.0);
-            renderer.save_png(&format!("/tmp/lyrminal-{name}.png"));
+            renderer.save_png(&format!("/tmp/rhylo-{name}.png"));
         }
     }
 
@@ -1604,7 +1604,7 @@ mod tests {
                     out.put_pixel(x, i as u32 * chh, image::Rgba([255, 255, 255, 60]));
                 }
             }
-            out.save(format!("/tmp/lyrminal-strip-{name}.png")).unwrap();
+            out.save(format!("/tmp/rhylo-strip-{name}.png")).unwrap();
         }
     }
 }

@@ -582,7 +582,7 @@ fn draw_help(f: &mut Frame, theme: &Theme, pixel: bool, hits: &mut UiHits) {
         lines.push(Line::default());
     }
     lines.push(Line::from(Span::styled(
-        "Lyrminal is unofficial and not affiliated with Spicy Lyrics, lrc.red, Better Lyrics, lrcmux or LRCLIB.",
+        "Rhylo is unofficial and not affiliated with Spicy Lyrics, lrc.red, Better Lyrics, lrcmux or LRCLIB.",
         panel_ink(theme, bg, 0.45),
     )));
     f.render_widget(Paragraph::new(lines), inner);
@@ -699,7 +699,7 @@ fn draw_settings(f: &mut Frame, app: &App, hits: &mut UiHits) {
             settings::SettingsAction::ResetDefaults => "reset every setting and API key",
             settings::SettingsAction::PickPlayer => "pick a player",
             settings::SettingsAction::Onboarding => "start the welcome tour",
-            settings::SettingsAction::Update => "update Lyrminal",
+            settings::SettingsAction::Update => "update Rhylo",
         };
         format!("Press y or click it again to {what}, any other key to cancel.")
     } else if state.editing.is_some() && items.get(selected).is_some_and(|i| matches!(i.kind, Kind::Text { folder: true, .. })) {
@@ -904,7 +904,7 @@ fn library_desc(app: &App, d: &LibraryDialog, row: Option<LibRow>) -> String {
             Some(_) => "Add lyrics for the song that is playing from a file, the clipboard or a URL. Shortcut: i.".into(),
             None => "Nothing is playing, so there is no song to add lyrics to. Saved lyrics can still be removed below.".into(),
         },
-        Some(LibRow::Temporary) => "Yes: show the lyrics now without saving them; they are forgotten when the song changes or Lyrminal closes. No: save them in the local library for this song.".into(),
+        Some(LibRow::Temporary) => "Yes: show the lyrics now without saving them; they are forgotten when the song changes or Rhylo closes. No: save them in the local library for this song.".into(),
         Some(LibRow::Source) => "Where to load the lyrics from: a file on this computer, the system clipboard (or text pasted into this dialog with your terminal), or a web address.".into(),
         Some(LibRow::Location) if d.form.source == SourceKind::Url => "An http:// or https:// address that returns a lyrics file. Enter to edit.".into(),
         Some(LibRow::Location) if d.start_dir.is_some() => "Path to the lyrics file, starting in your default sync library location. Enter to edit, Tab completes while editing.".into(),
@@ -1361,7 +1361,7 @@ mod tests {
             player_tx,
             msg_tx,
         );
-        let dir = std::env::temp_dir().join(format!("lyrminal-draw-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-draw-test-{}", std::process::id()));
         app.library = crate::library::Library::new(dir.clone());
         let track = crate::player::TrackMeta {
             title: "Call Back".into(),
@@ -1436,10 +1436,10 @@ mod tests {
             player_tx,
             msg_tx,
         );
-        let dir = std::env::temp_dir().join(format!("lyrminal-e2e-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-e2e-{}", std::process::id()));
         app.library = crate::library::Library::new(dir.clone());
         let track = crate::player::TrackMeta {
-            title: "Lyrminal Test Song".into(),
+            title: "Rhylo Test Song".into(),
             artists: vec!["Nobody".into()],
             length: Some(30.0),
             ..Default::default()

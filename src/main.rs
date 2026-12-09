@@ -118,7 +118,7 @@ async fn main() -> Result<()> {
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("lyrminal: {e:#}");
+            eprintln!("rhylo: {e:#}");
             eprintln!("Fix or delete the file to start with defaults.");
             std::process::exit(1);
         }
@@ -160,13 +160,13 @@ async fn main() -> Result<()> {
     let _ = execute!(out, DisableBracketedPaste);
     ratatui::restore();
     if temp && let Some(dir) = config::base_dir() {
-        eprintln!("lyrminal: the temporary base directory is {}", dir.display());
+        eprintln!("rhylo: the temporary base directory is {}", dir.display());
     }
     if result.is_ok()
         && let Some(path) = app.restart_into.take()
     {
         let e = update::restart(&path);
-        eprintln!("lyrminal: could not start {}: {e}", path.display());
+        eprintln!("rhylo: could not start {}: {e}", path.display());
         std::process::exit(1);
     }
     result

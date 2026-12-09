@@ -11,10 +11,10 @@ use crate::config::Config;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "lyrminal",
+    name = "rhylo",
     version,
     about = "Synced lyrics in your terminal",
-    after_help = "Without a command, Lyrminal starts and shows the lyrics of the playing song.\nEverything else is configured inside the app (press Esc)."
+    after_help = "Without a command, Rhylo starts and shows the lyrics of the playing song.\nEverything else is configured inside the app (press Esc)."
 )]
 pub struct Cli {
     #[command(flatten)]
@@ -32,20 +32,20 @@ pub struct LaunchArgs {
         long = "set",
         value_name = "KEY=VALUE",
         allow_hyphen_values = true,
-        help = "Start with a setting changed just for this session, e.g. --set appearance.style=bloom (see lyrminal settings list); repeat it for more"
+        help = "Start with a setting changed just for this session, e.g. --set appearance.style=bloom (see rhylo settings list); repeat it for more"
     )]
     pub set: Vec<String>,
     #[arg(long, value_name = "cell|pixel", help = "Use this renderer for this session")]
     pub renderer: Option<String>,
     #[arg(long, value_name = "spring|bloom", help = "Use this animation style for this session")]
     pub style: Option<String>,
-    #[arg(long, value_name = "lyrminal|spicy-lyrics", help = "Use this look preset for this session")]
+    #[arg(long, value_name = "rhylo|spicy-lyrics", help = "Use this look preset for this session")]
     pub preset: Option<String>,
     #[arg(long, value_name = "NAME", value_parser = non_empty, help = "Only follow this player for this session: a process name, MPRIS bus name or player identity")]
     pub player: Option<String>,
     #[arg(long, value_name = "MS", allow_negative_numbers = true, help = "Use this global sync offset in milliseconds for this session; positive shows lines earlier")]
     pub offset: Option<i64>,
-    #[arg(long, help = "Keep Lyrminal read-only for this session: no play, pause, seek or skip")]
+    #[arg(long, help = "Keep Rhylo read-only for this session: no play, pause, seek or skip")]
     pub no_controls: bool,
 }
 
@@ -98,7 +98,7 @@ pub struct GlobalArgs {
         global = true,
         value_name = "DIR",
         value_parser = non_empty,
-        help = "Use DIR as the home folder for Lyrminal's files ($BASE/.config/lyrminal, $BASE/.cache/lyrminal, ...); created if missing"
+        help = "Use DIR as the home folder for Rhylo's files ($BASE/.config/rhylo, $BASE/.cache/rhylo, ...); created if missing"
     )]
     pub base_directory: Option<String>,
     #[arg(long, global = true, help = "Same as --base-directory, in a new randomly named temporary folder")]
@@ -117,13 +117,13 @@ pub struct GlobalArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    #[command(about = "Show where Lyrminal keeps its files")]
+    #[command(about = "Show where Rhylo keeps its files")]
     Paths(paths::PathsArgs),
     #[command(about = "Read and change the settings (everything except the lyrics providers)")]
     Settings(settings::SettingsArgs),
     #[command(about = "Order, turn on/off and configure the lyrics providers")]
     Providers(providers::ProvidersArgs),
-    #[command(about = "Show what the running Lyrminal is playing and where it is in the lyrics")]
+    #[command(about = "Show what the running Rhylo is playing and where it is in the lyrics")]
     NowPlaying(now_playing::NowPlayingArgs),
     #[command(about = "Add, list, change and remove the syncs in the local library")]
     Library(library::LibraryArgs),
@@ -140,7 +140,7 @@ pub fn non_empty(s: &str) -> Result<String, String> {
 }
 
 pub fn fail(msg: impl std::fmt::Display) -> ! {
-    eprintln!("lyrminal: {msg}");
+    eprintln!("rhylo: {msg}");
     std::process::exit(1);
 }
 
@@ -170,7 +170,7 @@ pub fn tell_app(request: &crate::ipc::Request) -> bool {
         Ok(_) => true,
         Err(e) => {
             if e != crate::ipc::NOT_RUNNING {
-                eprintln!("lyrminal: saved, but the running app could not take the change: {e}");
+                eprintln!("rhylo: saved, but the running app could not take the change: {e}");
             }
             false
         }

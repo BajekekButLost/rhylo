@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-pub const REPO: &str = "BajekekButLost/lyrminal";
+pub const REPO: &str = "BajekekButLost/rhylo";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub const CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
@@ -66,22 +66,22 @@ impl Status {
             }
         };
         match self {
-            Status::Idle => format!("You have Lyrminal v{CURRENT}. Enter looks for a newer release on GitHub."),
+            Status::Idle => format!("You have Rhylo v{CURRENT}. Enter looks for a newer release on GitHub."),
             Status::Checking => "Looking for a newer release on GitHub…".into(),
-            Status::UpToDate => format!("Lyrminal v{CURRENT} is the latest release. Enter checks again."),
+            Status::UpToDate => format!("Rhylo v{CURRENT} is the latest release. Enter checks again."),
             Status::Available(r) if r.asset.is_some() => format!(
-                "Lyrminal v{} is out (you have v{CURRENT}). Enter downloads it and replaces this copy. {}",
+                "Rhylo v{} is out (you have v{CURRENT}). Enter downloads it and replaces this copy. {}",
                 r.version,
                 notes(r)
             ),
             Status::Available(r) => format!(
-                "Lyrminal v{} is out, but there is no prebuilt binary for this system. Rerun install.sh with --from-source to build it. {}",
+                "Rhylo v{} is out, but there is no prebuilt binary for this system. Rerun install.sh with --from-source to build it. {}",
                 r.version,
                 notes(r)
             ),
-            Status::Downloading { release, .. } => format!("Downloading Lyrminal v{}…", release.version),
+            Status::Downloading { release, .. } => format!("Downloading Rhylo v{}…", release.version),
             Status::Installed { release, path } => format!(
-                "Lyrminal v{} is installed at {}. Enter restarts into it now, or it starts the next time you open Lyrminal.",
+                "Rhylo v{} is installed at {}. Enter restarts into it now, or it starts the next time you open Rhylo.",
                 release.version,
                 path.display()
             ),
@@ -127,7 +127,7 @@ pub fn target() -> Option<&'static str> {
 }
 
 pub fn asset_name(tag: &str, target: &str) -> String {
-    format!("lyrminal-{tag}-{target}")
+    format!("rhylo-{tag}-{target}")
 }
 
 #[derive(Deserialize)]
@@ -288,7 +288,7 @@ where
 
 pub fn replace(dest: &Path, data: &[u8], version: &str) -> Result<(), String> {
     let dir = dest.parent().ok_or("the binary has no folder")?;
-    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("lyrminal");
+    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("rhylo");
     let tmp = dir.join(format!(".{name}.update-{}", std::process::id()));
     let result = write_and_swap(&tmp, dest, data, version);
     if result.is_err() {
@@ -301,14 +301,14 @@ fn write_and_swap(tmp: &Path, dest: &Path, data: &[u8], version: &str) -> Result
     let dir = dest.parent().unwrap_or(Path::new("."));
     std::fs::write(tmp, data).map_err(|e| match e.kind() {
         std::io::ErrorKind::PermissionDenied => {
-            format!("no permission to write to {}, update with the tool that installed Lyrminal", dir.display())
+            format!("no permission to write to {}, update with the tool that installed Rhylo", dir.display())
         }
         _ => format!("could not write to {} ({e})", dir.display()),
     })?;
     set_executable(tmp)?;
     let out = run_version(tmp).map_err(|e| format!("the downloaded binary does not run ({e})"))?;
     let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let want = format!("lyrminal {version}");
+    let want = format!("rhylo {version}");
     if got != want {
         return Err(format!("the downloaded binary reports “{got}”, expected “{want}”"));
     }
@@ -381,7 +381,7 @@ fn built_executable(messages: &str) -> Option<PathBuf> {
     messages
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "lyrminal")
+        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "rhylo")
         .filter(|m| m["target"]["kind"].as_array().is_some_and(|k| k.iter().any(|v| v == "bin")))
         .filter_map(|m| m["executable"].as_str().map(PathBuf::from))
         .next_back()
@@ -405,7 +405,7 @@ impl BuildDir {
             let mut h = std::collections::hash_map::RandomState::new().build_hasher();
             h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
             h.write_u32(std::process::id());
-            let dir = root.join(format!("lyrminal-build-{:016x}", h.finish()));
+            let dir = root.join(format!("rhylo-build-{:016x}", h.finish()));
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
             builder.mode(0o700);
@@ -496,17 +496,17 @@ mod tests {
     fn reads_a_github_release() {
         let json = r###"{
             "tag_name": "v1.0.1",
-            "html_url": "https://github.com/BajekekButLost/lyrminal/releases/tag/v1.0.1",
-            "body": "## Notes\n\nLyrminal 1.0.1: updates from inside\nthe app.\n\n## Features\n\n- stuff",
+            "html_url": "https://github.com/BajekekButLost/rhylo/releases/tag/v1.0.1",
+            "body": "## Notes\n\nRhylo 1.0.1: updates from inside\nthe app.\n\n## Features\n\n- stuff",
             "assets": [
-                {"name": "lyrminal-v1.0.1-aarch64-linux", "browser_download_url": "https://example.com/arm", "size": 5},
-                {"name": "lyrminal-v1.0.1-x86_64-linux", "browser_download_url": "https://example.com/x86", "size": 7}
+                {"name": "rhylo-v1.0.1-aarch64-linux", "browser_download_url": "https://example.com/arm", "size": 5},
+                {"name": "rhylo-v1.0.1-x86_64-linux", "browser_download_url": "https://example.com/x86", "size": 7}
             ]
         }"###;
         let gh: GhRelease = serde_json::from_str(json).unwrap();
         let r = release_from(gh, Some("x86_64-linux")).unwrap();
         assert_eq!(r.version, "1.0.1");
-        assert_eq!(r.summary, "Lyrminal 1.0.1: updates from inside the app.");
+        assert_eq!(r.summary, "Rhylo 1.0.1: updates from inside the app.");
         assert_eq!(r.asset.as_ref().map(|a| (a.url.as_str(), a.size)), Some(("https://example.com/x86", 7)));
         let gh: GhRelease = serde_json::from_str(json).unwrap();
         assert!(release_from(gh, Some("riscv64-linux")).unwrap().asset.is_none());
@@ -516,11 +516,11 @@ mod tests {
 
     #[test]
     fn spots_development_builds() {
-        assert!(is_dev_build(Path::new("/home/me/lyrminal/target/release/lyrminal")));
-        assert!(is_dev_build(Path::new("/home/me/lyrminal/target/debug/lyrminal")));
-        assert!(is_dev_build(Path::new("/home/me/lyrminal/target/debug/deps/lyrminal-1234")));
-        assert!(!is_dev_build(Path::new("/home/me/.local/bin/lyrminal")));
-        assert!(!is_dev_build(Path::new("/opt/release/lyrminal")));
+        assert!(is_dev_build(Path::new("/home/me/rhylo/target/release/rhylo")));
+        assert!(is_dev_build(Path::new("/home/me/rhylo/target/debug/rhylo")));
+        assert!(is_dev_build(Path::new("/home/me/rhylo/target/debug/deps/rhylo-1234")));
+        assert!(!is_dev_build(Path::new("/home/me/.local/bin/rhylo")));
+        assert!(!is_dev_build(Path::new("/opt/release/rhylo")));
     }
 
     #[tokio::test]
@@ -538,9 +538,9 @@ mod tests {
         let mut seen = 0;
         let data = download(&client, &asset, |done, _| seen = done).await.unwrap();
         assert_eq!(seen, data.len() as u64);
-        let dir = std::env::temp_dir().join(format!("lyrminal-live-update-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-live-update-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let dest = dir.join("lyrminal");
+        let dest = dir.join("rhylo");
         std::fs::write(&dest, "old").unwrap();
         replace(&dest, &data, "1.0.0").unwrap();
         assert_eq!(std::fs::metadata(&dest).unwrap().len(), data.len() as u64);
@@ -552,13 +552,13 @@ mod tests {
         let messages = [
             r#"{"reason":"compiler-artifact","target":{"kind":["lib"],"name":"serde"},"executable":null}"#,
             "not json",
-            r#"{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"lyrminal"},"executable":"/b/target/x86_64-unknown-linux-musl/release/lyrminal"}"#,
+            r#"{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"rhylo"},"executable":"/b/target/x86_64-unknown-linux-musl/release/rhylo"}"#,
             r#"{"reason":"build-finished","success":true}"#,
         ]
         .join("\n");
         assert_eq!(
             built_executable(&messages),
-            Some(PathBuf::from("/b/target/x86_64-unknown-linux-musl/release/lyrminal"))
+            Some(PathBuf::from("/b/target/x86_64-unknown-linux-musl/release/rhylo"))
         );
         assert_eq!(built_executable(r#"{"reason":"build-finished","success":false}"#), None);
     }
@@ -578,14 +578,14 @@ mod tests {
 
     #[test]
     fn swaps_in_a_verified_binary() {
-        let dir = std::env::temp_dir().join(format!("lyrminal-update-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-update-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let dest = dir.join("lyrminal");
+        let dest = dir.join("rhylo");
         std::fs::write(&dest, "old").unwrap();
-        let good = b"#!/bin/sh\necho 'lyrminal 9.9.9'\n";
-        let bad = b"#!/bin/sh\necho 'lyrminal 0.0.1'\n";
+        let good = b"#!/bin/sh\necho 'rhylo 9.9.9'\n";
+        let bad = b"#!/bin/sh\necho 'rhylo 0.0.1'\n";
         let err = replace(&dest, bad, "9.9.9").unwrap_err();
-        assert!(err.contains("expected “lyrminal 9.9.9”"), "{err}");
+        assert!(err.contains("expected “rhylo 9.9.9”"), "{err}");
         assert_eq!(std::fs::read(&dest).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         replace(&dest, good, "9.9.9").unwrap();

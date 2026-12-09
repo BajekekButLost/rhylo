@@ -574,7 +574,7 @@ mod tests {
 
     #[test]
     fn imports_start_in_the_default_folder() {
-        let dir = std::env::temp_dir().join(format!("lyrminal-start-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-start-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("song.lrc"), "").unwrap();
         let start = format!("{}/", dir.display());
@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn completes_paths() {
-        let dir = std::env::temp_dir().join(format!("lyrminal-complete-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-complete-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("songs")).unwrap();
         std::fs::write(dir.join("song-one.lrc"), "").unwrap();
         std::fs::write(dir.join("song-two.lrc"), "").unwrap();

@@ -9,8 +9,8 @@ use crate::config::{
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
 
-pub const PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: real fonts with depth blur in the pixel renderer, an album-coloured gradient, syllables that grow on their own and a page that glides as one. Lyrminal is the default look.";
-pub const CELL_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics brings the Spicy Lyrics look to text: an album-coloured gradient, glowing words and a page that glides as one. Lyrminal is the default look.";
+pub const PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: real fonts with depth blur in the pixel renderer, an album-coloured gradient, syllables that grow on their own and a page that glides as one. Rhylo is the default look.";
+pub const CELL_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics brings the Spicy Lyrics look to text: an album-coloured gradient, glowing words and a page that glides as one. Rhylo is the default look.";
 
 const PIXEL_ONLY: [&str; 7] = [
     "Renderer",
@@ -33,7 +33,7 @@ pub enum SettingsAction {
 
 pub const UPDATES_SECTION: &str = "Updates";
 pub const PRESET_KEY: &str = "appearance.preset";
-pub const UPDATE_LABEL: &str = "Lyrminal update";
+pub const UPDATE_LABEL: &str = "Rhylo update";
 
 pub enum Kind {
     Toggle {
@@ -198,7 +198,7 @@ pub fn provider_page(id: &str) -> Vec<Item> {
             setting(
                 "providers.spicyLyrics.useOwnKey",
                 "Use your own key",
-                "Off: Spicy Lyrics works out of the box with Lyrminal's built-in key, shared by everyone. On: uses the API key below, with a rate limit of its own. Entering a key turns this on.",
+                "Off: Spicy Lyrics works out of the box with Rhylo's built-in key, shared by everyone. On: uses the API key below, with a rate limit of its own. Entering a key turns this on.",
                 Kind::Toggle {
                     get: |c| c.providers.spicy_lyrics.use_own_key,
                     set: |c, v| c.providers.spicy_lyrics.use_own_key = v,
@@ -941,7 +941,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "controls.enabled",
                     "Playback controls",
-                    "Let Lyrminal play, pause, seek and skip through the system media interface. Off keeps it read-only.",
+                    "Let Rhylo play, pause, seek and skip through the system media interface. Off keeps it read-only.",
                     Kind::Toggle {
                         get: |c| c.controls.enabled,
                         set: |c, v| c.controls.enabled = v,
@@ -1022,7 +1022,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "updates.check",
                     "Check for updates",
-                    "Look for a new release on GitHub when Lyrminal starts and every 12 hours while it runs. Nothing is downloaded unless you install it or turn on automatic installs.",
+                    "Look for a new release on GitHub when Rhylo starts and every 12 hours while it runs. Nothing is downloaded unless you install it or turn on automatic installs.",
                     Kind::Toggle {
                         get: |c| c.updates.check,
                         set: |c, v| c.updates.check = v,
@@ -1031,7 +1031,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "updates.autoInstall",
                     "Install updates automatically",
-                    "Download and install a new release as soon as it is found. It takes over the next time Lyrminal starts, or right away if you restart from here.",
+                    "Download and install a new release as soon as it is found. It takes over the next time Rhylo starts, or right away if you restart from here.",
                     Kind::Toggle {
                         get: |c| c.updates.auto_install,
                         set: |c, v| c.updates.auto_install = v,
@@ -1043,13 +1043,13 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
             title: "About",
             items: vec![
                 item(
-                    &format!("Lyrminal v{}", env!("CARGO_PKG_VERSION")),
+                    &format!("Rhylo v{}", env!("CARGO_PKG_VERSION")),
                     "A terminal lyrics viewer.",
                     Kind::Info,
                 ),
                 item(
                     "Unofficial",
-                    "Lyrminal is an unofficial app. It is not made, endorsed or supported by Spicy Lyrics, lrc.red, Better Lyrics (Unison), lrcmux or LRCLIB; it uses their public APIs.",
+                    "Rhylo is an unofficial app. It is not made, endorsed or supported by Spicy Lyrics, lrc.red, Better Lyrics (Unison), lrcmux or LRCLIB; it uses their public APIs.",
                     Kind::Info,
                 ),
                 item(
@@ -1061,7 +1061,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "general.liveReload",
                     "Live reload config",
-                    "Apply changes to the config file as soon as it is saved, for example from an editor. Off: edits are only read when Lyrminal starts or a lyrminal settings command tells it to reload.",
+                    "Apply changes to the config file as soon as it is saved, for example from an editor. Off: edits are only read when Rhylo starts or a rhylo settings command tells it to reload.",
                     Kind::Toggle {
                         get: |c| c.general.live_reload,
                         set: |c, v| c.general.live_reload = v,
@@ -1542,7 +1542,7 @@ mod tests {
 
     #[test]
     fn sets_the_default_library_folder_with_completion() {
-        let dir = std::env::temp_dir().join(format!("lyrminal-syncdir-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-syncdir-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("my-syncs")).unwrap();
         std::fs::write(dir.join("my-song.lrc"), "").unwrap();
         let mut cfg = Config::default();
@@ -1630,7 +1630,7 @@ mod tests {
         let mut cfg = Config::default();
         let mut st = SettingsState::new(true);
         st.section = sections(&cfg, true).iter().position(|s| s.title == "Appearance").unwrap();
-        assert_eq!(value_text(&cfg, &st.items(&cfg)[0].kind), "Lyrminal");
+        assert_eq!(value_text(&cfg, &st.items(&cfg)[0].kind), "Rhylo");
         let out = handle_key(&mut st, &mut cfg, key(KeyCode::Left, KeyModifiers::NONE));
         assert!(matches!(out, SettingsOutcome::Changed));
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::SpicyLyrics));

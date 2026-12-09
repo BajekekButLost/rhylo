@@ -48,7 +48,7 @@ fn shm_dir() -> PathBuf {
 }
 
 fn temp_path(seq: u64) -> PathBuf {
-    shm_dir().join(format!("lyrminal-tty-graphics-protocol-{}-{seq}.rgba", std::process::id()))
+    shm_dir().join(format!("rhylo-tty-graphics-protocol-{}-{seq}.rgba", std::process::id()))
 }
 
 pub fn forget_old_temp_files(seq: u64, keep: u64) {
@@ -84,7 +84,7 @@ pub fn delete_placements(out: &mut impl Write, id: u32) -> io::Result<()> {
 }
 
 pub fn cleanup_temp_files() {
-    let prefix = format!("lyrminal-tty-graphics-protocol-{}-", std::process::id());
+    let prefix = format!("rhylo-tty-graphics-protocol-{}-", std::process::id());
     if let Ok(entries) = std::fs::read_dir(shm_dir()) {
         for e in entries.flatten() {
             if e.file_name().to_string_lossy().starts_with(&prefix) {

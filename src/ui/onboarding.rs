@@ -175,7 +175,7 @@ impl Onboarding {
                     .find(|i| matches!(i.kind, Kind::Text { .. }))
                 {
                     key.label = "Spicy Lyrics API key".into();
-                    key.desc = "Optional. Spicy Lyrics already works with Lyrminal's built-in key. A secret key of your own from developers.spicylyrics.org → Dashboard → Applications gets a rate limit of its own, and entering it switches Spicy Lyrics over to it.".into();
+                    key.desc = "Optional. Spicy Lyrics already works with Rhylo's built-in key. A secret key of your own from developers.spicylyrics.org → Dashboard → Applications gets a rate limit of its own, and entering it switches Spicy Lyrics over to it.".into();
                     rows.push(Row::Setting(key));
                 }
                 rows.extend([Row::Next, Row::Back, Row::Skip]);
@@ -409,7 +409,7 @@ fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String
             if app.caps.multiplexed {
                 out.push((
                     Tone::Bad,
-                    "tmux or screen is hiding kitty graphics. Run Lyrminal straight in kitty, Ghostty or WezTerm for the pixel look.".into(),
+                    "tmux or screen is hiding kitty graphics. Run Rhylo straight in kitty, Ghostty or WezTerm for the pixel look.".into(),
                 ));
             } else if app.caps.kitty_graphics {
                 out.push((
@@ -514,13 +514,13 @@ fn intro(step: Step, app: &App, side: bool) -> String {
     let place = if side { "on the right" } else { "below" };
     let pixel = app.pixel_supported();
     match step {
-        Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Lyrminal draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),
+        Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Rhylo draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),
         Step::Customize if !pixel => format!("Try the looks while the song plays; the lyrics {place} change as you go. Everything is drawn with text, so your terminal's font shapes the look. ←→ changes the selected setting."),
-        Step::Done if !pixel => "You're ready. These keys are worth knowing, and ? lists every one. Open Lyrminal in kitty, Ghostty or WezTerm any time for album covers and real fonts.".into(),
-        Step::Player => "Lyrminal shows synced lyrics for whatever your music player is playing. It finds players through MPRIS, so open Spotify, spotifast, a browser or any other MPRIS player and it shows up here.".into(),
+        Step::Done if !pixel => "You're ready. These keys are worth knowing, and ? lists every one. Open Rhylo in kitty, Ghostty or WezTerm any time for album covers and real fonts.".into(),
+        Step::Player => "Rhylo shows synced lyrics for whatever your music player is playing. It finds players through MPRIS, so open Spotify, spotifast, a browser or any other MPRIS player and it shows up here.".into(),
         Step::Providers => "Lyrics come from the first provider in this list that has them. lrc.red, Better Lyrics, lrcmux and LRCLIB work without any setup.".into(),
-        Step::Library => "Lyrminal can also use sync files you keep yourself, such as LRC, TTML or SRT, from its local library. Do you store syncs for your songs?".into(),
-        Step::Song => format!("Play a song in {}. Lyrminal looks it up and the lyrics appear {place}.", player_name(app)),
+        Step::Library => "Rhylo can also use sync files you keep yourself, such as LRC, TTML or SRT, from its local library. Do you store syncs for your songs?".into(),
+        Step::Song => format!("Play a song in {}. Rhylo looks it up and the lyrics appear {place}.", player_name(app)),
         Step::Customize => format!("Try the main looks while the song plays; the lyrics {place} change as you go. ←→ changes the selected setting."),
         Step::Done => "You're ready. These keys are worth knowing, and ? lists every one.".into(),
     }
@@ -600,7 +600,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect, hits: &mut UiHits) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme.accent.to_color()).bg(bg.to_color()))
-        .title(Span::styled(" Welcome to Lyrminal ", strong(theme, bg)))
+        .title(Span::styled(" Welcome to Rhylo ", strong(theme, bg)))
         .title_bottom(Line::from(Span::styled(format!(" {} / {} ", index + 1, steps.len()), panel_ink(theme, bg, 0.5))).right_aligned())
         .style(style);
     let inner = block.inner(area);

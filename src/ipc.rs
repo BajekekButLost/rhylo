@@ -114,7 +114,7 @@ async fn handle(stream: UnixStream, tx: mpsc::UnboundedSender<Incoming>) {
                 if tx.send(Incoming { request, reply }).is_err() {
                     return;
                 }
-                rx.await.unwrap_or_else(|_| error("Lyrminal is shutting down"))
+                rx.await.unwrap_or_else(|_| error("Rhylo is shutting down"))
             }
             Err(e) => error(format!("bad request: {e}")),
         };
@@ -131,7 +131,7 @@ pub struct Client {
     write: OwnedWriteHalf,
 }
 
-pub const NOT_RUNNING: &str = "Lyrminal isn't running";
+pub const NOT_RUNNING: &str = "Rhylo isn't running";
 
 impl Client {
     pub async fn connect(path: &Path) -> Result<Self, String> {
@@ -153,11 +153,11 @@ impl Client {
             .await
             .map_err(|_| NOT_RUNNING.to_string())?
             .ok_or_else(|| NOT_RUNNING.to_string())?;
-        let v: Value = serde_json::from_str(&line).map_err(|e| format!("unexpected answer from Lyrminal ({e})"))?;
+        let v: Value = serde_json::from_str(&line).map_err(|e| format!("unexpected answer from Rhylo ({e})"))?;
         if v["ok"].as_bool() == Some(true) {
             Ok(v)
         } else {
-            Err(v["error"].as_str().unwrap_or("Lyrminal could not answer").to_string())
+            Err(v["error"].as_str().unwrap_or("Rhylo could not answer").to_string())
         }
     }
 }
@@ -176,12 +176,12 @@ pub fn call_blocking(request: &Request) -> Result<Value, String> {
     let mut line = String::new();
     std::io::BufReader::new(&stream)
         .read_line(&mut line)
-        .map_err(|_| "Lyrminal did not answer".to_string())?;
-    let v: Value = serde_json::from_str(&line).map_err(|e| format!("unexpected answer from Lyrminal ({e})"))?;
+        .map_err(|_| "Rhylo did not answer".to_string())?;
+    let v: Value = serde_json::from_str(&line).map_err(|e| format!("unexpected answer from Rhylo ({e})"))?;
     if v["ok"].as_bool() == Some(true) {
         Ok(v)
     } else {
-        Err(v["error"].as_str().unwrap_or("Lyrminal could not answer").to_string())
+        Err(v["error"].as_str().unwrap_or("Rhylo could not answer").to_string())
     }
 }
 
@@ -191,7 +191,7 @@ mod tests {
 
     #[tokio::test]
     async fn answers_requests_over_the_socket() {
-        let path = std::env::temp_dir().join(format!("lyrminal-ipc-{}.sock", std::process::id()));
+        let path = std::env::temp_dir().join(format!("rhylo-ipc-{}.sock", std::process::id()));
         let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
         let server = serve(path.clone(), tx).unwrap();
         tokio::spawn(async move {
@@ -213,13 +213,13 @@ mod tests {
 
     #[tokio::test]
     async fn leaves_files_that_are_not_sockets_alone() {
-        let path = std::env::temp_dir().join(format!("lyrminal-ipc-file-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("rhylo-ipc-file-{}", std::process::id()));
         std::fs::write(&path, "notes").unwrap();
         let (tx, _rx) = mpsc::unbounded_channel::<Incoming>();
         assert!(serve(path.clone(), tx).is_none());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "notes");
         let _ = std::fs::remove_file(&path);
-        let stale = std::env::temp_dir().join(format!("lyrminal-ipc-stale-{}.sock", std::process::id()));
+        let stale = std::env::temp_dir().join(format!("rhylo-ipc-stale-{}.sock", std::process::id()));
         drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
         assert!(stale.exists());
         let (tx, _rx) = mpsc::unbounded_channel::<Incoming>();

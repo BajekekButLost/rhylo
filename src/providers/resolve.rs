@@ -249,7 +249,7 @@ mod tests {
             prefer_synced,
             prioritize_local,
         };
-        let cache = Cache::new(std::env::temp_dir().join("lyrminal-resolve-test"), 1, false);
+        let cache = Cache::new(std::env::temp_dir().join("rhylo-resolve-test"), 1, false);
         let q = TrackQuery {
             title: "Song".into(),
             artists: vec!["Artist".into()],
@@ -260,7 +260,7 @@ mod tests {
 
     #[tokio::test]
     async fn forced_refresh_skips_retained_lyrics() {
-        let cache = Cache::new(std::env::temp_dir().join("lyrminal-resolve-test"), 1, false);
+        let cache = Cache::new(std::env::temp_dir().join("rhylo-resolve-test"), 1, false);
         for bypass in [false, true] {
             let m = mock("a", None);
             *m.retained.lock().unwrap() = Some(Lyrics {
