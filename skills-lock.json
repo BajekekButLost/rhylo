@@ -1,0 +1,110 @@
+{
+  "skills": {
+    "animate": {
+      "commit": "1251a9da920a3bb161f5210fa812c0d5e3405712",
+      "computedHash": "c622e29fa956aea703dc4e2b8726d9a017d438beb284a60bc3fdb2540c602102",
+      "skillPath": "skills/animate/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "animation-performance": {
+      "commit": "1251a9da920a3bb161f5210fa812c0d5e3405712",
+      "computedHash": "1ff92f577fc2b7781ed622fd4eb5e514c252cf5cb95c3661743cd127ee01290a",
+      "skillPath": "skills/animation-performance/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "animation-vocabulary": {
+      "commit": "1251a9da920a3bb161f5210fa812c0d5e3405712",
+      "computedHash": "e1d19134dc63dfb09379f7b42557b63b6123becdd36d15bae991d0b6ca5b2110",
+      "skillPath": "skills/animation-vocabulary/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "antislop": {
+      "commit": "aff9f88931fd0b168d4d350e6a94c17cd9682c7e",
+      "computedHash": "0954e5686b1bcfee5ac351c7475958351be448f30f40bac26a27ceebd0b0ca0d",
+      "skillPath": "skills/antislop/SKILL.md",
+      "source": "miqdadbadjuber/anti-slop",
+      "sourceType": "github"
+    },
+    "antislop-code": {
+      "commit": "aff9f88931fd0b168d4d350e6a94c17cd9682c7e",
+      "computedHash": "b5a101fe3c2aa4ebce2ceb4e435ef80272b3b70cc6be647a6aa31fe02452102e",
+      "skillPath": "skills/antislop-code/SKILL.md",
+      "source": "miqdadbadjuber/anti-slop",
+      "sourceType": "github"
+    },
+    "antislop-copywriting": {
+      "commit": "aff9f88931fd0b168d4d350e6a94c17cd9682c7e",
+      "computedHash": "a962d0633adffc3dd03737c03c5d6ff0e4b77a13106752fd223849303130b0bd",
+      "skillPath": "skills/antislop-copywriting/SKILL.md",
+      "source": "miqdadbadjuber/anti-slop",
+      "sourceType": "github"
+    },
+    "antislop-human": {
+      "commit": "aff9f88931fd0b168d4d350e6a94c17cd9682c7e",
+      "computedHash": "c1fbde27080c576ca6cb3b9ed4d7b9bdfda1bbf159cf37060be8465650517f79",
+      "skillPath": "skills/antislop-human/SKILL.md",
+      "source": "miqdadbadjuber/anti-slop",
+      "sourceType": "github"
+    },
+    "antislop-layoutmobile": {
+      "commit": "aff9f88931fd0b168d4d350e6a94c17cd9682c7e",
+      "computedHash": "c3f54f8a065e9c371a9c5bb5076b41fc06bbeaeaca125f35459a4b8b17be34f2",
+      "skillPath": "skills/antislop-layoutmobile/SKILL.md",
+      "source": "miqdadbadjuber/anti-slop",
+      "sourceType": "github"
+    },
+    "antislop-ui": {
+      "commit": "aff9f88931fd0b168d4d350e6a94c17cd9682c7e",
+      "computedHash": "5f185bcc02f1c0b3948844db7666408ced48ea45cbed89e18b01e96faa4ba34d",
+      "skillPath": "skills/antislop-ui/SKILL.md",
+      "source": "miqdadbadjuber/anti-slop",
+      "sourceType": "github"
+    },
+    "apple-design": {
+      "commit": "1251a9da920a3bb161f5210fa812c0d5e3405712",
+      "computedHash": "163ba8b42c7d9d5ccb08674266d4727c9ec610b9d876c906b1f29ce5e0d933da",
+      "skillPath": "skills/apple-design/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "emil-design-eng": {
+      "commit": "1251a9da920a3bb161f5210fa812c0d5e3405712",
+      "computedHash": "e1b377ccde1d32743d1d3f7d8626629deb8055c9114d180c184697928cc66cc6",
+      "skillPath": "skills/emil-design-eng/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "find-animation-opportunities": {
+      "commit": "1251a9da920a3bb161f5210fa812c0d5e3405712",
+      "computedHash": "9ec1c8c622b2c3caf9bda1712440e25dd4f9bc6da1207db4fa80b784aa319186",
+      "skillPath": "skills/find-animation-opportunities/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "improve-animations": {
+      "commit": "1251a9da920a3bb161f5210fa812c0d5e3405712",
+      "computedHash": "5c33add82a79754bec0d7ee3376525e24e77b34575d5ae29d0c204f730356eab",
+      "skillPath": "skills/improve-animations/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "prototype": {
+      "commit": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
+      "computedHash": "3401d13909707b567ebffae8759651699929ab1a4a771b71a2de9730712c6361",
+      "skillPath": "skills/engineering/prototype/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "review-animations": {
+      "commit": "1251a9da920a3bb161f5210fa812c0d5e3405712",
+      "computedHash": "50f1de2394b88bb3433eca1e30da6866a4e310963d872a66af20ca77fd77f07d",
+      "skillPath": "skills/review-animations/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
