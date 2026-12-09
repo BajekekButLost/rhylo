@@ -313,6 +313,10 @@ impl Shell {
         let app = self.app();
         let track = app.track.is_some();
         let offset = track && app.track_offset_ms() != 0;
+        let shift = |label: &str, sign: i64| {
+            let steps = [50, 250].map(|ms| menu::button(&format!("{ms} ms"), Command::App(Action::Offset(sign * ms)), false, true));
+            menu::row(label, steps.into())
+        };
         let mut entries = vec![
             menu::entry("Choose a sync", Command::App(Action::Syncs)),
             menu::entry("Local library", Command::App(Action::Library)),
@@ -320,14 +324,39 @@ impl Shell {
             None,
         ];
         if track {
-            entries.push(menu::entry("Lyrics earlier by 50 ms", Command::App(Action::Offset(50))));
-            entries.push(menu::entry("Lyrics later by 50 ms", Command::App(Action::Offset(-50))));
+            entries.push(shift("Lyrics earlier", 1));
+            entries.push(shift("Lyrics later", -1));
             if offset {
                 entries.push(menu::entry("Reset this song's timing", Command::App(Action::OffsetReset)));
             }
             entries.push(menu::entry("Fetch lyrics again", Command::App(Action::Refetch)));
             entries.push(None);
         }
+        if let crate::app::LyricsState::Ready { prepared, .. } = &app.lyrics {
+            let lyrics = &prepared.lyrics;
+            let rise = app.cfg.appearance.style == crate::config::VisualStyle::Rise;
+            entries.push(menu::row("Lyric style", vec![
+                menu::button("Rise", Command::App(Action::ToggleStyle), rise, false),
+                menu::button("Flow", Command::App(Action::ToggleStyle), !rise, false),
+            ]));
+            let toggle = |on: bool, what: &str, action: Action| menu::entry(&format!("{} {what}", if on { "Hide" } else { "Show" }), Command::App(action));
+            if lyrics.has_translation() {
+                entries.push(toggle(app.cfg.lyrics.translation, "translation", Action::ToggleTranslation));
+            }
+            if lyrics.has_romanization() {
+                entries.push(toggle(app.cfg.lyrics.romanization, "romanization", Action::ToggleRomanization));
+            }
+            if lyrics.lines.iter().any(|l| !l.background.is_empty()) {
+                entries.push(toggle(app.cfg.lyrics.background_vocals, "background vocals", Action::ToggleBackgroundVocals));
+            }
+        }
+        if track {
+            entries.push(menu::entry(if app.cfg.appearance.show_header { "Hide track info" } else { "Show track info" }, Command::App(Action::ToggleHeader)));
+        }
+        if app.follow.manual {
+            entries.push(menu::entry("Follow the song", Command::App(Action::Follow)));
+        }
+        entries.push(None);
         if line.is_some() {
             entries.push(menu::entry("Copy lyric line", Command::CopyLine));
         }
@@ -337,6 +366,7 @@ impl Shell {
         entries.push(None);
         entries.push(menu::entry(if fullscreen { "Exit fullscreen" } else { "Fullscreen" }, Command::Fullscreen));
         entries.push(menu::entry("Settings", Command::App(Action::Settings)));
+        entries.push(menu::entry("Quit Rhylo", Command::App(Action::Quit)));
         self.ui.menu = Some(menu::Menu::new(at, entries));
         self.app().dirty = true;
     }
@@ -403,6 +433,16 @@ impl Shell {
                     self.close_menu();
                     if let Some(c) = command {
                         self.run_command(c);
+                    }
+                }
+                Some(Hit::MenuButton(i, j)) => {
+                    let button = self.ui.menu.as_ref().and_then(|m| m.button(i, j)).map(|b| (b.command, b.keep_open));
+                    if let Some((command, keep_open)) = button {
+                        if !keep_open {
+                            self.close_menu();
+                        }
+                        self.run_command(command);
+                        self.app().dirty = true;
                     }
                 }
                 Some(Hit::MenuArea) => {}

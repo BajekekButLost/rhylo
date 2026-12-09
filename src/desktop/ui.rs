@@ -46,6 +46,7 @@ pub enum Hit {
     RowKey(usize, crossterm::event::KeyCode),
     GuideKey(usize, crossterm::event::KeyCode),
     Menu(usize),
+    MenuButton(usize, usize),
     MenuArea,
 }
 

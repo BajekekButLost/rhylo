@@ -6,6 +6,9 @@ use crate::ui::keys::Action;
 const ITEM: f32 = 32.0;
 const SEPARATOR: f32 = 9.0;
 const PAD: f32 = 6.0;
+const BUTTON_H: f32 = 24.0;
+const BUTTON_GAP: f32 = 4.0;
+const BUTTON_TEXT: f32 = 12.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Command {
@@ -17,7 +20,15 @@ pub enum Command {
 
 pub struct Entry {
     pub label: String,
+    pub command: Option<Command>,
+    pub buttons: Vec<Button>,
+}
+
+pub struct Button {
+    pub label: String,
     pub command: Command,
+    pub current: bool,
+    pub keep_open: bool,
 }
 
 pub struct Menu {
@@ -41,15 +52,46 @@ impl Menu {
     }
 
     pub fn command(&self, i: usize) -> Option<Command> {
-        self.entries.get(i).and_then(|e| e.as_ref()).map(|e| e.command)
+        self.entries.get(i).and_then(|e| e.as_ref()).and_then(|e| e.command)
+    }
+
+    pub fn button(&self, i: usize, j: usize) -> Option<&Button> {
+        self.entries.get(i).and_then(|e| e.as_ref()).and_then(|e| e.buttons.get(j))
     }
 }
 
 pub fn entry(label: &str, command: Command) -> Option<Entry> {
     Some(Entry {
         label: label.to_string(),
-        command,
+        command: Some(command),
+        buttons: Vec::new(),
     })
+}
+
+pub fn row(label: &str, buttons: Vec<Button>) -> Option<Entry> {
+    Some(Entry {
+        label: label.to_string(),
+        command: None,
+        buttons,
+    })
+}
+
+pub fn button(label: &str, command: Command, current: bool, keep_open: bool) -> Button {
+    Button {
+        label: label.to_string(),
+        command,
+        current,
+        keep_open,
+    }
+}
+
+fn button_w(pen: &mut Pen, b: &Button) -> f32 {
+    pen.measure(&b.label, BUTTON_TEXT, 600) + 20.0 * pen.scale
+}
+
+fn buttons_w(pen: &mut Pen, e: &Entry) -> f32 {
+    let s = pen.scale;
+    e.buttons.iter().map(|b| button_w(pen, b) + BUTTON_GAP * s).sum::<f32>()
 }
 
 pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
@@ -64,7 +106,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
         .entries
         .iter()
         .flatten()
-        .map(|e| pen.measure(&e.label, 13.5, 500))
+        .map(|e| pen.measure(&e.label, 13.5, 500) + if e.buttons.is_empty() { 0.0 } else { buttons_w(pen, e) + 20.0 * s })
         .fold(0.0f32, f32::max)
         + 28.0 * s;
     let width = width.max(200.0 * s);
@@ -91,13 +133,33 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
         match e {
             Some(e) => {
                 let r = Rect::new(shown.x + PAD * s, cy, shown.w - PAD * 2.0 * s, ITEM * s);
-                let hot = if open { ui.hover("menu-item", i, r) } else { 0.0 };
-                if hot > 0.0 {
-                    pen.fill(r, ink.a(0.28 * hot * fade), 7.0 * s);
-                }
-                pen.label_mid(&e.label, r.x + 10.0 * s, r.y + r.h / 2.0, 13.5, 500, ink.t((0.86 + 0.14 * hot) * fade));
-                if open {
-                    ui.hits.push((r, Hit::Menu(i)));
+                let mid = r.y + r.h / 2.0;
+                if e.buttons.is_empty() {
+                    let hot = if open { ui.hover("menu-item", i, r) } else { 0.0 };
+                    if hot > 0.0 {
+                        pen.fill(r, ink.a(0.28 * hot * fade), 7.0 * s);
+                    }
+                    pen.label_mid(&e.label, r.x + 10.0 * s, mid, 13.5, 500, ink.t((0.86 + 0.14 * hot) * fade));
+                    if open {
+                        ui.hits.push((r, Hit::Menu(i)));
+                    }
+                } else {
+                    pen.label_mid(&e.label, r.x + 10.0 * s, mid, 13.5, 500, ink.t(0.86 * fade));
+                    let mut x = r.right() - 4.0 * s - buttons_w(pen, e) + BUTTON_GAP * s;
+                    for (j, b) in e.buttons.iter().enumerate() {
+                        let w = button_w(pen, b);
+                        let br = Rect::new(x, mid - BUTTON_H * s / 2.0, w, BUTTON_H * s);
+                        let hot = if open && !b.current { ui.hover("menu-button", i * 8 + j, br) } else { 0.0 };
+                        let down = if open && !b.current { ui.press("menu-button", i * 8 + j, br) } else { 0.0 };
+                        let fill = if b.current { ink.a(0.85 * fade) } else { ink.t((0.08 + 0.12 * hot) * fade) };
+                        pen.fill(br.scale_about_center(1.0 - 0.04 * down), fill, BUTTON_H * s / 2.0);
+                        let color = if b.current { [0.05, 0.05, 0.07, fade] } else { ink.t((0.78 + 0.2 * hot) * fade) };
+                        pen.label_mid_center(&b.label, br.x + br.w / 2.0, mid, BUTTON_TEXT, 600, color);
+                        if open && !b.current {
+                            ui.hits.push((br, Hit::MenuButton(i, j)));
+                        }
+                        x += w + BUTTON_GAP * s;
+                    }
                 }
                 cy += ITEM * s;
             }
