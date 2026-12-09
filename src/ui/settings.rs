@@ -567,7 +567,7 @@ fn desktop_sections() -> Vec<Section> {
                 setting(
                     "desktop.animationSpeed",
                     "Animation speed",
-                    "Speed of every transition: scrolling lines, words, panels and the background fade. Higher is faster.",
+                    "Speed of the interface animations: menus, dialogs, hovers and the background fade. The lyrics follow Settings → Scrolling. Higher is faster.",
                     Kind::Number {
                         min: 0.25,
                         max: 3.0,
