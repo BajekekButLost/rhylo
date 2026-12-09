@@ -37,6 +37,8 @@ pub struct SceneryUniform {
     pub frame: [f32; 4],
     pub look: [f32; 4],
     pub mode: [f32; 4],
+    pub seeds: [[f32; 4]; 3],
+    pub drift: [[f32; 4]; 2],
     pub now: [[f32; 4]; 6],
     pub before: [[f32; 4]; 6],
 }

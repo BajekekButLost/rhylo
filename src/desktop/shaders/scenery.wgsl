@@ -2,6 +2,8 @@ struct Scene {
     frame: vec4<f32>,
     look: vec4<f32>,
     mode: vec4<f32>,
+    seeds: array<vec4<f32>, 3>,
+    drift: array<vec4<f32>, 2>,
     now: array<vec4<f32>, 6>,
     before: array<vec4<f32>, 6>,
 }
@@ -28,7 +30,8 @@ fn hash(p: vec2<f32>) -> f32 {
     return fract(sin(h) * 24634.6345);
 }
 
-fn lattice(i: vec2<i32>) -> f32 {
+fn lattice(cell: vec2<i32>) -> f32 {
+    let i = cell & vec2<i32>(255);
     var h = bitcast<u32>(i.x) * 0x8da6b343u + bitcast<u32>(i.y) * 0xd8163841u;
     h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
     h = (h ^ (h >> 12u)) * 0x297a2d39u;
@@ -48,32 +51,21 @@ fn noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-fn fbm(p: vec2<f32>) -> f32 {
-    var v = 0.0;
-    var amp = 0.6;
-    var q = p;
-    for (var k = 0; k < 2; k = k + 1) {
-        v = v + amp * noise(q);
-        q = vec2<f32>(q.x * 1.71 - q.y * 0.53, q.x * 0.53 + q.y * 1.71) + vec2<f32>(3.1, 7.7);
-        amp = amp * 0.45;
-    }
-    return v;
+fn fbm(p: vec2<f32>, turned: vec2<f32>, offsets: vec4<f32>) -> f32 {
+    return 0.6 * noise(p + offsets.xy) + 0.27 * noise(turned + offsets.zw);
 }
 
-fn seed(k: i32, t: f32) -> vec2<f32> {
-    let fk = f32(k);
-    let a = 0.071 + 0.023 * fk;
-    let b = 0.053 + 0.019 * fk;
-    let home = vec2<f32>(fract(fk * 0.618 + 0.13), fract(fk * 0.382 + 0.71));
-    return home + vec2<f32>(0.34 * sin(t * a + fk * 1.9), 0.3 * cos(t * b + fk * 2.7 + 0.4));
+fn seed(k: i32) -> vec2<f32> {
+    let pair = s.seeds[k / 2];
+    return select(pair.xy, pair.zw, (k & 1) == 1);
 }
 
-fn field(p: vec2<f32>, t: f32, blend: f32) -> vec3<f32> {
+fn field(p: vec2<f32>, blend: f32) -> vec3<f32> {
     var acc = vec3<f32>(0.0);
     var total = 0.0;
     for (var k = 0; k < 6; k = k + 1) {
         let c = mix(s.before[k], s.now[k], blend);
-        let d = p - seed(k, t);
+        let d = p - seed(k);
         let w = (0.35 + c.a) / pow(dot(d, d) + 0.06, 1.6);
         acc = acc + c.rgb * w;
         total = total + w;
@@ -99,9 +91,11 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let blend = clamp(s.frame.w, 0.0, 1.0);
     let mode = s.mode.x;
     let p = vec2<f32>((o.uv.x - 0.5) * max(aspect, 1.0) + 0.5, (o.uv.y - 0.5) / min(aspect, 1.0) + 0.5);
-    let drift = vec2<f32>(fbm(p * 1.1 + vec2<f32>(t * 0.023, -t * 0.017)), fbm(p * 1.1 + vec2<f32>(5.3 - t * 0.019, 1.9 + t * 0.014)));
+    let base = p * 1.1;
+    let turned = vec2<f32>(base.x * 1.71 - base.y * 0.53, base.x * 0.53 + base.y * 1.71);
+    let drift = vec2<f32>(fbm(base, turned, s.drift[0]), fbm(base, turned, s.drift[1]));
     let q = p + (drift - vec2<f32>(0.5)) * 0.28;
-    let flow = field(q, t, blend);
+    let flow = field(q, blend);
     let tilt = smoothstep(0.0, 1.0, o.uv.y * 0.75 + o.uv.x * 0.25);
     let still = mix(mix(s.before[0].rgb, s.before[1].rgb, tilt), mix(s.now[0].rgb, s.now[1].rgb, tilt), blend);
     let solid = mix(s.before[0].rgb, s.now[0].rgb, blend);

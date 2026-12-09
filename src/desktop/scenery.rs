@@ -145,13 +145,41 @@ impl Scenery {
             Mode::Solid => 2.0,
         };
         SceneryUniform {
-            frame: [size.0 as f32, size.1 as f32, self.time as f32, ease(self.blend) as f32],
+            frame: [size.0 as f32, size.1 as f32, self.time.rem_euclid(LATTICE) as f32, ease(self.blend) as f32],
             look: [cfg.scenery_vibrance.clamp(0.0, 1.0), cfg.scenery_dim.clamp(0.0, 0.9), opacity, (self.pulse * self.pulse) as f32],
             mode: [mode, 0.0, 0.0, 0.0],
+            seeds: seeds(self.time),
+            drift: drift(self.time),
             now: self.now,
             before: self.before,
         }
     }
+}
+
+const LATTICE: f64 = 256.0;
+
+fn seeds(t: f64) -> [[f32; 4]; 3] {
+    let at = |k: usize| {
+        let fk = k as f64;
+        let (a, b) = (0.071 + 0.023 * fk, 0.053 + 0.019 * fk);
+        let home = ((fk * 0.618 + 0.13).fract(), (fk * 0.382 + 0.71).fract());
+        [(home.0 + 0.34 * (t * a + fk * 1.9).sin()) as f32, (home.1 + 0.3 * (t * b + fk * 2.7 + 0.4).cos()) as f32]
+    };
+    std::array::from_fn(|i| {
+        let (l, r) = (at(i * 2), at(i * 2 + 1));
+        [l[0], l[1], r[0], r[1]]
+    })
+}
+
+fn drift(t: f64) -> [[f32; 4]; 2] {
+    let octaves = |x: f64, y: f64| {
+        let (tx, ty) = (x * 1.71 - y * 0.53 + 3.1, x * 0.53 + y * 1.71 + 7.7);
+        [x, y, tx, ty].map(|v| v.rem_euclid(LATTICE) as f32)
+    };
+    [
+        octaves(t * 0.023, -t * 0.017),
+        octaves(5.3 - t * 0.019, 1.9 + t * 0.014),
+    ]
 }
 
 fn ease(t: f64) -> f64 {
