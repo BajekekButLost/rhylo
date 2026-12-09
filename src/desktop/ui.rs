@@ -407,7 +407,7 @@ impl Ui {
         }
         y += 18.0 * s;
         if app.cfg.appearance.show_progress {
-            self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx);
+            self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx, false);
             y += 44.0 * s;
         }
         self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), ink, false);
@@ -439,40 +439,55 @@ impl Ui {
         let bar_h = 54.0 * s;
         let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s, body.w - 48.0 * s, bar_h);
         let controls_w = 150.0 * s;
-        self.transport(pen, app, Rect::new(r.x, r.y + 2.0 * s, controls_w, bar_h - 4.0 * s), ink, true);
+        self.transport(pen, app, Rect::new(r.x, r.y, controls_w, bar_h), ink, true);
         if app.cfg.appearance.show_progress {
-            self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y + 10.0 * s, r.w - controls_w - 18.0 * s, 34.0 * s), ink, ctx);
+            self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y, r.w - controls_w - 18.0 * s, bar_h), ink, ctx, true);
         }
     }
 
-    fn progress(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
+    fn progress(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx, inline: bool) {
         let s = pen.scale;
         let len = app.track.as_ref().and_then(|t| t.length).unwrap_or(0.0);
         let pos = self.scrub.map(|f| f * len).unwrap_or_else(|| app.position(ctx.now));
         let frac = if len > 0.0 { (pos / len).clamp(0.0, 1.0) as f32 } else { 0.0 };
-        let track = Rect::new(r.x, r.y + 6.0 * s, r.w, 5.0 * s);
-        let zone = Rect::new(r.x - 6.0 * s, r.y - 4.0 * s, r.w + 12.0 * s, 24.0 * s);
+        let left = fmt_time(pos);
+        let right = if len > 0.0 { format!("-{}", fmt_time((len - pos).max(0.0))) } else { "--:--".into() };
+        let slot = if inline {
+            pen.measure(&left, 12.0, 600).max(pen.measure(&right, 12.0, 600)).max(pen.measure("-00:00", 12.0, 600)) + 14.0 * s
+        } else {
+            0.0
+        };
+        let track = if inline {
+            Rect::new(r.x + slot, r.y + r.h / 2.0 - 2.5 * s, r.w - slot * 2.0, 5.0 * s)
+        } else {
+            Rect::new(r.x, r.y + 6.0 * s, r.w, 5.0 * s)
+        };
+        let zone = Rect::new(track.x - 6.0 * s, track.y - 10.0 * s, track.w + 12.0 * s, 24.0 * s);
         let on = self.hovered(zone, ctx) || self.scrub.is_some();
         let hot = self.motion.hover(motion::key("progress", 0), on);
         let thick = (5.0 + 2.0 * hot) * s;
-        let track = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
-        pen.fill(track, ink.t(0.16), thick / 2.0);
-        pen.fill(Rect::new(track.x, track.y, track.w * frac, track.h), ink.t(0.88), thick / 2.0);
+        let bar = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
+        pen.fill(bar, ink.t(0.16), thick / 2.0);
+        pen.fill(Rect::new(bar.x, bar.y, bar.w * frac, bar.h), ink.t(0.88), thick / 2.0);
         if hot > 0.01 {
             let k = (8.0 + 6.0 * hot) * s;
-            pen.panel(Rect::new(track.x + track.w * frac - k / 2.0, track.y + thick / 2.0 - k / 2.0, k, k), &Panel {
+            pen.panel(Rect::new(bar.x + bar.w * frac - k / 2.0, bar.y + thick / 2.0 - k / 2.0, k, k), &Panel {
                 shadow: 10.0 * s * hot,
                 shadow_alpha: 0.4 * hot,
                 ..Panel::flat(ink.t(hot), k / 2.0)
             });
         }
-        let hit = Rect::new(r.x - 8.0 * s, r.y - 6.0 * s, r.w + 16.0 * s, 26.0 * s);
-        self.bar = Some(track);
+        let hit = Rect::new(track.x - 8.0 * s, track.y - 12.0 * s, track.w + 16.0 * s, 26.0 * s);
+        self.bar = Some(bar);
         self.hits.push((hit, Hit::Seek));
-        let left = fmt_time(pos);
-        let right = if len > 0.0 { format!("-{}", fmt_time((len - pos).max(0.0))) } else { "--:--".into() };
-        pen.label(&left, r.x, track.bottom() + 8.0 * s, 12.0, 600, ink.t(0.55));
-        pen.label_right(&right, r.right(), track.bottom() + 8.0 * s, 12.0, 600, ink.t(0.55));
+        if inline {
+            let cy = track.y + track.h / 2.0;
+            pen.label_mid_right(&left, track.x - 14.0 * s, cy, 12.0, 600, ink.t(0.55));
+            pen.label_mid_right(&right, r.right(), cy, 12.0, 600, ink.t(0.55));
+        } else {
+            pen.label(&left, r.x, track.bottom() + 8.0 * s, 12.0, 600, ink.t(0.55));
+            pen.label_right(&right, r.right(), track.bottom() + 8.0 * s, 12.0, 600, ink.t(0.55));
+        }
     }
 
     fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, compact: bool) {
