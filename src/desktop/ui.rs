@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use super::icons::Icon;
 use super::lyrics::{self, LyricsView};
 use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, rgba, with_alpha};
 use super::renderer::Frame;
@@ -23,6 +24,7 @@ pub enum Hit {
     Link(String),
     Drag,
     Modal,
+    Close,
     GuideArea,
 }
 
@@ -84,6 +86,7 @@ pub struct Ui {
     pub hits: Vec<(Rect, Hit)>,
     pub scrub: Option<f64>,
     pub hover: Option<Hit>,
+    pub cursor: Option<(f32, f32)>,
     toast: Spring,
     toast_text: String,
     pub modal: Spring,
@@ -102,6 +105,7 @@ impl Default for Ui {
             hits: Vec::new(),
             scrub: None,
             hover: None,
+            cursor: None,
             toast: Spring::new(0.0, 2.4, 0.78),
             toast_text: String::new(),
             modal: Spring::new(0.0, 2.6, 0.82),
@@ -131,6 +135,7 @@ impl Ui {
 
     pub fn build(&mut self, app: &mut App, text: &mut Text, frame: &mut Frame, ctx: &Ctx) -> Built {
         self.hits.clear();
+        self.cursor = ctx.cursor;
         self.bar = None;
         self.guide_rect = None;
         self.modal_rect = None;
@@ -310,8 +315,7 @@ impl Ui {
                 fill: [ink.accent.r * 0.35, ink.accent.g * 0.35, ink.accent.b * 0.35, 0.55],
                 ..ink.panel(r.w * 0.06, pen.scale)
             });
-            let note = r.w * 0.22;
-            pen.label_center("♪", r.x + r.w / 2.0, r.y + r.h / 2.0 - note * 0.7, note / pen.scale, 500, ink.t(0.5));
+            pen.icon(Icon::MUSIC, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.3 / pen.scale, ink.t(0.5));
         }
     }
 
@@ -438,27 +442,15 @@ impl Ui {
                 shadow_alpha: 0.3,
                 ..Panel::flat(fill, b.w / 2.0)
             });
-            let icon = if main { with_alpha(rgba(Rgb::new(0.06, 0.06, 0.08), 1.0), 0.92) } else { ink.t(0.9) };
-            let k = b.w * 0.34;
-            let c = (b.x + b.w / 2.0, b.y + b.h / 2.0);
-            match action {
-                Action::PlayPause if playing => {
-                    let bw = k * 0.32;
-                    pen.fill(Rect::new(c.0 - k * 0.42, c.1 - k / 2.0, bw, k), icon, bw * 0.3);
-                    pen.fill(Rect::new(c.0 + k * 0.42 - bw, c.1 - k / 2.0, bw, k), icon, bw * 0.3);
-                }
-                Action::PlayPause => pen.triangle(Rect::new(c.0 - k * 0.38, c.1 - k / 2.0, k * 0.92, k), icon, false, k * 0.06),
-                Action::Previous => {
-                    let k = k * 0.85;
-                    pen.triangle(Rect::new(c.0 - k * 0.38, c.1 - k / 2.0, k * 0.8, k), icon, true, k * 0.05);
-                    pen.fill(Rect::new(c.0 - k * 0.55, c.1 - k / 2.0, k * 0.16, k), icon, k * 0.05);
-                }
-                _ => {
-                    let k = k * 0.85;
-                    pen.triangle(Rect::new(c.0 - k * 0.42, c.1 - k / 2.0, k * 0.8, k), icon, false, k * 0.05);
-                    pen.fill(Rect::new(c.0 + k * 0.39, c.1 - k / 2.0, k * 0.16, k), icon, k * 0.05);
-                }
-            }
+            let color = if main { with_alpha(rgba(Rgb::new(0.06, 0.06, 0.08), 1.0), 0.92) } else { ink.t(0.9) };
+            let glyph = match action {
+                Action::PlayPause if playing => Icon::PAUSE,
+                Action::PlayPause => Icon::PLAY,
+                Action::Previous => Icon::SKIP_BACK,
+                _ => Icon::SKIP_FORWARD,
+            };
+            let nudge = if glyph == Icon::PLAY { b.w * 0.04 } else { 0.0 };
+            pen.icon(glyph, b.x + b.w / 2.0 + nudge, b.y + b.h / 2.0, b.w * 0.42 / s, color);
             self.hits.push((b, Hit::Action(action)));
         }
     }
@@ -499,43 +491,55 @@ impl Ui {
         let left = match &app.snapshot {
             Some(snap) => {
                 let mode = if app.cfg.player.mode == crate::config::PlayerMode::Auto { "auto" } else { "fixed" };
-                format!("{} {} · {mode}", snap.status.icon(), snap.player.display_name())
+                format!("{} · {mode}", snap.player.display_name())
             }
-            None => "■ no player".into(),
+            None => "No player".into(),
         };
         let playing = app.snapshot.as_ref().is_some_and(|x| x.status == Status::Playing);
-        let lw = pen.label(&left, r.x + 22.0 * s, y, 12.5, 600, if playing { ink.a(0.85 * a) } else { ink.t(0.5 * a) });
-        self.hits.push((Rect::new(r.x + 16.0 * s, r.y, lw + 12.0 * s, r.h), Hit::Action(Action::Players)));
-        let mut parts: Vec<(String, Option<Action>)> = Vec::new();
+        let player_color = if playing { ink.a(0.85 * a) } else { ink.t(0.5 * a) };
+        let icon = match app.snapshot.as_ref().map(|x| x.status) {
+            Some(Status::Playing) => Icon::PLAY,
+            Some(Status::Paused) => Icon::PAUSE,
+            _ => Icon::PLAYER,
+        };
+        let ix = r.x + 22.0 * s;
+        pen.icon(icon, ix + 7.0 * s, y + 8.5 * s, 14.0, player_color);
+        let lw = pen.label(&left, ix + 22.0 * s, y, 12.5, 600, player_color) + 22.0 * s;
+        self.hits.push((Rect::new(ix - 6.0 * s, r.y, lw + 12.0 * s, r.h), Hit::Action(Action::Players)));
+        let mut parts: Vec<(String, Option<Icon>, Option<Action>)> = Vec::new();
         let offset = app.cfg.sync.offset_ms + app.track_offset_ms();
         if offset != 0 {
-            parts.push((format!("offset {offset:+} ms"), None));
+            parts.push((format!("offset {offset:+} ms"), Some(Icon::TIMER), None));
         }
         if app.follow.manual {
-            parts.push(("scrolling · f follows".into(), Some(Action::Follow)));
+            parts.push(("f follows".into(), Some(Icon::SCROLL), Some(Action::Follow)));
         }
         if let Some(hint) = app.update.hint() {
-            parts.push((hint, Some(Action::Updates)));
+            parts.push((hint, Some(Icon::UPDATE), Some(Action::Updates)));
         }
-        parts.push(("syncs".into(), Some(Action::Syncs)));
-        parts.push(("library".into(), Some(Action::Library)));
-        parts.push(("settings".into(), Some(Action::Settings)));
-        parts.push(("? keys".into(), Some(Action::Help)));
+        parts.push(("Syncs".into(), Some(Icon::SYNCS), Some(Action::Syncs)));
+        parts.push(("Library".into(), Some(Icon::LIBRARY), Some(Action::Library)));
+        parts.push(("Settings".into(), Some(Icon::SETTINGS), Some(Action::Settings)));
+        parts.push(("Keys".into(), Some(Icon::KEYBOARD), Some(Action::Help)));
         let mut x = r.right() - 22.0 * s;
-        for (label, action) in parts.iter().rev() {
+        for (label, icon, action) in parts.iter().rev() {
             let tw = pen.measure(label, 12.5, 600);
-            x -= tw;
-            let chip = Rect::new(x - 8.0 * s, r.y + 5.0 * s, tw + 16.0 * s, r.h - 10.0 * s);
+            let iw = if icon.is_some() { 20.0 * s } else { 0.0 };
+            x -= tw + iw;
+            let chip = Rect::new(x - 10.0 * s, r.y + 5.0 * s, tw + iw + 20.0 * s, r.h - 10.0 * s);
             let hot = action.is_some() && self.hovered(chip, ctx);
             if hot {
                 pen.fill(chip, ink.t(0.1 * a), chip.h / 2.0);
             }
             let alpha = if action.is_some() { if hot { 0.95 } else { 0.55 } } else { 0.75 };
-            pen.label(label, x, y, 12.5, 600, ink.t(alpha * a));
+            if let Some(i) = icon {
+                pen.icon(*i, x + 7.0 * s, y + 8.5 * s, 14.0, ink.t(alpha * a));
+            }
+            pen.label(label, x + iw, y, 12.5, 600, ink.t(alpha * a));
             if let Some(act) = action {
                 self.hits.push((chip, Hit::Action(*act)));
             }
-            x -= 18.0 * s;
+            x -= 22.0 * s;
             if x < r.x + lw + 60.0 * s {
                 break;
             }

@@ -1,5 +1,6 @@
 use cosmic_text::Align;
 
+use super::icons::{self, Icon};
 use super::renderer::{GlyphInst, Layer, Quad};
 use super::text::{Shaped, Style, Text};
 pub use cosmic_text::Align as TextAlign;
@@ -122,18 +123,6 @@ impl Pen<'_> {
         });
     }
 
-    pub fn triangle(&mut self, r: Rect, color: Color, left: bool, round: f32) {
-        self.layer.quads.push(Quad {
-            rect: [r.x, r.y, r.w, r.h],
-            shape: [round, 0.0, 0.0, 0.0],
-            fill: color,
-            stroke: [0.0; 4],
-            shade: [0.0; 4],
-            clip: self.clip,
-            extra: [0.0, 0.0, 0.0, if left { 2.0 } else { 1.0 }],
-        });
-    }
-
     pub fn shape(&mut self, s: &str, size: f32, weight: u16, wrap: Option<f32>, align: Align) -> Shaped {
         let mut style = Style::new(size * self.scale, weight, self.family).align(align);
         if let Some(w) = wrap {
@@ -193,16 +182,28 @@ impl Pen<'_> {
         shaped.width
     }
 
-    pub fn label_center(&mut self, s: &str, cx: f32, y: f32, size: f32, weight: u16, color: Color) -> f32 {
-        let shaped = self.shape(s, size, weight, None, Align::Left);
-        self.shaped(&shaped, cx - shaped.width / 2.0, y, color);
-        shaped.width
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn fitted(&mut self, s: &str, x: f32, y: f32, max: f32, size: f32, weight: u16, color: Color) -> f32 {
         let s = self.fit(s, size, weight, max);
         self.label(&s, x, y, size, weight, color)
+    }
+
+    pub fn icon(&mut self, icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
+        let style = Style::new(size * self.scale, 400, icons::FAMILY);
+        let shaped = self.text.shape(&icon.text(), &style);
+        let Some(g) = shaped.glyphs.first().copied() else { return };
+        let Some(tile) = self.text.tile(g.key, false) else { return };
+        let gx = (cx - tile.width / 2.0).round();
+        let gy = (cy - tile.height / 2.0).round();
+        self.layer.glyphs.push(GlyphInst {
+            rect: [gx, gy, tile.width, tile.height],
+            uv: tile.uv,
+            lit: color,
+            dim: color,
+            params: [1.0e6, 1.0, 0.0, 0.0],
+            clip: self.clip,
+            flags: [0.0; 4],
+        });
     }
 
     pub fn paragraph(&mut self, s: &str, r: Rect, size: f32, weight: u16, color: Color, align: Align) -> f32 {

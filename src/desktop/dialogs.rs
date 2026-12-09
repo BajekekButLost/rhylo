@@ -1,3 +1,4 @@
+use super::icons::Icon;
 use super::paint::{Color, Panel, Pen, Rect, TextAlign, with_alpha};
 use super::ui::{Ctx, Hit, Ink, Ui};
 use crate::app::{App, LyricsState, Overlay, SyncRow};
@@ -33,6 +34,13 @@ fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: &str
     ui.hits.push((r, Hit::Modal));
     let pad = 28.0 * s;
     pen.label(title, r.x + pad, r.y + 22.0 * s, 20.0, 700, ink.t(0.96 * fade));
+    let close = Rect::new(r.right() - 22.0 * s - 32.0 * s, r.y + 18.0 * s, 32.0 * s, 32.0 * s);
+    let hot = ui.cursor.is_some_and(|(x, y)| close.contains(x, y));
+    if hot {
+        pen.fill(close, ink.t(0.1 * fade), close.w / 2.0);
+    }
+    pen.icon(Icon::CLOSE, close.x + close.w / 2.0, close.y + close.h / 2.0, 18.0, ink.t((if hot { 0.95 } else { 0.55 }) * fade));
+    ui.hits.push((close, Hit::Close));
     Frame {
         inner: Rect::new(r.x + pad, r.y + 64.0 * s, r.w - pad * 2.0, r.h - 64.0 * s - 20.0 * s),
         fade,
@@ -62,7 +70,7 @@ fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, ctx: &Ctx,
     let ty = r.y + (r.h - 18.0 * s) / 2.0 - 1.0 * s;
     let mut lx = r.x + 14.0 * s;
     if look.check {
-        pen.label("✓", lx, ty, 15.0, 700, ink.a(fade));
+        pen.icon(Icon::CHECK, lx + 8.0 * s, r.y + r.h / 2.0, 16.0, ink.a(fade));
     }
     if look.check || look.strong {
         lx += 22.0 * s;
@@ -81,8 +89,8 @@ fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, ctx: &Ctx,
         if look.arrows {
             let left_hit = Rect::new(right - vw - arrow_w - 6.0 * s, r.y, arrow_w + 6.0 * s, r.h);
             let right_hit = Rect::new(right, r.y, arrow_w + 10.0 * s, r.h);
-            pen.label_center("‹", left_hit.x + left_hit.w / 2.0, ty - 1.0 * s, 17.0, 700, ink.a(fade));
-            pen.label_center("›", right_hit.x + right_hit.w / 2.0 - 4.0 * s, ty - 1.0 * s, 17.0, 700, ink.a(fade));
+            pen.icon(Icon::CHEVRON_LEFT, left_hit.x + left_hit.w / 2.0, r.y + r.h / 2.0, 16.0, ink.a(fade));
+            pen.icon(Icon::CHEVRON_RIGHT, right_hit.x + right_hit.w / 2.0 - 4.0 * s, r.y + r.h / 2.0, 16.0, ink.a(fade));
             ui.hits.push((r, hit.clone()));
             let wrap = |t: Target| match hit {
                 Hit::Guide(_) => Hit::Guide(t),
@@ -189,14 +197,16 @@ fn settings_dialog(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &
             pen.fill(r, ink.t(0.06 * f.fade), 9.0 * s);
         }
         let color = if i == section { ink.t(f.fade) } else { ink.t(0.62 * f.fade) };
-        pen.label(sec.title, r.x + 14.0 * s, r.y + (r.h - 17.0 * s) / 2.0, 14.0, if i == section { 700 } else { 500 }, color);
+        pen.icon(Icon::section(sec.title), r.x + 22.0 * s, r.y + r.h / 2.0, 16.0, if i == section { ink.a(f.fade) } else { color });
+        pen.label(sec.title, r.x + 40.0 * s, r.y + (r.h - 17.0 * s) / 2.0, 14.0, if i == section { 700 } else { 500 }, color);
         ui.hits.push((r, Hit::Target(Target::Section(i))));
     }
     let body = Rect::new(f.inner.x + nav_w + 18.0 * s, f.inner.y, f.inner.w - nav_w - 18.0 * s, f.inner.h);
     let mut list_top = body.y;
     if let Some(id) = &state.page {
-        let crumb = format!("‹ Providers / {}", provider_name(id));
-        let w = pen.label(&crumb, body.x + 4.0 * s, body.y + 4.0 * s, 14.0, 700, ink.a(f.fade));
+        let crumb = format!("Providers / {}", provider_name(id));
+        pen.icon(Icon::CHEVRON_LEFT, body.x + 10.0 * s, body.y + 13.0 * s, 16.0, ink.a(f.fade));
+        let w = pen.label(&crumb, body.x + 22.0 * s, body.y + 4.0 * s, 14.0, 700, ink.a(f.fade)) + 22.0 * s;
         ui.hits.push((Rect::new(body.x, body.y, w + 12.0 * s, 28.0 * s), Hit::Target(Target::Back)));
         list_top += 38.0 * s;
     }
@@ -209,7 +219,12 @@ fn settings_dialog(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &
     for (i, it) in items.iter().enumerate().skip(first).take(visible) {
         let r = Rect::new(list.x, list.y + (i - first) as f32 * row_h, list.w, row_h - 4.0 * s);
         let (value, arrows) = draw::settings_value(app, state, it, i == selected);
-        let value = if crate::overrides::item_lock(it).is_some() { format!("🔒 {value}") } else { value };
+        let locked = crate::overrides::item_lock(it).is_some();
+        if locked {
+            let vw = pen.measure(&value, 14.0, 600);
+            let lx = r.right() - 14.0 * s - vw - 18.0 * s - if arrows { 26.0 * s } else { 0.0 };
+            pen.icon(Icon::LOCK, lx, r.y + r.h / 2.0, 14.0, ink.t(0.5 * f.fade));
+        }
         row(
             ui,
             pen,
@@ -384,7 +399,11 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx
             let sel = selected == 0;
             let hot = ctx.cursor.is_some_and(|(x, y)| button.contains(x, y));
             pen.fill(button, if sel { ink.a(0.9 * f.fade) } else { ink.a((if hot { 0.3 } else { 0.18 }) * f.fade) }, 19.0 * s);
-            pen.label_center("+  Import a new sync", button.x + button.w / 2.0, button.y + 9.0 * s, 14.0, 700, if sel { [0.05, 0.05, 0.07, f.fade] } else { ink.t(f.fade) });
+            let on = if sel { [0.05, 0.05, 0.07, f.fade] } else { ink.t(f.fade) };
+            let lw = pen.measure("Import a new sync", 14.0, 700);
+            let lx = button.x + (button.w - lw - 22.0 * s) / 2.0;
+            pen.icon(Icon::PLUS, lx + 8.0 * s, button.y + button.h / 2.0, 16.0, on);
+            pen.label("Import a new sync", lx + 22.0 * s, button.y + 9.0 * s, 14.0, 700, on);
             pen.label("i", button.right() + 12.0 * s, button.y + 10.0 * s, 13.0, 600, ink.t(0.45 * f.fade));
             ui.hits.push((button, Hit::Target(Target::Row(0))));
             let n = d.entries.len();
@@ -421,9 +440,12 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx
                         ..Panel::flat([0.0; 4], 14.0 * s)
                     });
                     let pad = 14.0 * s;
-                    let mark = if showing.as_deref() == Some(e.id.as_str()) { "✓ " } else { "" };
+                    let shown = showing.as_deref() == Some(e.id.as_str());
+                    if shown {
+                        pen.icon(Icon::CHECK, card.right() - pad - 8.0 * s, card.y + 64.0 * s, 15.0, ink.a(f.fade));
+                    }
                     let tw = card.w - pad * 2.0 - if this_song.as_deref() == Some(e.id.as_str()) { 80.0 * s } else { 0.0 };
-                    pen.fitted(&format!("{mark}{}", e.track.title), card.x + pad, card.y + 12.0 * s, tw, 15.0, 700, ink.t(0.96 * f.fade));
+                    pen.fitted(&e.track.title, card.x + pad, card.y + 12.0 * s, tw, 15.0, 700, ink.t(0.96 * f.fade));
                     if this_song.as_deref() == Some(e.id.as_str()) {
                         pen.label_right("this song", card.right() - pad, card.y + 14.0 * s, 11.5, 700, ink.a(f.fade));
                     }
@@ -439,8 +461,9 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx
             }
         }
         LibView::Import => {
-            let crumb = "‹ Library / Import a new sync";
-            let w = pen.label(crumb, area.x, area.y, 14.0, 700, ink.a(f.fade));
+            let crumb = "Library / Import a new sync";
+            pen.icon(Icon::CHEVRON_LEFT, area.x + 6.0 * s, area.y + 9.0 * s, 16.0, ink.a(f.fade));
+            let w = pen.label(crumb, area.x + 18.0 * s, area.y, 14.0, 700, ink.a(f.fade)) + 18.0 * s;
             ui.hits.push((Rect::new(area.x - 6.0 * s, area.y - 6.0 * s, w + 12.0 * s, 30.0 * s), Hit::Target(Target::Back)));
             let rows = d.rows();
             let list_y = area.y + 40.0 * s;

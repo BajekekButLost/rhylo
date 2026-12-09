@@ -1,0 +1,57 @@
+pub const FAMILY: &str = "lucide";
+
+pub const FONT: &[u8] = include_bytes!("../../assets/fonts/lucide/lucide.ttf");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Icon(pub char);
+
+impl Icon {
+    pub const PLAY: Icon = Icon('\u{e13c}');
+    pub const PAUSE: Icon = Icon('\u{e12e}');
+    pub const SKIP_BACK: Icon = Icon('\u{e15f}');
+    pub const SKIP_FORWARD: Icon = Icon('\u{e160}');
+    pub const SETTINGS: Icon = Icon('\u{e154}');
+    pub const LIBRARY: Icon = Icon('\u{e54e}');
+    pub const SYNCS: Icon = Icon('\u{e55a}');
+    pub const KEYBOARD: Icon = Icon('\u{e284}');
+    pub const CLOSE: Icon = Icon('\u{e1b2}');
+    pub const CHECK: Icon = Icon('\u{e06c}');
+    pub const CHEVRON_RIGHT: Icon = Icon('\u{e06f}');
+    pub const CHEVRON_LEFT: Icon = Icon('\u{e06e}');
+    pub const PLUS: Icon = Icon('\u{e13d}');
+    pub const MUSIC: Icon = Icon('\u{e122}');
+    pub const VOCALS: Icon = Icon('\u{e349}');
+    pub const PALETTE: Icon = Icon('\u{e1dd}');
+    pub const SPARKLES: Icon = Icon('\u{e412}');
+    pub const WINDOW: Icon = Icon('\u{e426}');
+    pub const SCROLL: Icon = Icon('\u{e45f}');
+    pub const TIMER: Icon = Icon('\u{e1e0}');
+    pub const CONTROLS: Icon = Icon('\u{e0df}');
+    pub const DATABASE: Icon = Icon('\u{e0ad}');
+    pub const UPDATE: Icon = Icon('\u{e4e5}');
+    pub const INFO: Icon = Icon('\u{e0f9}');
+    pub const LAYERS: Icon = Icon('\u{e52a}');
+    pub const LOCK: Icon = Icon('\u{e10b}');
+    pub const PLAYER: Icon = Icon('\u{e0f1}');
+
+    pub fn section(title: &str) -> Icon {
+        match title {
+            "Providers" => Icon::LAYERS,
+            "Player" => Icon::PLAYER,
+            "Appearance" => Icon::PALETTE,
+            "Scenery" => Icon::SPARKLES,
+            "Window" => Icon::WINDOW,
+            "Scrolling" => Icon::SCROLL,
+            "Lyrics" => Icon::VOCALS,
+            "Sync" => Icon::TIMER,
+            "Controls" => Icon::CONTROLS,
+            "Cache" => Icon::DATABASE,
+            "Updates" => Icon::UPDATE,
+            _ => Icon::INFO,
+        }
+    }
+
+    pub fn text(self) -> String {
+        self.0.to_string()
+    }
+}

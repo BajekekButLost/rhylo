@@ -152,6 +152,7 @@ impl Text {
         for data in BUNDLED {
             system.db_mut().load_font_data(data.to_vec());
         }
+        system.db_mut().load_font_data(super::icons::FONT.to_vec());
         let installed: std::collections::HashSet<String> = system
             .db()
             .faces()

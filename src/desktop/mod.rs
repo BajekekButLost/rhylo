@@ -1,5 +1,6 @@
 mod dialogs;
 mod gpu;
+mod icons;
 mod input;
 mod lyrics;
 mod paint;
@@ -270,6 +271,7 @@ impl Shell {
             match hit {
                 Some(Hit::Target(t)) => self.app().overlay_click(Some(t), true),
                 Some(Hit::Modal) => self.app().overlay_click(None, true),
+                Some(Hit::Close) => self.app().overlay_click(None, false),
                 _ => self.app().overlay_click(None, false),
             }
             return;
