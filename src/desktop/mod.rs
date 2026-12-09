@@ -116,6 +116,7 @@ struct Shell {
     cursor_hidden: bool,
     cursor_icon: CursorIcon,
     last_click: Option<(Instant, (f32, f32))>,
+    title: String,
     error: Option<anyhow::Error>,
 }
 
@@ -147,6 +148,7 @@ impl Shell {
             cursor_hidden: false,
             cursor_icon: CursorIcon::Default,
             last_click: None,
+            title: "Rhylo".to_string(),
             error: None,
         }
     }
@@ -266,6 +268,21 @@ impl Shell {
         }
         gpu.queue.present(surface);
         self.last_frame = now;
+    }
+
+    fn sync_title(&mut self) {
+        let Some(core) = self.core.as_ref() else { return };
+        let title = match core.app.track.as_ref() {
+            Some(t) if !t.artists.is_empty() => format!("{} — {} · Rhylo", t.title, t.artists.join(", ")),
+            Some(t) if !t.title.is_empty() => format!("{} · Rhylo", t.title),
+            _ => "Rhylo".to_string(),
+        };
+        if title != self.title {
+            if let Some(w) = self.window.as_ref() {
+                w.set_title(&title);
+            }
+            self.title = title;
+        }
     }
 
     fn update_cursor(&mut self) {
@@ -676,6 +693,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             app.fullscreen_toggle = false;
             self.toggle_fullscreen();
         }
+        self.sync_title();
         let app = &mut self.core.as_mut().expect("core").app;
         let hide_cursor = self.fullscreen
             && app.cfg.desktop.hide_cursor
