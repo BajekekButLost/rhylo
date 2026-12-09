@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-REPO="BajekekButLost/lyrminal"
-BIN="lyrminal"
-INSTALL_DIR="${LYRMINAL_INSTALL_DIR:-$HOME/.local/bin}"
-VERSION="${LYRMINAL_VERSION:-latest}"
+REPO="BajekekButLost/rhylo"
+BIN="rhylo"
+INSTALL_DIR="${RHYLO_INSTALL_DIR:-$HOME/.local/bin}"
+VERSION="${RHYLO_VERSION:-latest}"
 FROM_SOURCE=0
 FORCE=0
 
@@ -23,7 +23,7 @@ die() {
 
 usage() {
     cat <<EOF
-Install or update Lyrminal.
+Install or update Rhylo.
 
 Usage: install.sh [options]
 
@@ -35,8 +35,8 @@ Options:
   -h, --help              Show this help
 
 Environment:
-  LYRMINAL_VERSION        Same as --version
-  LYRMINAL_INSTALL_DIR    Same as --dir
+  RHYLO_VERSION        Same as --version
+  RHYLO_INSTALL_DIR    Same as --dir
 EOF
 }
 
