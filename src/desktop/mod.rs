@@ -39,6 +39,7 @@ use crate::ui::keys::Action;
 pub const APP_ID: &str = "rhylo";
 const IDLE_TICK: Duration = Duration::from_millis(250);
 const CHROME_IDLE: Duration = Duration::from_millis(2600);
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 pub enum UserEvent {
     Player(PlayerEvent),
@@ -111,6 +112,7 @@ struct Shell {
     chrome: f32,
     cursor_hidden: bool,
     cursor_icon: CursorIcon,
+    last_click: Option<(Instant, (f32, f32))>,
     error: Option<anyhow::Error>,
 }
 
@@ -141,6 +143,7 @@ impl Shell {
             chrome: 1.0,
             cursor_hidden: false,
             cursor_icon: CursorIcon::Default,
+            last_click: None,
             error: None,
         }
     }
@@ -322,6 +325,18 @@ impl Shell {
                 if let Some(w) = self.window.as_ref() {
                     let _ = w.drag_window();
                 }
+            }
+            None => {
+                let now = Instant::now();
+                let double = self
+                    .last_click
+                    .is_some_and(|(at, (px, py))| now.saturating_duration_since(at) < DOUBLE_CLICK && (px - x).abs() + (py - y).abs() < 8.0 * self.scale());
+                if double {
+                    self.last_click = None;
+                    self.toggle_fullscreen();
+                    return;
+                }
+                self.last_click = Some((now, (x, y)));
             }
             _ => {}
         }
