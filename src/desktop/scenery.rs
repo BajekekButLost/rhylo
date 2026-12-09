@@ -5,6 +5,7 @@ use crate::anim::Rgb;
 use crate::config::{DesktopConfig, Scenery as Mode};
 
 const FADE_SECS: f64 = 1.4;
+const MAX_STEP: f64 = 1.0 / 20.0;
 
 pub const RHYLO: [Rgb; 6] = [
     Rgb::new(0.16, 0.09, 0.30),
@@ -132,7 +133,7 @@ impl Scenery {
         if (self.flow - want).abs() < 0.002 {
             self.flow = want;
         }
-        self.time += dt * self.flow * cfg.scenery_motion.clamp(0.0, 3.0) as f64;
+        self.time += dt.min(MAX_STEP) * self.flow * cfg.scenery_motion.clamp(0.0, 3.0) as f64;
         self.blend = (self.blend + dt / FADE_SECS).min(1.0);
         self.pulse = (self.pulse - dt * 1.8).max(0.0);
         self.flow > 0.0 || self.blend < 1.0 || self.pulse > 0.0
