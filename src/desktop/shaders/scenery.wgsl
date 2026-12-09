@@ -28,14 +28,23 @@ fn hash(p: vec2<f32>) -> f32 {
     return fract(sin(h) * 24634.6345);
 }
 
+fn lattice(i: vec2<i32>) -> f32 {
+    var h = bitcast<u32>(i.x) * 0x8da6b343u + bitcast<u32>(i.y) * 0xd8163841u;
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    h = h ^ (h >> 15u);
+    return f32(h >> 8u) / 16777216.0;
+}
+
 fn noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
+    let cell = floor(p);
+    let i = vec2<i32>(cell);
+    let f = p - cell;
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let a = hash(i);
-    let b = hash(i + vec2<f32>(1.0, 0.0));
-    let c = hash(i + vec2<f32>(0.0, 1.0));
-    let d = hash(i + vec2<f32>(1.0, 1.0));
+    let a = lattice(i);
+    let b = lattice(i + vec2<i32>(1, 0));
+    let c = lattice(i + vec2<i32>(0, 1));
+    let d = lattice(i + vec2<i32>(1, 1));
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
