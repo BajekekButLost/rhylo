@@ -725,7 +725,13 @@ pub fn settings_desc(app: &App, state: &settings::SettingsState, items: &[settin
             settings::SettingsAction::Onboarding => "start the welcome tour",
             settings::SettingsAction::Update => "update Rhylo",
         };
-        format!("Press y or click it again to {what}, any other key to cancel.")
+        if crate::front::desktop() {
+            format!("Click it again to {what}.")
+        } else {
+            format!("Press y or click it again to {what}, any other key to cancel.")
+        }
+    } else if state.editing.is_some() && crate::front::desktop() {
+        "Type or paste, then press Enter to save.".to_string()
     } else if state.editing.is_some() && items.get(selected).is_some_and(|i| matches!(i.kind, Kind::Text { folder: true, .. })) {
         "Type or paste a folder, Tab to complete it, Enter to save, Esc to cancel, Ctrl-U to clear.".to_string()
     } else if state.editing.is_some() {
@@ -873,10 +879,11 @@ pub fn library_form_row(app: &App, d: &LibraryDialog, row: LibRow, is_sel: bool)
             let value = if let Some(b) = &d.busy {
                 format!("{} {b}…", spinner(app))
             } else {
+                let mark = if crate::front::desktop() { "" } else { "↵ " };
                 match (&d.pasted, d.form.source) {
-                    (Some(p), SourceKind::Clipboard) => format!("↵ uses the pasted text ({} lines)", p.trim().lines().count()),
-                    (_, SourceKind::Clipboard) => "↵ reads the clipboard".into(),
-                    _ => "↵".into(),
+                    (Some(p), SourceKind::Clipboard) => format!("{mark}uses the pasted text ({} lines)", p.trim().lines().count()),
+                    (_, SourceKind::Clipboard) => format!("{mark}reads the clipboard"),
+                    _ => mark.trim_end().into(),
                 }
             };
             ("Import", value, false)
@@ -989,7 +996,33 @@ fn draw_syncs(f: &mut Frame, app: &App, hits: &mut UiHits) {
 pub fn library_desc(app: &App, d: &LibraryDialog, row: Option<LibRow>) -> String {
     if let Some(id) = &d.confirm_remove {
         let title = d.entries.iter().find(|e| &e.id == id).map(|e| e.track.title.clone()).unwrap_or_default();
+        if crate::front::desktop() {
+            return format!("Click the bin again to remove “{title}” from the library.");
+        }
         return format!("Press y or click it again to remove “{title}” from the library, any other key to cancel.");
+    }
+    if d.editing.is_some() && crate::front::desktop() {
+        return "Type or paste, then press Enter to save.".into();
+    }
+    if crate::front::desktop() {
+        match row {
+            Some(LibRow::Add) if d.track.is_some() => return "Add lyrics for the song that is playing from a file, the clipboard or a URL.".into(),
+            Some(LibRow::Source) => return "Where to load the lyrics from: a file on this computer, the system clipboard or a web address.".into(),
+            Some(LibRow::Location) if d.form.source == SourceKind::Url => return "An http:// or https:// address that returns a lyrics file. Click to edit.".into(),
+            Some(LibRow::Location) if d.start_dir.is_some() => return "Path to the lyrics file, starting in your default sync library location. Click to edit.".into(),
+            Some(LibRow::Location) => return "Path to the lyrics file; ~ is your home folder. Click to edit. Set a default folder in Settings → Providers → Local library.".into(),
+            Some(LibRow::Entry(i)) => {
+                return d
+                    .entries
+                    .get(i)
+                    .map(|e| {
+                        let from = e.source.location().map(|l| format!(" from {l}")).unwrap_or_default();
+                        format!("{}{from}. Click to use these lyrics for the playing song.", e.summary())
+                    })
+                    .unwrap_or_default();
+            }
+            _ => {}
+        }
     }
     if d.editing.is_some() {
         return if d.form.source == SourceKind::File {

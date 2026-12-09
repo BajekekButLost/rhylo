@@ -276,6 +276,7 @@ impl Shell {
                 Some(Hit::Modal) => self.app().overlay_click(None, true),
                 Some(Hit::Close) => self.app().overlay_click(None, false),
                 Some(Hit::Key(row, code)) => self.app().settings_key(row, code),
+                Some(Hit::RowKey(row, code)) => self.app().overlay_key(row, code),
                 Some(Hit::Set(row, value)) => self.app().settings_direct(row, value),
                 Some(Hit::Slider(row, track)) => {
                     self.ui.dragging = Some((row, track));
@@ -289,8 +290,7 @@ impl Shell {
         match hit {
             Some(Hit::Action(a)) => self.app().on_action(a),
             Some(Hit::Guide(Target::Row(i))) => self.app().guide_click(i),
-            Some(Hit::Guide(Target::Decrease)) => self.app().guide_press(crossterm::event::KeyCode::Left),
-            Some(Hit::Guide(Target::Increase)) => self.app().guide_press(crossterm::event::KeyCode::Right),
+            Some(Hit::GuideKey(i, code)) => self.app().guide_key(i, code),
             Some(Hit::Seek) => {
                 if let Some(bar) = self.ui.bar {
                     self.ui.scrub = Some(((x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);

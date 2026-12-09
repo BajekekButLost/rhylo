@@ -121,7 +121,11 @@ pub fn default_library_item() -> Item {
     setting(
         "providers.localLibrary.defaultDir",
         DEFAULT_LIBRARY_LABEL,
-        "The folder where you keep your sync files. Importing from a file starts there, so you only type the file name. Enter to edit, Tab completes folders, Ctrl-U clears.",
+        if crate::front::desktop() {
+            "The folder where you keep your sync files. Importing from a file starts there, so you only type the file name."
+        } else {
+            "The folder where you keep your sync files. Importing from a file starts there, so you only type the file name. Enter to edit, Tab completes folders, Ctrl-U clears."
+        },
         Kind::Text {
             get: |c| c.providers.local_library.default_dir.clone(),
             set: |c, v| {
@@ -141,7 +145,11 @@ pub fn provider_page(id: &str) -> Vec<Item> {
             setting(
                 "providers.localLibrary.enabled",
                 "Enabled",
-                "Use lyrics you added yourself. Press L to open the library and import a file, a URL or the clipboard for the playing track.",
+                if crate::front::desktop() {
+                    "Use lyrics you added yourself. The Library button imports a file, a URL or the clipboard for the playing track."
+                } else {
+                    "Use lyrics you added yourself. Press L to open the library and import a file, a URL or the clipboard for the playing track."
+                },
                 Kind::Toggle {
                     get: |c| c.providers.is_enabled(crate::providers::local::ID),
                     set: |c, v| c.providers.set_enabled(crate::providers::local::ID, v),
@@ -630,7 +638,15 @@ pub fn sections_for(cfg: &Config, pixel: bool, desktop: bool) -> Vec<Section> {
                     "Cover art" => i.desc = "Show the album cover next to the lyrics.".into(),
                     "Track header" => i.desc = "Cover, title, artist, album and the sync source beside or above the lyrics.".into(),
                     "Progress bar" => i.desc = "Song position with a bar you can click and drag to seek.".into(),
-                    "Status bar" => i.desc = "Player, offset and shortcuts along the bottom of the window.".into(),
+                    "Status bar" => i.desc = "Player, offset, Syncs, Library and Settings along the bottom of the window.".into(),
+                    "Seek step" => i.desc = "How far the ← and → keys seek.".into(),
+                    "Global offset" => i.desc = "Shifts every song's lyrics. Positive shows lines earlier. Per-track offsets add to this.".into(),
+                    "Click to seek" => {
+                        i.desc = "Clicking the lyrics jumps the song there: to the start of the line, or to the clicked word when the sync has word timings. Needs playback controls.".into()
+                    }
+                    _ if matches!(i.kind, Kind::Provider(_)) => {
+                        i.desc = "Click to open this provider's settings. The switch turns it on or off and the arrows change its priority: lyrics come from the first provider that has them.".into()
+                    }
                     "Album art theming" => i.desc = "Colour the background and accents from the album cover. Off uses Rhylo's own colours.".into(),
                     "Glow" => i.desc = "Words light up with a soft glow in the album's accent colour as they are sung.".into(),
                     "Contrast" => i.desc = "Multiplies how bright the lines that are not being sung are.".into(),

@@ -13,7 +13,6 @@ impl Icon {
     pub const SETTINGS: Icon = Icon('\u{e154}');
     pub const LIBRARY: Icon = Icon('\u{e54e}');
     pub const SYNCS: Icon = Icon('\u{e55a}');
-    pub const KEYBOARD: Icon = Icon('\u{e284}');
     pub const CLOSE: Icon = Icon('\u{e1b2}');
     pub const CHECK: Icon = Icon('\u{e06c}');
     pub const CHEVRON_RIGHT: Icon = Icon('\u{e06f}');
@@ -33,9 +32,10 @@ impl Icon {
     pub const LAYERS: Icon = Icon('\u{e52a}');
     pub const LOCK: Icon = Icon('\u{e10b}');
     pub const PLAYER: Icon = Icon('\u{e0f1}');
-    pub const ARROW_UP_DOWN: Icon = Icon('\u{e37d}');
-    pub const ARROW_LEFT_RIGHT: Icon = Icon('\u{e24a}');
-    pub const ENTER: Icon = Icon('\u{e0a1}');
+    pub const CHEVRON_UP: Icon = Icon('\u{e070}');
+    pub const CHEVRON_DOWN: Icon = Icon('\u{e06d}');
+    pub const TRASH: Icon = Icon('\u{e18d}');
+    pub const RESET: Icon = Icon('\u{e148}');
 
     pub fn section(title: &str) -> Icon {
         match title {

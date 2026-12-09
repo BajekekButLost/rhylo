@@ -712,7 +712,8 @@ impl App {
                 };
                 match result {
                     Ok(path) => {
-                        self.notify(format!("Rhylo v{} is installed · restart Rhylo or press U", release.version));
+                        let how = if crate::front::desktop() { "Settings → Updates restarts into it" } else { "restart Rhylo or press U" };
+                        self.notify(format!("Rhylo v{} is installed · {how}", release.version));
                         self.update = UpdateStatus::Installed { release, path };
                     }
                     Err(e) => {
@@ -1095,6 +1096,50 @@ impl App {
             state.item = row;
         }
         self.press(code);
+    }
+
+    pub fn overlay_select(&mut self, i: usize) {
+        self.dirty = true;
+        match &mut self.overlay {
+            Overlay::Settings(s) => {
+                s.editing = None;
+                s.confirm = None;
+                s.item = i;
+            }
+            Overlay::Players { selected } => *selected = i,
+            Overlay::Syncs(p) => p.selected = i,
+            Overlay::Library(d) => {
+                if d.editing.is_some() && d.selected != i {
+                    library_ui::handle_key(d, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                }
+                d.confirm_remove = None;
+                d.selected = i;
+            }
+            Overlay::None | Overlay::Help => {}
+        }
+    }
+
+    pub fn overlay_key(&mut self, i: usize, code: KeyCode) {
+        if let Overlay::Library(d) = &self.overlay
+            && code == KeyCode::Char('d')
+            && d.selected == i
+            && d.confirm_remove.is_some()
+        {
+            self.press(KeyCode::Enter);
+            return;
+        }
+        self.overlay_select(i);
+        self.press(code);
+    }
+
+    pub fn guide_key(&mut self, i: usize, code: KeyCode) {
+        self.dirty = true;
+        let Some((_, sel, _, editing)) = self.guide_state() else { return };
+        if editing && sel != i {
+            self.guide_press(KeyCode::Enter);
+        }
+        self.guide_select(i);
+        self.guide_press(code);
     }
 
     pub fn overlay_click(&mut self, target: Option<Target>, inside: bool) {
@@ -1617,7 +1662,7 @@ impl App {
                     if local_on {
                         "Saved to the local library".to_string()
                     } else {
-                        "Saved, but the Local library provider is off: Esc → Providers".to_string()
+                        format!("Saved, but the Local library provider is off: {} → Providers", crate::front::settings_entry())
                     }
                 };
                 if let Some(w) = warning {
@@ -1648,7 +1693,7 @@ impl App {
                     self.close_library();
                 }
                 self.notify(if !local_on {
-                    "Chosen, but the Local library provider is off: Esc → Providers".to_string()
+                    format!("Chosen, but the Local library provider is off: {} → Providers", crate::front::settings_entry())
                 } else if current && newer {
                     format!("Saved “{title}” as the choice for this track, keeping the lyrics picked since")
                 } else {
@@ -1786,7 +1831,7 @@ impl App {
 
     fn controls_allowed(&mut self) -> bool {
         if !self.cfg.controls.enabled {
-            self.notify("Playback controls are off: Esc → Controls");
+            self.notify(format!("Playback controls are off: {} → Controls", crate::front::settings_entry()));
             return false;
         }
         match &self.snapshot {
@@ -1808,6 +1853,7 @@ impl App {
         match action {
             Action::Quit => self.quit = true,
             Action::Fullscreen => self.fullscreen_toggle = true,
+            Action::Help if crate::front::desktop() => {}
             Action::Help => self.set_overlay(Overlay::Help),
             Action::Settings => self.open_settings(),
             Action::Players => self.open_players(),

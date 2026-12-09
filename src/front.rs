@@ -9,3 +9,11 @@ pub fn set_desktop() {
 pub fn desktop() -> bool {
     DESKTOP.load(Ordering::Relaxed)
 }
+
+pub fn settings_entry() -> &'static str {
+    if desktop() { "Settings" } else { "Esc" }
+}
+
+pub fn confirm_key() -> &'static str {
+    if desktop() { "The button" } else { "Enter" }
+}

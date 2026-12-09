@@ -65,12 +65,13 @@ impl Status {
                 format!("{} Release notes: {}", r.summary, r.url)
             }
         };
+        let key = crate::front::confirm_key();
         match self {
-            Status::Idle => format!("You have Rhylo v{CURRENT}. Enter looks for a newer release on GitHub."),
+            Status::Idle => format!("You have Rhylo v{CURRENT}. {key} looks for a newer release on GitHub."),
             Status::Checking => "Looking for a newer release on GitHub…".into(),
-            Status::UpToDate => format!("Rhylo v{CURRENT} is the latest release. Enter checks again."),
+            Status::UpToDate => format!("Rhylo v{CURRENT} is the latest release. {key} checks again."),
             Status::Available(r) if r.asset.is_some() => format!(
-                "Rhylo v{} is out (you have v{CURRENT}). Enter downloads it and replaces this copy. {}",
+                "Rhylo v{} is out (you have v{CURRENT}). {key} downloads it and replaces this copy. {}",
                 r.version,
                 notes(r)
             ),
@@ -81,11 +82,11 @@ impl Status {
             ),
             Status::Downloading { release, .. } => format!("Downloading Rhylo v{}…", release.version),
             Status::Installed { release, path } => format!(
-                "Rhylo v{} is installed at {}. Enter restarts into it now, or it starts the next time you open Rhylo.",
+                "Rhylo v{} is installed at {}. {key} restarts into it now, or it starts the next time you open Rhylo.",
                 release.version,
                 path.display()
             ),
-            Status::Failed(e) => format!("The update failed: {e}. Enter tries again."),
+            Status::Failed(e) => format!("The update failed: {e}. {key} tries again."),
         }
     }
 

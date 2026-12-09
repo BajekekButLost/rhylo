@@ -1,10 +1,11 @@
+use crossterm::event::KeyCode;
+
 use super::icons::Icon;
 use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, with_alpha};
 use super::ui::{Hit, Ink, Ui};
 use crate::app::{App, LyricsState, Overlay, SyncRow};
 use crate::providers::{ordered_ids, provider_name};
 use crate::ui::draw::{self, Target};
-use crate::ui::keys::{HELP, RENDERER_KEY};
 use crate::ui::library::View as LibView;
 use crate::ui::onboarding::{self, Tone};
 
@@ -93,30 +94,25 @@ fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, hit: Hit) 
             pen.icon(Icon::CHEVRON_LEFT, left_hit.x + left_hit.w / 2.0, r.y + r.h / 2.0, 16.0, ink.a(fade));
             pen.icon(Icon::CHEVRON_RIGHT, right_hit.x + right_hit.w / 2.0 - 4.0 * s, r.y + r.h / 2.0, 16.0, ink.a(fade));
             ui.hits.push((r, hit.clone()));
-            let wrap = |t: Target| match hit {
-                Hit::Guide(_) => Hit::Guide(t),
-                _ => Hit::Target(t),
+            let wrap = |code: KeyCode| match hit {
+                Hit::Guide(Target::Row(i)) => Hit::GuideKey(i, code),
+                Hit::Target(Target::Row(i)) => Hit::RowKey(i, code),
+                _ => Hit::Modal,
             };
-            ui.hits.push((left_hit, wrap(Target::Decrease)));
-            ui.hits.push((right_hit, wrap(Target::Increase)));
+            ui.hits.push((left_hit, wrap(KeyCode::Left)));
+            ui.hits.push((right_hit, wrap(KeyCode::Right)));
             return;
         }
     }
     ui.hits.push((r, hit));
 }
 
-fn footer(pen: &mut Pen, f: &Frame, text: &str, ink: &Ink) {
-    let s = pen.scale;
-    pen.fitted(text, f.inner.x, f.inner.bottom() - 16.0 * s, f.inner.w, 12.5, 500, ink.t(0.45 * f.fade));
-}
-
 pub fn overlay(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
     match &app.overlay {
-        Overlay::None => {
+        Overlay::None | Overlay::Help => {
             ui.modal_rect = None;
             false
         }
-        Overlay::Help => help(ui, pen, full, ink, open),
         Overlay::Settings(_) => super::settings_view::draw(ui, pen, app, full, ink, open),
         Overlay::Players { .. } => players(ui, pen, app, full, ink, open),
         Overlay::Syncs(_) => syncs(ui, pen, app, full, ink, open),
@@ -124,61 +120,14 @@ pub fn overlay(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink,
     }
 }
 
-fn help(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink, open: f32) -> bool {
-    let s = pen.scale;
-    let f = modal(ui, pen, full, (880.0 * s, 680.0 * s), "Keys", ink, open);
-    let col_w = (f.inner.w - 32.0 * s) / 2.0;
-    let line = 22.0 * s;
-    let mut columns = [f.inner.y, f.inner.y];
-    for (gi, g) in HELP.iter().enumerate() {
-        let c = if gi < 2 { 0 } else { 1 };
-        let x = f.inner.x + c as f32 * (col_w + 32.0 * s);
-        let mut y = columns[c];
-        pen.label(g.title, x, y, 13.0, 700, ink.a(f.fade));
-        y += line + 2.0 * s;
-        for b in g.bindings {
-            if b.keys == RENDERER_KEY || b.keys == "v" {
-                continue;
-            }
-            let desc = match b.keys {
-                "Mouse" => "Click to select, again to open; wheel scrolls; click outside closes",
-                "Esc" => "Settings (or close a dialog)",
-                _ => b.desc,
-            };
-            pen.fitted(b.keys, x, y, 108.0 * s, 13.0, 700, ink.t(0.95 * f.fade));
-            pen.fitted(desc, x + 112.0 * s, y, col_w - 112.0 * s, 13.0, 500, ink.t(0.7 * f.fade));
-            y += line;
-        }
-        if g.title == "View" {
-            pen.label("F11", x, y, 13.0, 700, ink.t(0.95 * f.fade));
-            pen.label("Fullscreen", x + 112.0 * s, y, 13.0, 500, ink.t(0.7 * f.fade));
-            y += line;
-            pen.label("Ctrl-V", x, y, 13.0, 700, ink.t(0.95 * f.fade));
-            pen.label("Paste into the field you are editing", x + 112.0 * s, y, 13.0, 500, ink.t(0.7 * f.fade));
-            y += line;
-            pen.label("Drop a file", x, y, 13.0, 700, ink.t(0.95 * f.fade));
-            pen.label("Import a lyrics file into the library", x + 112.0 * s, y, 13.0, 500, ink.t(0.7 * f.fade));
-            y += line;
-        }
-        columns[c] = y + 14.0 * s;
-    }
-    footer(
-        pen,
-        &f,
-        "Rhylo is unofficial and not affiliated with Spicy Lyrics, lrc.red, Better Lyrics, lrcmux or LRCLIB. Any key closes this.",
-        ink,
-    );
-    false
-}
-
 fn players(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
     let s = pen.scale;
     let Overlay::Players { selected } = &app.overlay else { return false };
     let selected = *selected;
     let rows = draw::player_rows(app);
-    let h = (rows.len().max(2) as f32 * ROW + 150.0) * s;
+    let h = (rows.len().max(2) as f32 * ROW + 110.0) * s;
     let f = modal(ui, pen, full, (760.0 * s, h), "Players", ink, open);
-    let list = Rect::new(f.inner.x - 6.0 * s, f.inner.y, f.inner.w + 12.0 * s, f.inner.h - 30.0 * s);
+    let list = Rect::new(f.inner.x - 6.0 * s, f.inner.y, f.inner.w + 12.0 * s, f.inner.h);
     let key = super::motion::key("players-list", 0);
     if ui.keyboard {
         ui.scroll.reveal(key, selected as f32 * ROW * s, (selected as f32 + 1.0) * ROW * s, list.h);
@@ -216,7 +165,6 @@ fn players(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
     if app.players.is_empty() {
         pen.label("No MPRIS players are running.", f.inner.x + 8.0 * s, f.inner.y + ROW * s + 8.0 * s, 14.0, 500, ink.t(0.5 * f.fade));
     }
-    footer(pen, &f, "Enter or click twice to follow · Esc close", ink);
     false
 }
 
@@ -231,7 +179,7 @@ fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open:
         _ => None,
     };
     let track_len = app.track.as_ref().and_then(|t| t.length);
-    let list = Rect::new(f.inner.x - 6.0 * s, f.inner.y, f.inner.w + 12.0 * s, f.inner.h - 56.0 * s);
+    let list = Rect::new(f.inner.x - 6.0 * s, f.inner.y, f.inner.w + 12.0 * s, f.inner.h - 34.0 * s);
     let row_h = 38.0 * s;
     let key = super::motion::key("syncs-list", 0);
     if ui.keyboard {
@@ -301,8 +249,7 @@ fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open:
     ui.scroll.indicator(pen, key, list, list.right() + 4.0 * s, ink, f.fade);
     let status = draw::sync_status(app, picker);
     let busy = !picker.pending.is_empty() || picker.applying.is_some();
-    pen.fitted(&status, f.inner.x, f.inner.bottom() - 40.0 * s, f.inner.w, 13.5, 600, ink.t(0.75 * f.fade));
-    footer(pen, &f, "Enter or click twice to use this sync · Tab next provider · r search again · Esc close", ink);
+    pen.fitted(&status, f.inner.x, f.inner.bottom() - 20.0 * s, f.inner.w, 13.5, 600, ink.t(0.75 * f.fade));
     busy
 }
 
@@ -327,7 +274,7 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
     y += 34.0 * s;
     let desc = draw::library_desc(app, d, d.current());
     let desc_h = pen.shape(&desc, 13.5, 500, Some(f.inner.w), TextAlign::Left).height.max(38.0 * s);
-    let area = Rect::new(f.inner.x, y, f.inner.w, f.inner.bottom() - y - desc_h - 64.0 * s);
+    let area = Rect::new(f.inner.x, y, f.inner.w, f.inner.bottom() - y - desc_h - 44.0 * s);
     let selected = d.selected;
     match d.view {
         LibView::Library => {
@@ -341,14 +288,13 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
             let lx = button.x + (button.w - lw - 22.0 * s) / 2.0;
             pen.icon(Icon::PLUS, lx + 8.0 * s, button.y + button.h / 2.0, 16.0, on);
             pen.label("Import a new sync", lx + 22.0 * s, button.y + 9.0 * s, 14.0, 700, on);
-            pen.label("i", button.right() + 12.0 * s, button.y + 10.0 * s, 13.0, 600, ink.t(0.45 * f.fade));
             ui.hits.push((button, Hit::Target(Target::Row(0))));
             let n = d.entries.len();
             let grid_top = button.bottom() + 40.0 * s;
             let heading = format!("Library · {n} saved");
             pen.label(&heading, area.x, button.bottom() + 14.0 * s, 13.0, 700, ink.a(f.fade));
             if n == 0 {
-                pen.label("Lyrics you save show up here. Press i to import some.", area.x, grid_top + 4.0 * s, 14.0, 500, ink.t(0.5 * f.fade));
+                pen.label("Lyrics you save show up here. Drop a lyrics file on the window to import it.", area.x, grid_top + 4.0 * s, 14.0, 500, ink.t(0.5 * f.fade));
             } else {
                 let card_h = 92.0 * s;
                 let cw = (area.w - gap * (cols as f32 - 1.0)) / cols as f32;
@@ -386,7 +332,16 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     });
                     let pad = 14.0 * s;
                     let shown = showing.as_deref() == Some(e.id.as_str());
-                    if shown {
+                    let confirming = d.confirm_remove.as_deref() == Some(e.id.as_str());
+                    let bin = Rect::new(card.right() - 8.0 * s - 30.0 * s, card.bottom() - 8.0 * s - 30.0 * s, 30.0 * s, 30.0 * s);
+                    let reveal = if confirming { 1.0 } else { hot };
+                    if reveal > 0.01 {
+                        let own = ui.hover("bin", i, bin);
+                        let fill = if confirming { ink.a((0.3 + 0.2 * own) * f.fade) } else { ink.t(0.1 * own * f.fade) };
+                        pen.fill(bin, fill, bin.w / 2.0);
+                        let color = if confirming { ink.t(f.fade) } else { ink.t((0.45 + 0.5 * own) * reveal * f.fade) };
+                        pen.icon(Icon::TRASH, bin.x + bin.w / 2.0, bin.y + bin.h / 2.0, 15.0, color);
+                    } else if shown {
                         pen.icon(Icon::CHECK, card.right() - pad - 8.0 * s, card.y + 64.0 * s, 15.0, ink.a(f.fade));
                     }
                     let tw = card.w - pad * 2.0 - if this_song.as_deref() == Some(e.id.as_str()) { 80.0 * s } else { 0.0 };
@@ -396,12 +351,15 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     }
                     let artists = if e.track.artists.is_empty() { "Unknown artist".to_string() } else { e.track.artist_line() };
                     pen.fitted(&artists, card.x + pad, card.y + 36.0 * s, card.w - pad * 2.0, 13.5, 500, ink.t(0.7 * f.fade));
-                    if d.confirm_remove.as_deref() == Some(e.id.as_str()) {
-                        pen.label("press y to remove", card.x + pad, card.y + 60.0 * s, 13.0, 700, ink.a(f.fade));
+                    if confirming {
+                        pen.fitted("Click the bin again to remove", card.x + pad, card.y + 60.0 * s, card.w - pad * 2.0 - 36.0 * s, 13.0, 700, ink.a(f.fade));
                     } else {
-                        pen.fitted(&e.summary(), card.x + pad, card.y + 60.0 * s, card.w - pad * 2.0, 12.5, 500, ink.t(0.5 * f.fade));
+                        pen.fitted(&e.summary(), card.x + pad, card.y + 60.0 * s, card.w - pad * 2.0 - 36.0 * s, 12.5, 500, ink.t(0.5 * f.fade));
                     }
                     ui.hits.push((card, Hit::Target(Target::Row(i + 1))));
+                    if reveal > 0.01 {
+                        ui.hits.push((bin, Hit::RowKey(i + 1, KeyCode::Char('d'))));
+                    }
                 }
                 pen.clip = NO_CLIP;
                 ui.clip_hits(keep, grid);
@@ -433,7 +391,7 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                         label,
                         value: &value,
                         selected: i == selected,
-                        arrows: choice && i == selected,
+                        arrows: choice,
                         strong: false,
                         check: false,
                         dim_label: false,
@@ -448,7 +406,7 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
             ui.scroll.indicator(pen, key, list, list.right() + 4.0 * s, ink, f.fade);
         }
     }
-    let desc_rect = Rect::new(f.inner.x, f.inner.bottom() - desc_h - 50.0 * s, f.inner.w, desc_h);
+    let desc_rect = Rect::new(f.inner.x, f.inner.bottom() - desc_h - 30.0 * s, f.inner.w, desc_h);
     pen.paragraph(&desc, desc_rect, 13.5, 500, ink.t(0.66 * f.fade), TextAlign::Left);
     let (status, color): (String, Color) = if let Some(b) = &d.busy {
         (format!("{} {b}…", draw::spinner(app)), ink.t(0.75 * f.fade))
@@ -459,12 +417,7 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
     } else {
         (String::new(), ink.t(0.5))
     };
-    pen.fitted(&status, f.inner.x, f.inner.bottom() - 40.0 * s, f.inner.w, 13.5, 600, color);
-    let hint = match d.view {
-        LibView::Library => "i import · arrows move · ↵ use · d remove · Tab category · drop a file to import it · Esc close",
-        LibView::Import => "↑↓ move · ←→ change · ↵ select · Tab category · Ctrl-V pastes lyrics or a path · Esc back",
-    };
-    footer(pen, &f, hint, ink);
+    pen.fitted(&status, f.inner.x, f.inner.bottom() - 20.0 * s, f.inner.w, 13.5, 600, color);
     d.busy.is_some()
 }
 
@@ -488,16 +441,14 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
     let rows = g.rows(app);
     let selected = g.selected.min(rows.len().saturating_sub(1));
     let editing = g.editing.clone();
-    let desc = if editing.is_some() && rows.get(selected).is_some_and(|r| r.is_folder()) {
-        "Type or paste a folder, Tab to complete it, Enter to save, Esc to cancel, Ctrl-U to clear.".to_string()
-    } else if editing.is_some() {
-        "Type or paste the key, Enter to save, Esc to cancel, Ctrl-U to clear.".to_string()
+    let desc = if editing.is_some() {
+        "Type or paste, then press Enter to save.".to_string()
     } else {
         rows.get(selected).map(|r| onboarding::row_desc(r, g.step, app)).unwrap_or_default()
     };
     let desc_h = pen.shape(&desc, 13.0, 500, Some(inner.w), TextAlign::Left).height.max(40.0 * s);
     let view_top = bar.bottom() + 8.0 * s;
-    let view = Rect::new(inner.x - 10.0 * s, view_top, inner.w + 20.0 * s, (inner.bottom() - desc_h - 40.0 * s - view_top).max(40.0 * s));
+    let view = Rect::new(inner.x - 10.0 * s, view_top, inner.w + 20.0 * s, (inner.bottom() - desc_h - 20.0 * s - view_top).max(40.0 * s));
     let key = super::motion::key(g.step.title(), 41);
     let off = ui.scroll.offset(key, view);
     let keep = ui.hits.len();
@@ -522,7 +473,7 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
         y += 6.0 * s;
         for (k, d) in onboarding::done_keys(g.pixel) {
             pen.label(k, inner.x, y, 13.5, 700, ink.t(0.95));
-            pen.label(d, inner.x + 70.0 * s, y, 13.5, 500, ink.t(0.68));
+            pen.fitted(d, inner.x + 106.0 * s, y, inner.w - 106.0 * s, 13.5, 500, ink.t(0.68));
             y += 22.0 * s;
         }
     }
@@ -535,12 +486,18 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
             continue;
         }
         let label = onboarding::row_label(rw, step, app);
+        let provider = match rw {
+            onboarding::Row::Provider(id) => Some(id.clone()),
+            _ => None,
+        };
         let switch_on = match rw {
             onboarding::Row::Import(p) => Some(p.get(&g.import)),
+            onboarding::Row::Provider(id) => Some(app.cfg.providers.is_enabled(id)),
             _ => None,
         };
         let value = if switch_on.is_some() { String::new() } else { onboarding::row_value(rw, app, if i == selected { editing.as_deref() } else { None }) };
         let nav = matches!(rw, onboarding::Row::Next | onboarding::Row::Back | onboarding::Row::Skip | onboarding::Row::Fresh);
+        let editing_this = i == selected && editing.is_some();
         row(
             ui,
             pen,
@@ -549,7 +506,7 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
                 label: &label,
                 value: &value,
                 selected: i == selected,
-                arrows: i == selected && rw.adjustable() && editing.is_none(),
+                arrows: provider.is_none() && rw.adjustable() && !editing_this,
                 strong: matches!(rw, onboarding::Row::Next | onboarding::Row::ImportNow),
                 check: false,
                 dim_label: nav && !matches!(rw, onboarding::Row::Next),
@@ -561,6 +518,27 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
         if let Some(on) = switch_on {
             let sw = Rect::new(rect.right() - 14.0 * s - 40.0 * s, rect.y + (rect.h - 24.0 * s) / 2.0, 40.0 * s, 24.0 * s);
             super::settings_view::switch(ui, pen, sw, on, super::motion::key(&label, 31), ink, 1.0);
+            if provider.is_some() {
+                ui.hits.push((sw, Hit::GuideKey(i, KeyCode::Char(' '))));
+            }
+        }
+        if let Some(id) = provider {
+            let ids = ordered_ids(&app.cfg);
+            let pos = ids.iter().position(|p| *p == id).unwrap_or(0);
+            let cy = rect.y + rect.h / 2.0;
+            let mut x = rect.right() - 14.0 * s - 40.0 * s - 8.0 * s;
+            for (j, (icon, code, usable)) in [(Icon::CHEVRON_DOWN, 'J', pos + 1 < ids.len()), (Icon::CHEVRON_UP, 'K', pos > 0)].into_iter().enumerate() {
+                let b = Rect::new(x - 26.0 * s, cy - 13.0 * s, 26.0 * s, 26.0 * s);
+                x = b.x - 2.0 * s;
+                let hot = ui.hover("guide-reorder", i * 2 + j, b);
+                if usable && hot > 0.0 {
+                    pen.fill(b, ink.t(0.1 * hot), b.w / 2.0);
+                }
+                pen.icon(icon, b.x + b.w / 2.0, cy, 15.0, ink.t(if usable { 0.45 + 0.5 * hot } else { 0.15 }));
+                if usable {
+                    ui.hits.push((b, Hit::GuideKey(i, KeyCode::Char(code))));
+                }
+            }
         }
     }
     let rows_top = y - origin;
@@ -572,7 +550,6 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
     pen.clip = NO_CLIP;
     ui.clip_hits(keep, view);
     ui.scroll.indicator(pen, key, view, panel.right() - 12.0 * s, ink, 1.0);
-    pen.paragraph(&desc, Rect::new(inner.x, inner.bottom() - desc_h - 28.0 * s, inner.w, desc_h), 13.0, 500, ink.t(0.62), TextAlign::Left);
-    pen.fitted("↑↓ move · ←→ change · ↵ choose · Esc back", inner.x, inner.bottom() - 14.0 * s, inner.w, 12.0, 500, ink.t(0.4));
+    pen.paragraph(&desc, Rect::new(inner.x, inner.bottom() - desc_h - 8.0 * s, inner.w, desc_h), 13.0, 500, ink.t(0.62), TextAlign::Left);
     g.found_at.is_some() || matches!(app.lyrics, LyricsState::Loading | LyricsState::Waiting) || app.snapshot.is_none()
 }

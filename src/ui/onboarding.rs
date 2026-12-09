@@ -422,17 +422,29 @@ pub fn row_desc(row: &Row, step: Step, app: &App) -> String {
             .unwrap_or_default(),
         Row::Setting(it) => it.desc.clone(),
         Row::Provider(id) => {
-            let mut s = format!(
-                "Space or Enter turns {} on or off. K and J, or Shift+↑↓, move it: lyrics come from the first provider that has them.",
-                provider_name(id)
-            );
+            let desktop = crate::front::desktop();
+            let mut s = if desktop {
+                format!(
+                    "Click to turn {} on or off. The arrows move it: lyrics come from the first provider that has them.",
+                    provider_name(id)
+                )
+            } else {
+                format!(
+                    "Space or Enter turns {} on or off. K and J, or Shift+↑↓, move it: lyrics come from the first provider that has them.",
+                    provider_name(id)
+                )
+            };
             if id == crate::providers::local::ID {
-                s.push_str(" Add your own lyrics to it any time with L.");
+                s.push_str(if desktop { " Add your own lyrics to it any time from the Library." } else { " Add your own lyrics to it any time with L." });
             }
             if id == crate::providers::spicy::ID {
                 s.push_str(" It works without an API key; adding your own below is optional.");
             }
             s
+        }
+        Row::Answer(true) if crate::front::desktop() => "Pick the folder where your sync files live, so importing one from the Library starts right there.".into(),
+        Row::Answer(false) if crate::front::desktop() => {
+            "Go on. You can still add lyrics any time from the Library, and set a folder later in Settings → Providers → Local library.".into()
         }
         Row::Answer(true) => "Pick the folder where your sync files live, so importing one with L starts right there.".into(),
         Row::Answer(false) => "Go on. You can still add lyrics any time with L, and set a folder later in Settings → Providers → Local library.".into(),
@@ -449,6 +461,9 @@ pub fn row_desc(row: &Row, step: Step, app: &App) -> String {
         Row::Next => match step {
             Step::Lyrminal => "Go on with the tour.".into(),
             Step::Terminal => "Go on and pick your music player.".into(),
+            Step::Player if app.snapshot.is_none() && crate::front::desktop() => {
+                "No player is followed yet. You can go on and choose one later from the player button in the status bar.".into()
+            }
             Step::Player if app.snapshot.is_none() => "No player is followed yet. You can go on and choose one later with p.".into(),
             Step::Player => "Go on to the lyrics providers.".into(),
             Step::Providers if ordered_ids(cfg).iter().all(|id| !cfg.providers.is_enabled(id)) => {
@@ -458,6 +473,8 @@ pub fn row_desc(row: &Row, step: Step, app: &App) -> String {
             Step::Library => "Go on and play a song.".into(),
             Step::Song if lyrics_ready(app) => "Go on and try out the looks.".into(),
             Step::Song => "Go on without lyrics. The looks are easier to judge with a song that has them.".into(),
+            Step::Customize if crate::front::desktop() => "Keep these settings and see what is worth knowing.".into(),
+            Step::Done if crate::front::desktop() => "Close the tour. Settings → About runs it again.".into(),
             Step::Customize => "Keep these settings and see the keys worth knowing.".into(),
             Step::Done => "Close the tour. Esc opens every setting, and Settings → About runs this tour again.".into(),
         },
@@ -560,6 +577,7 @@ pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, St
                 Some(true) if dir.is_empty() => out.push((Tone::Note, "Setting a folder is optional; you can add one later in Settings → Providers → Local library.".into())),
                 Some(true) if cfg.providers.local_library.import_start().is_none() => out.push((Tone::Bad, format!("✗ {dir} is not a folder"))),
                 Some(true) => out.push((Tone::Good, format!("✓ Imports start in {dir}"))),
+                Some(false) if crate::front::desktop() => out.push((Tone::Note, "No problem. The Library still adds lyrics whenever you need them.".into())),
                 Some(false) => out.push((Tone::Note, "No problem. L still adds lyrics whenever you need them.".into())),
                 None => {}
             }
@@ -577,7 +595,15 @@ pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, St
                 LyricsState::Waiting | LyricsState::Loading => out.push((Tone::Wait, format!("{spin} Looking for lyrics for “{title}”…"))),
                 LyricsState::NotFound => {
                     out.push((Tone::Bad, format!("✗ No lyrics found for “{title}”")));
-                    out.push((Tone::Note, "Try another song, press s to search every provider, or L to add your own lyrics.".into()));
+                    out.push((
+                        Tone::Note,
+                        if crate::front::desktop() {
+                            "Try another song, pick another sync from Syncs, or add your own lyrics from the Library."
+                        } else {
+                            "Try another song, press s to search every provider, or L to add your own lyrics."
+                        }
+                        .into(),
+                    ));
                 }
                 LyricsState::Ready { resolution, prepared, .. } => {
                     out.push((
@@ -596,7 +622,7 @@ pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, St
             if !lyrics_ready(app) {
                 out.push((Tone::Bad, "Play a song with lyrics to see the changes.".into()));
             } else if crate::front::desktop() {
-                out.push((Tone::Note, "Tip: Esc → Scenery and Window hold more looks, such as glass blur, window opacity and fonts.".into()));
+                out.push((Tone::Note, "Tip: Settings → Scenery and Window hold more looks, such as glass blur, window opacity and fonts.".into()));
             } else if Preset::detect(cfg, app.pixel_supported()) != Some(Preset::SpicyLyrics) {
                 out.push((
                     Tone::Note,
@@ -618,6 +644,8 @@ pub fn intro(step: Step, app: &App, side: bool) -> String {
     let place = if side { "on the right" } else { "below" };
     let pixel = app.pixel_supported();
     match step {
+        Step::Customize if crate::front::desktop() => format!("Try the main looks while the song plays; the lyrics {place} change as you go."),
+        Step::Done if crate::front::desktop() => "You're ready. A few things worth knowing:".into(),
         Step::Lyrminal => "Rhylo is the new name of Lyrminal, and your Lyrminal files are still here. Bring over what you want to keep, or start from scratch. Either way, Lyrminal's own files are left as they are.".into(),
         Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Rhylo draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),
         Step::Customize if !pixel => format!("Try the looks while the song plays; the lyrics {place} change as you go. Everything is drawn with text, so your terminal's font shapes the look. ←→ changes the selected setting."),
@@ -653,24 +681,21 @@ const CELL_DONE_KEYS: [(&str, &str); 8] = [
     ("[ ]", "nudge the timing"),
 ];
 
-const DESKTOP_DONE_KEYS: [(&str, &str); 8] = [
-    ("Esc", "every setting"),
-    ("?", "all the keys"),
-    ("s", "choose another sync"),
-    ("L", "add your own lyrics"),
-    ("F11", "fullscreen"),
-    ("Space", "play or pause"),
-    ("p", "choose the player"),
-    ("[ ]", "nudge the timing"),
+const DESKTOP_DONE_KEYS: [(&str, &str); 5] = [
+    ("Syncs", "choose another sync"),
+    ("Library", "add your own lyrics"),
+    ("Settings", "every setting"),
+    ("Right-click", "more, like nudging the timing"),
+    ("Double-click", "fullscreen"),
 ];
 
-pub fn done_keys(pixel: bool) -> [(&'static str, &'static str); 8] {
+pub fn done_keys(pixel: bool) -> &'static [(&'static str, &'static str)] {
     if crate::front::desktop() {
-        DESKTOP_DONE_KEYS
+        &DESKTOP_DONE_KEYS
     } else if pixel {
-        DONE_KEYS
+        &DONE_KEYS
     } else {
-        CELL_DONE_KEYS
+        &CELL_DONE_KEYS
     }
 }
 
@@ -816,7 +841,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect, hits: &mut UiHits) {
     }
     if guide.step == Step::Done {
         display.push((None, Line::default()));
-        for (k, d) in done_keys(guide.pixel) {
+        for &(k, d) in done_keys(guide.pixel) {
             display.push((
                 None,
                 Line::from(vec![

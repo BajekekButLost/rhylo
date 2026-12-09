@@ -40,6 +40,8 @@ pub enum Hit {
     Set(usize, crate::ui::settings::Direct),
     Slider(usize, Rect),
     GuideArea,
+    RowKey(usize, crossterm::event::KeyCode),
+    GuideKey(usize, crossterm::event::KeyCode),
 }
 
 pub struct Ctx {
@@ -554,13 +556,13 @@ impl Ui {
         let (title, hint, busy) = match &app.lyrics {
             LyricsState::NoPlayer => (
                 "No music player found".to_string(),
-                app.player_error.clone().unwrap_or_else(|| "Start Spotify, spotifast or any MPRIS player and Rhylo follows it. p picks one.".into()),
+                app.player_error.clone().unwrap_or_else(|| "Start Spotify, spotifast or any MPRIS player and Rhylo follows it.".into()),
                 false,
             ),
             LyricsState::NoTrack => ("Nothing is playing".to_string(), "Play a song and its lyrics show up here.".to_string(), false),
             LyricsState::Unsupported(what) => (what.to_string(), "There are no lyrics for this.".to_string(), false),
             LyricsState::Waiting | LyricsState::Loading => ("Looking for lyrics".to_string(), String::new(), true),
-            LyricsState::NotFound => ("No lyrics for this song".to_string(), "s searches every provider · L adds your own sync".to_string(), false),
+            LyricsState::NotFound => ("No lyrics for this song".to_string(), "Syncs searches every provider, and the Library adds your own.".to_string(), false),
             LyricsState::Ready { .. } => return false,
         };
         let cy = r.y + r.h * 0.42;
@@ -616,7 +618,7 @@ impl Ui {
             parts.push((format!("offset {offset:+} ms"), Some(Icon::TIMER), None));
         }
         if app.follow.manual {
-            parts.push(("f follows".into(), Some(Icon::SCROLL), Some(Action::Follow)));
+            parts.push(("Follow the song".into(), Some(Icon::SCROLL), Some(Action::Follow)));
         }
         if let Some(hint) = app.update.hint() {
             parts.push((hint, Some(Icon::UPDATE), Some(Action::Updates)));
@@ -624,7 +626,6 @@ impl Ui {
         parts.push(("Syncs".into(), Some(Icon::SYNCS), Some(Action::Syncs)));
         parts.push(("Library".into(), Some(Icon::LIBRARY), Some(Action::Library)));
         parts.push(("Settings".into(), Some(Icon::SETTINGS), Some(Action::Settings)));
-        parts.push(("Keys".into(), Some(Icon::KEYBOARD), Some(Action::Help)));
         let mut x = r.right() - margin;
         for (n, (label, icon, action)) in parts.iter().rev().enumerate() {
             let w = chip_w(pen, label, icon.is_some());

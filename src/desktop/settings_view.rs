@@ -14,11 +14,6 @@ const SIDEBAR: f32 = 212.0;
 const NAV_ROW: f32 = 38.0;
 const CONTROL_W: f32 = 300.0;
 
-enum Cap {
-    Text(&'static str),
-    Icon(Icon),
-}
-
 struct RowBox {
     y: f32,
     h: f32,
@@ -90,8 +85,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         }
     }
 
-    let footer_h = 34.0 * s;
-    let list = Rect::new(body.x, top, body.w, body.bottom() - top - footer_h - 10.0 * s);
+    let list = Rect::new(body.x, top, body.w, body.bottom() - top - 4.0 * s);
     let control_w = CONTROL_W.min(body.w * 0.42 / s) * s;
     let text_w = list.w - control_w - 56.0 * s;
     let mut boxes = Vec::with_capacity(items.len());
@@ -113,6 +107,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let offset = ui.scroll.view(scroll_key, list, total);
     let list_keep = ui.hits.len();
 
+    let defaults = crate::config::Config::default();
     let card = Rect::new(list.x, list.y - offset, list.w, total);
     let clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
     pen.clip = clip;
@@ -169,66 +164,36 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let left = control(ui, pen, app, &state, it, i, is_sel, ctl, ink, alpha);
         if locked {
             pen.icon(Icon::LOCK, left - 18.0 * s, r.y + r.h / 2.0, 14.0, ink.t(0.5 * fade));
+        } else if !is_default(&app.cfg, &defaults, &it.kind) {
+            let show = hot.max(if is_sel && ui.keyboard { 1.0 } else { 0.0 });
+            if show > 0.01 {
+                let b = Rect::new(left - 12.0 * s - 28.0 * s, r.y + r.h / 2.0 - 14.0 * s, 28.0 * s, 28.0 * s);
+                let own = ui.hover("reset", i, b);
+                if own > 0.0 {
+                    pen.fill(b, ink.t(0.1 * own * fade), b.w / 2.0);
+                }
+                pen.icon(Icon::RESET, b.x + b.w / 2.0, b.y + b.h / 2.0, 15.0, ink.t((0.35 + 0.55 * own) * show * fade));
+                ui.hits.push((b, Hit::Key(i, KeyCode::Char('r'))));
+            }
         }
     }
     pen.clip = NO_CLIP;
     ui.clip_hits(list_keep, list);
     ui.scroll.indicator(pen, scroll_key, list, list.right() + 8.0 * s, ink, fade);
-
-    let mut hints: Vec<(Cap, &str)> = vec![(Cap::Icon(Icon::ARROW_UP_DOWN), "move"), (Cap::Icon(Icon::ARROW_LEFT_RIGHT), "change"), (Cap::Icon(Icon::ENTER), "select")];
-    if state.page.is_none() && secs[section].title == "Providers" {
-        hints.push((Cap::Text("Space"), "on/off"));
-        hints.push((Cap::Text("K J"), "reorder"));
-    }
-    hints.push((Cap::Text("Tab"), "section"));
-    hints.push((Cap::Text("r"), "reset"));
-    hints.push((Cap::Text("Esc"), if state.page.is_some() { "back" } else { "close" }));
-    let mut x = body.x;
-    let fy = f.inner.bottom() - footer_h / 2.0 - 4.0 * s;
-    for (cap, label) in hints {
-        x += keycap(pen, x, fy, cap, ink, fade) + 7.0 * s;
-        x += pen.label_mid(label, x, fy, 12.5, 500, ink.t(0.5 * fade)) + 18.0 * s;
-    }
     false
 }
 
 fn row_desc(app: &App, state: &settings::SettingsState, items: &[Item], it: &Item, i: usize, selected: usize) -> String {
     if i == selected && (state.confirm.is_some() || state.editing.is_some()) {
-        if state.editing.is_some() {
-            return match it.kind {
-                Kind::Text { folder: true, .. } => "Type or paste a folder. Tab completes it, Enter saves, Esc cancels.".into(),
-                _ => "Type or paste, then Enter to save or Esc to cancel. Ctrl-V pastes.".into(),
-            };
-        }
         return draw::settings_desc(app, state, items, selected);
+    }
+    if matches!(it.kind, Kind::Action(SettingsAction::Update)) {
+        return app.update.desc();
     }
     if matches!(it.kind, Kind::Provider(_)) && i != selected {
         return String::new();
     }
     it.desc.clone()
-}
-
-fn keycap(pen: &mut Pen, x: f32, cy: f32, cap: Cap, ink: &Ink, fade: f32) -> f32 {
-    let s = pen.scale;
-    let w = match &cap {
-        Cap::Text(t) => pen.measure(t, 11.5, 600) + 14.0 * s,
-        Cap::Icon(_) => 26.0 * s,
-    }
-    .max(26.0 * s);
-    let r = Rect::new(x, cy - 12.0 * s, w, 24.0 * s);
-    pen.panel(r, &Panel {
-        fill: ink.t(0.07 * fade),
-        border: s.max(1.0),
-        stroke: ink.t(0.1 * fade),
-        ..Panel::flat([0.0; 4], 7.0 * s)
-    });
-    match cap {
-        Cap::Text(t) => {
-            pen.label_mid_center(t, r.x + r.w / 2.0, r.y + r.h / 2.0, 11.5, 600, ink.t(0.8 * fade));
-        }
-        Cap::Icon(icon) => pen.icon(icon, r.x + r.w / 2.0, r.y + r.h / 2.0, 14.0, ink.t(0.8 * fade)),
-    }
-    w
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -315,9 +280,24 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let sw = Rect::new(chev.x - 12.0 * s - 44.0 * s, cy - 13.0 * s, 44.0 * s, 26.0 * s);
             switch(ui, pen, sw, on, motion::key(id, 17), ink, alpha);
             ui.hits.push((sw, Hit::Key(i, KeyCode::Char(' '))));
+            let count = crate::providers::ordered_ids(cfg).len();
+            let mut x = sw.x - 10.0 * s;
+            for (j, (icon, code, usable)) in [(Icon::CHEVRON_DOWN, 'J', pos < count), (Icon::CHEVRON_UP, 'K', pos > 1)].into_iter().enumerate() {
+                let b = Rect::new(x - 28.0 * s, cy - 14.0 * s, 28.0 * s, 28.0 * s);
+                x = b.x - 2.0 * s;
+                let hot = ui.hover("reorder", i * 2 + j, b);
+                if usable && hot > 0.0 {
+                    pen.fill(b, ink.t(0.1 * hot * alpha), b.w / 2.0);
+                }
+                let a = if usable { 0.45 + 0.5 * hot } else { 0.15 };
+                pen.icon(icon, b.x + b.w / 2.0, cy, 16.0, ink.t(a * alpha));
+                if usable {
+                    ui.hits.push((b, Hit::Key(i, KeyCode::Char(code))));
+                }
+            }
             let badge = format!("#{pos}");
             let bw = pen.measure(&badge, 12.0, 700) + 16.0 * s;
-            let b = Rect::new(sw.x - 14.0 * s - bw, cy - 11.0 * s, bw, 22.0 * s);
+            let b = Rect::new(x - 8.0 * s - bw, cy - 11.0 * s, bw, 22.0 * s);
             pen.fill(b, ink.t(0.08 * alpha), 11.0 * s);
             pen.label_mid_center(&badge, b.x + b.w / 2.0, cy, 12.0, 700, ink.t(0.75 * alpha));
             b.x
@@ -348,6 +328,16 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             r.x
         }
         Kind::Info => ctl.right(),
+    }
+}
+
+fn is_default(cfg: &crate::config::Config, d: &crate::config::Config, kind: &Kind) -> bool {
+    match kind {
+        Kind::Toggle { get, .. } => get(cfg) == get(d),
+        Kind::Choice { get, .. } => get(cfg) == get(d),
+        Kind::Number { get, .. } => (get(cfg) - get(d)).abs() < 1e-9,
+        Kind::Text { get, .. } => get(cfg) == get(d),
+        _ => true,
     }
 }
 
