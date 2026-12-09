@@ -375,10 +375,9 @@ pub fn provider_page(id: &str) -> Vec<Item> {
     }
 }
 
-const TERMINAL_ONLY: [&str; 13] = [
+const TERMINAL_ONLY: [&str; 12] = [
     "Preset",
     "Renderer",
-    "Style",
     "Background",
     "Line gap",
     "Depth dimming",

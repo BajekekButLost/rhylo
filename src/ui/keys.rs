@@ -138,7 +138,7 @@ fn terminal(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('L') | KeyCode::F(3) => Action::Library,
         KeyCode::Char('R') | KeyCode::F(5) => Action::Refetch,
         KeyCode::Char('U') => Action::Updates,
-        KeyCode::Char('v') if !crate::front::desktop() => Action::ToggleStyle,
+        KeyCode::Char('v') => Action::ToggleStyle,
         KeyCode::Char('m') if !crate::front::desktop() => Action::ToggleRenderer,
         KeyCode::Char('t') => Action::ToggleTranslation,
         KeyCode::Char('r') => Action::ToggleRomanization,

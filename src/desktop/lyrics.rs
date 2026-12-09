@@ -6,7 +6,7 @@ use super::paint::{Color, Rect};
 use super::renderer::{GlyphInst, Layer, Quad};
 use super::text::{Glyph, Shaped, Style, Text};
 use crate::anim::Rgb;
-use crate::config::{Alignment, Background, Config, Renderer};
+use crate::config::{Alignment, Background, Config, Renderer, VisualStyle};
 use crate::lyrics::Credits;
 use crate::lyrics::process::Prepared;
 use crate::render::pixel::{PixelRenderer, load_fonts};
@@ -14,6 +14,7 @@ use crate::render::{Follow, FrameInput};
 use crate::theme::Theme;
 
 const ROWS_PER_LINE: f32 = 2.0;
+const STYLE_FADE: f32 = 0.32;
 
 pub fn row_height(cfg: &Config, scale: f32) -> f32 {
     (cfg.desktop.text_size * scale).max(8.0) / ROWS_PER_LINE
@@ -64,10 +65,27 @@ pub struct LyricsView {
     pixel: Option<PixelRenderer>,
     pub image: Option<Image>,
     pub placed: Option<(Rect, f32)>,
+    style: Option<VisualStyle>,
+    fade: Fade,
 }
 
 impl LyricsView {
+    pub fn restyled(&self, cfg: &Config) -> bool {
+        self.style.is_some_and(|s| s != cfg.appearance.style)
+    }
+
+    fn begin_fade(&mut self, input: &Input) {
+        let style = input.cfg.appearance.style;
+        if self.style.is_some_and(|s| s != style)
+            && let Some(img) = self.image.as_ref()
+        {
+            self.fade = Some((img.pixels.clone(), img.width, img.height, 0.0));
+        }
+        self.style = Some(style);
+    }
+
     pub fn frame(&mut self, input: &Input, text: &mut Text, layer: &mut Layer) -> Output {
+        self.begin_fade(input);
         let pixel = self.pixel.get_or_insert_with(|| {
             let mut fonts = load_fonts();
             super::text::prefer_sans(&mut fonts.system);
@@ -113,11 +131,12 @@ impl LyricsView {
             height: canvas.h as u32,
             pixels,
         });
+        let fading = blend_fade(&mut self.fade, &mut self.image, input);
         let placed = Rect::new(area.x.round(), area.y.round(), canvas.w as f32, canvas.h as f32);
         self.placed = Some((placed, input.reveal.clamp(0.0, 1.0)));
         let info = out.info;
         let mut result = Output {
-            animating: info.animating,
+            animating: info.animating || fading,
             base: info.base,
             total: info.total,
             viewport: info.viewport,
@@ -142,6 +161,25 @@ impl LyricsView {
         }
         result
     }
+}
+
+type Fade = Option<(Vec<u8>, u32, u32, f32)>;
+
+fn blend_fade(fade: &mut Fade, image: &mut Option<Image>, input: &Input) -> bool {
+    let Some((old, w, h, t)) = fade.as_mut() else { return false };
+    let Some(img) = image.as_mut() else { return false };
+    let speed = input.cfg.desktop.animation_speed.clamp(0.25, 4.0);
+    *t = (*t + input.dt as f32 * speed / STYLE_FADE).min(1.0);
+    if *w != img.width || *h != img.height || old.len() != img.pixels.len() || *t >= 1.0 {
+        *fade = None;
+        return false;
+    }
+    let k = super::motion::EASE.ease(*t);
+    let keep = ((1.0 - k) * 256.0) as u32;
+    for (p, o) in img.pixels.iter_mut().zip(old.iter()) {
+        *p = ((*p as u32 * (256 - keep) + *o as u32 * keep) >> 8) as u8;
+    }
+    true
 }
 
 #[allow(clippy::too_many_arguments)]

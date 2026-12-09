@@ -243,6 +243,7 @@ impl Onboarding {
             }
             Step::Song => rows.extend([Row::Next, Row::Back, Row::Skip]),
             Step::Customize if crate::front::desktop() => {
+                rows.extend(setting("Appearance", "Style"));
                 rows.extend(setting("Scenery", "Background"));
                 rows.extend(setting("Appearance", "Album art theming"));
                 rows.extend(setting("Appearance", "Alignment"));

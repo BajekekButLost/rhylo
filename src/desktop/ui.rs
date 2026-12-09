@@ -308,7 +308,9 @@ impl Ui {
         let lyrics_id = app.prepared().map(|(_, id)| id).unwrap_or(0);
         if lyrics_id != self.last_lyrics {
             self.last_lyrics = lyrics_id;
-            self.reveal.snap(0.0);
+            if !self.lyrics.restyled(&app.cfg) {
+                self.reveal.snap(0.0);
+            }
         }
         self.reveal.set_goal(if ready { 1.0 } else { 0.0 });
         self.reveal.step(ctx.dt);
