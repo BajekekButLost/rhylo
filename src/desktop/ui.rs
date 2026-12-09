@@ -1,5 +1,7 @@
 use std::time::Instant;
 
+use winit::window::CursorIcon;
+
 use super::icons::Icon;
 use super::lyrics::{self, LyricsView};
 use super::motion::{self, Motion};
@@ -111,6 +113,7 @@ pub struct Ui {
     last_lyrics: usize,
     pub bar: Option<Rect>,
     pub guide_rect: Option<Rect>,
+    pub fields: Vec<Rect>,
     pub modal_rect: Option<Rect>,
     pub last_item: Option<usize>,
     pub scroll: Scrolls,
@@ -134,6 +137,7 @@ impl Default for Ui {
             last_lyrics: 0,
             bar: None,
             guide_rect: None,
+            fields: Vec::new(),
             modal_rect: None,
             last_item: None,
             scroll: Scrolls::default(),
@@ -151,6 +155,21 @@ pub struct Built {
 impl Ui {
     pub fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
         self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h.clone())
+    }
+
+    pub fn cursor_icon(&self, x: f32, y: f32, lyric_seek: bool) -> CursorIcon {
+        if self.scrub.is_some() || self.dragging.is_some() {
+            return CursorIcon::Grabbing;
+        }
+        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(x, y));
+        let field = self.fields.iter().any(|r| r.contains(x, y));
+        match hit.map(|(_, h)| h) {
+            Some(Hit::Seek | Hit::Slider(..)) => CursorIcon::Grab,
+            Some(Hit::Key(..) | Hit::Target(_) | Hit::Guide(_)) if field => CursorIcon::Text,
+            Some(Hit::Lyric(_)) if lyric_seek => CursorIcon::Pointer,
+            Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea) | None => CursorIcon::Default,
+            Some(_) => CursorIcon::Pointer,
+        }
     }
 
     fn hovered(&self, r: Rect, ctx: &Ctx) -> bool {
@@ -184,6 +203,7 @@ impl Ui {
 
     pub fn build(&mut self, app: &mut App, text: &mut Text, frame: &mut Frame, ctx: &Ctx) -> Built {
         self.hits.clear();
+        self.fields.clear();
         self.cursor = ctx.cursor;
         self.bar = None;
         self.guide_rect = None;

@@ -285,6 +285,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
                 pen.fill(Rect::new(tx + w + 2.0 * s, cy - 9.0 * s, 2.0 * s, 18.0 * s), ink.a(alpha), 1.0 * s);
             }
             ui.hits.push((r, Hit::Key(i, KeyCode::Enter)));
+            ui.fields.push(r);
             r.x
         }
         Kind::Provider(id) => {

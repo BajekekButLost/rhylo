@@ -389,6 +389,9 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
             for (i, r) in rows.iter().enumerate() {
                 let Some((label, value, choice)) = draw::library_form_row(app, d, *r, i == selected) else { continue };
                 let rect = Rect::new(list.x, list.y - off + i as f32 * ROW * s, list.w, ROW * s - 4.0 * s);
+                if *r == crate::ui::library::Row::Location {
+                    ui.fields.push(rect);
+                }
                 row(
                     ui,
                     pen,
@@ -492,6 +495,9 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
             continue;
         }
         let label = onboarding::row_label(rw, step, app);
+        if rw.is_text() {
+            ui.fields.push(rect);
+        }
         let provider = match rw {
             onboarding::Row::Provider(id) => Some(id.clone()),
             _ => None,

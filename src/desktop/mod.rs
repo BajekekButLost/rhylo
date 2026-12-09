@@ -21,7 +21,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
 
 use self::gpu::Gpu;
 use self::renderer::{Frame, Renderer};
@@ -110,6 +110,7 @@ struct Shell {
     art_url: Option<String>,
     chrome: f32,
     cursor_hidden: bool,
+    cursor_icon: CursorIcon,
     error: Option<anyhow::Error>,
 }
 
@@ -139,6 +140,7 @@ impl Shell {
             art_url: None,
             chrome: 1.0,
             cursor_hidden: false,
+            cursor_icon: CursorIcon::Default,
             error: None,
         }
     }
@@ -258,6 +260,18 @@ impl Shell {
         }
         gpu.queue.present(surface);
         self.last_frame = now;
+    }
+
+    fn update_cursor(&mut self) {
+        let Some((x, y)) = self.cursor else { return };
+        let seek = self.core.as_ref().is_some_and(|c| c.app.cfg.scroll.click_seek != ClickSeek::Off);
+        let icon = self.ui.cursor_icon(x, y, seek);
+        if icon != self.cursor_icon {
+            self.cursor_icon = icon;
+            if let Some(w) = self.window.as_ref() {
+                w.set_cursor(icon);
+            }
+        }
     }
 
     fn toggle_fullscreen(&mut self) {
@@ -413,7 +427,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.occluded = o;
                 self.app().dirty = true;
             }
-            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::RedrawRequested => {
+                self.redraw();
+                self.update_cursor();
+            }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state != ElementState::Pressed {
@@ -470,6 +487,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 if self.chrome < 1.0 {
                     self.app().dirty = true;
                 }
+                self.update_cursor();
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor = None;
@@ -482,6 +500,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.ui.pressed = self.cursor;
                     self.app().dirty = true;
                     self.click(event_loop);
+                    self.update_cursor();
                 }
                 ElementState::Released => {
                     self.ui.pressed = None;
@@ -490,6 +509,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     if let Some(frac) = self.ui.scrub.take() {
                         self.app().seek_fraction(frac);
                     }
+                    self.update_cursor();
                 }
             },
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => self.app().press(crossterm::event::KeyCode::Esc),
