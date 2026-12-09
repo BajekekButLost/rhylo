@@ -95,6 +95,8 @@ impl Layer {
 
 #[derive(Default)]
 pub struct Frame {
+    pub lyrics: Option<super::lyrics::Image>,
+    pub lyrics_dirty: bool,
     pub scene: Layer,
     pub overlay: Layer,
     pub blur: f32,
@@ -126,6 +128,7 @@ struct Targets {
     quad_scene: wgpu::BindGroup,
     quad_blur: wgpu::BindGroup,
     quad_plain: wgpu::BindGroup,
+    lyrics: wgpu::Texture,
 }
 
 pub struct Renderer {
@@ -209,7 +212,7 @@ impl Renderer {
         });
         let quad_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("quad"),
-            entries: &[gpu::uniform_entry(0), gpu::texture_entry(1), gpu::sampler_entry(2), gpu::texture_entry(3)],
+            entries: &[gpu::uniform_entry(0), gpu::texture_entry(1), gpu::sampler_entry(2), gpu::texture_entry(3), gpu::texture_entry(4)],
         });
         let glyph_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("glyph"),
@@ -365,7 +368,7 @@ impl Renderer {
         (buf, group)
     }
 
-    fn quad_group(&self, device: &wgpu::Device, backdrop: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn quad_group(&self, device: &wgpu::Device, backdrop: &wgpu::TextureView, lyrics: &wgpu::TextureView) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("quad"),
             layout: &self.quad_layout,
@@ -385,6 +388,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(&self.picture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(lyrics),
                 },
             ],
         })
@@ -434,9 +441,11 @@ impl Renderer {
                 dim: 1.0,
             }));
         }
-        let quad_scene = self.quad_group(device, &scenery);
-        let quad_blur = self.quad_group(device, &levels[0].0);
-        let quad_plain = self.quad_group(device, &scene);
+        let lyrics = texture(device, "lyrics", w, h, wgpu::TextureFormat::Rgba8Unorm);
+        let lyrics_view = lyrics.create_view(&Default::default());
+        let quad_scene = self.quad_group(device, &scenery, &lyrics_view);
+        let quad_blur = self.quad_group(device, &levels[0].0, &lyrics_view);
+        let quad_plain = self.quad_group(device, &scene, &lyrics_view);
         self.targets = Some(Targets {
             size,
             scenery,
@@ -449,6 +458,7 @@ impl Renderer {
             quad_scene,
             quad_blur,
             quad_plain,
+            lyrics,
         });
     }
 
@@ -499,6 +509,33 @@ impl Renderer {
             queue.write_buffer(&self.glyph_buf.0, 0, bytemuck::cast_slice(&glyphs));
         }
         let Some(t) = self.targets.as_ref() else { return };
+        if frame.lyrics_dirty
+            && let Some(img) = frame.lyrics.as_ref()
+        {
+            let w = img.width.min(size.0.max(1));
+            let h = img.height.min(size.1.max(1));
+            if w > 0 && h > 0 && img.pixels.len() >= (img.width * img.height * 4) as usize {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &t.lyrics,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &img.pixels,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(img.width * 4),
+                        rows_per_image: Some(img.height),
+                    },
+                    wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
         queue.write_buffer(
             &t.scene_copy.0,
             0,

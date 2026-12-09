@@ -28,6 +28,17 @@ const BUNDLED: [&[u8]; 4] = [
     include_bytes!("../../assets/fonts/poppins/Poppins-Bold.ttf"),
 ];
 
+pub fn prefer_sans(system: &mut FontSystem) {
+    let installed: std::collections::HashSet<String> = system
+        .db()
+        .faces()
+        .flat_map(|f| f.families.iter().map(|(name, _)| name.clone()))
+        .collect();
+    if let Some(found) = SANS.iter().find(|f| installed.contains(**f)) {
+        system.db_mut().set_sans_serif_family(*found);
+    }
+}
+
 pub fn ui_family(name: &str) -> String {
     let name = name.trim();
     if name.is_empty() { UI_FAMILY.to_string() } else { name.to_string() }
@@ -43,8 +54,6 @@ pub struct Glyph {
     pub baseline: f32,
     pub advance: f32,
     pub start: usize,
-    pub end: usize,
-    pub line: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -140,10 +149,6 @@ impl<'a> Style<'a> {
         self
     }
 
-    pub fn leading(mut self, line_height: f32) -> Self {
-        self.line_height = line_height;
-        self
-    }
 }
 
 impl Text {
@@ -153,14 +158,7 @@ impl Text {
             system.db_mut().load_font_data(data.to_vec());
         }
         system.db_mut().load_font_data(super::icons::FONT.to_vec());
-        let installed: std::collections::HashSet<String> = system
-            .db()
-            .faces()
-            .flat_map(|f| f.families.iter().map(|(name, _)| name.clone()))
-            .collect();
-        if let Some(found) = SANS.iter().find(|f| installed.contains(**f)) {
-            system.db_mut().set_sans_serif_family(*found);
-        }
+        prefer_sans(&mut system);
         Self {
             system,
             swash: SwashCache::new(),
@@ -314,8 +312,6 @@ fn shape(system: &mut FontSystem, text: &str, style: &Style) -> Shaped {
                 baseline: run.line_y - g.font_size * g.y_offset,
                 advance: g.w,
                 start: g.start,
-                end: g.end,
-                line,
             });
         }
     }

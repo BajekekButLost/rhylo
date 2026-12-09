@@ -157,6 +157,7 @@ impl Ui {
         self.modal_rect = None;
         frame.scene.clear();
         frame.overlay.clear();
+        frame.lyrics_dirty = false;
         let ink = Ink::of(app);
         let s = ctx.scale;
         let (w, h) = ctx.size;
@@ -240,14 +241,31 @@ impl Ui {
                     wall: ctx.wall,
                     dt: ctx.dt,
                     cfg: &app.cfg,
+                    theme: &app.theme,
                     follow: &app.follow,
                     area: lyrics_area,
                     scale: s,
                     text: ink.text,
-                    accent: ink.accent,
                     reveal: self.reveal.position as f32,
                 };
-                self.lyrics.frame(&input, text, &mut frame.scene)
+                self.lyrics.image = frame.lyrics.take();
+                let quad_at = frame.scene.quads.len();
+                let out = self.lyrics.frame(&input, text, &mut frame.scene);
+                frame.lyrics = self.lyrics.image.take();
+                frame.lyrics_dirty = true;
+                if let Some((r, alpha)) = self.lyrics.placed {
+                    let clip = [lyrics_area.x, lyrics_area.y, lyrics_area.right(), lyrics_area.bottom()];
+                    frame.scene.quads.insert(quad_at, super::renderer::Quad {
+                        rect: [r.x, r.y, r.w, r.h],
+                        shape: [0.0; 4],
+                        fill: [0.0; 4],
+                        stroke: [0.0; 4],
+                        shade: [0.0; 4],
+                        clip,
+                        extra: [2.0, alpha, 0.0, 0.0],
+                    });
+                }
+                out
             };
             let item = prepared.scroll_target(t + app.cfg.scroll.lead_ms as f64 / 1000.0);
             if self.last_item != Some(item) {

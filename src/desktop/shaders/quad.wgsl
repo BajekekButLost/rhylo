@@ -7,6 +7,7 @@ struct Globals {
 @group(0) @binding(1) var backdrop: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
 @group(0) @binding(3) var picture: texture_2d<f32>;
+@group(0) @binding(4) var lyrics: texture_2d<f32>;
 
 struct Inst {
     @location(0) rect: vec4<f32>,
@@ -80,12 +81,14 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let local = clamp((o.screen - o.rect.xy) / max(o.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
     let behind = textureSample(backdrop, samp, o.screen / g.screen);
     let pic = textureSample(picture, samp, mix(o.extra.zw, vec2<f32>(1.0) - o.extra.zw, local));
+    let lyr = textureSample(lyrics, samp, (o.screen - o.rect.xy) / vec2<f32>(textureDimensions(lyrics)));
+    let source = select(pic, lyr, o.extra.x > 1.5);
     let inside = clamp(0.5 - d, 0.0, 1.0);
     let glass = clamp(o.shape.w, 0.0, 1.0);
     let tint = vec4<f32>(o.fill.rgb * o.fill.a, o.fill.a);
     var body = behind * glass * (1.0 - tint.a) + tint;
     body = body + vec4<f32>(vec3<f32>(0.06 * glass * (1.0 - local.y)), 0.0);
-    body = mix(body, pic * o.extra.y, clamp(o.extra.x, 0.0, 1.0));
+    body = mix(body, source * o.extra.y, clamp(o.extra.x, 0.0, 1.0));
     let ring = clamp(0.5 - abs(d + o.shape.y * 0.5) + o.shape.y * 0.5, 0.0, 1.0) * step(0.001, o.shape.y);
     let edge = vec4<f32>(o.stroke.rgb * o.stroke.a, o.stroke.a) * ring;
     let soft = max(o.shape.z, 0.001);
