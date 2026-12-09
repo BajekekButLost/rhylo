@@ -489,8 +489,12 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
     for (i, rw) in rows.iter().enumerate().skip(first).take(visible) {
         let rect = Rect::new(inner.x - 8.0 * s, y + (i - first) as f32 * row_h, inner.w + 16.0 * s, row_h - 4.0 * s);
         let label = onboarding::row_label(rw, step, app);
-        let value = onboarding::row_value(rw, app, if i == selected { editing.as_deref() } else { None });
-        let nav = matches!(rw, onboarding::Row::Next | onboarding::Row::Back | onboarding::Row::Skip);
+        let switch_on = match rw {
+            onboarding::Row::Import(p) => Some(p.get(&g.import)),
+            _ => None,
+        };
+        let value = if switch_on.is_some() { String::new() } else { onboarding::row_value(rw, app, if i == selected { editing.as_deref() } else { None }) };
+        let nav = matches!(rw, onboarding::Row::Next | onboarding::Row::Back | onboarding::Row::Skip | onboarding::Row::Fresh);
         row(
             ui,
             pen,
@@ -500,7 +504,7 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
                 value: &value,
                 selected: i == selected,
                 arrows: i == selected && rw.adjustable() && editing.is_none(),
-                strong: matches!(rw, onboarding::Row::Next),
+                strong: matches!(rw, onboarding::Row::Next | onboarding::Row::ImportNow),
                 check: false,
                 dim_label: nav && !matches!(rw, onboarding::Row::Next),
                 fade: 1.0,
@@ -508,6 +512,10 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
             ink,
             Hit::Guide(Target::Row(i)),
         );
+        if let Some(on) = switch_on {
+            let sw = Rect::new(rect.right() - 14.0 * s - 40.0 * s, rect.y + (rect.h - 24.0 * s) / 2.0, 40.0 * s, 24.0 * s);
+            super::settings_view::switch(ui, pen, sw, on, super::motion::key(&label, 31), ink, 1.0);
+        }
     }
     pen.paragraph(&desc, Rect::new(inner.x, inner.bottom() - desc_h - 28.0 * s, inner.w, desc_h), 13.0, 500, ink.t(0.62), TextAlign::Left);
     pen.fitted("↑↓ move · ←→ change · ↵ choose · Esc back", inner.x, inner.bottom() - 14.0 * s, inner.w, 12.0, 500, ink.t(0.4));

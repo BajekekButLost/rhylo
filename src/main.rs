@@ -95,7 +95,6 @@ fn main() -> Result<()> {
         }
     }
     setup_base(&args.global);
-    let imported = migrate::from_lyrminal();
     let runtime = tokio::runtime::Runtime::new()?;
     match command {
         Some(cli::Entry::Command(command)) => {
@@ -106,11 +105,11 @@ fn main() -> Result<()> {
             std::process::exit(code);
         }
         Some(cli::Entry::Tui) => {
-            let launch = launch::prepare(args.global.temp_base_directory, imported.notice());
+            let launch = launch::prepare(args.global.temp_base_directory, migrate::detect());
             runtime.block_on(tui::run(launch))
         }
         None => {
-            let launch = launch::prepare(args.global.temp_base_directory, imported.notice());
+            let launch = launch::prepare(args.global.temp_base_directory, migrate::detect());
             desktop::run(launch, &runtime)
         }
     }

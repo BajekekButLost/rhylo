@@ -13,10 +13,10 @@ pub struct Launch {
     pub stamp: Option<(SystemTime, u64)>,
     pub fresh: bool,
     pub temp: bool,
-    pub notice: Option<String>,
+    pub legacy: Option<crate::migrate::Found>,
 }
 
-pub fn prepare(temp: bool, notice: Option<String>) -> Launch {
+pub fn prepare(temp: bool, legacy: Option<crate::migrate::Found>) -> Launch {
     let fresh = !Config::path().exists();
     let stamp = Config::stamp();
     let cfg = match Config::load() {
@@ -32,7 +32,7 @@ pub fn prepare(temp: bool, notice: Option<String>) -> Launch {
         stamp,
         fresh,
         temp,
-        notice,
+        legacy,
     }
 }
 
@@ -63,10 +63,8 @@ pub fn start(launch: Launch, caps: TermCaps) -> (Core, Channels) {
     let (ipc_tx, ipc_rx) = mpsc::unbounded_channel();
     let server = ipc::serve(config::socket_path(), ipc_tx);
     let mut app = App::new(launch.cfg, launch.stamp, caps, player_tx, msg_tx);
+    app.legacy = launch.legacy;
     app.maybe_onboard(launch.fresh);
-    if let Some(notice) = launch.notice {
-        app.notify(notice);
-    }
     app.enable_update_checks();
     let core = Core {
         app,

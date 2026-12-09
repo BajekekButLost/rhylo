@@ -344,7 +344,7 @@ fn motion_mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn switch(ui: &mut Ui, pen: &mut Pen, r: Rect, on: bool, key: u64, ink: &Ink, alpha: f32) {
+pub fn switch(ui: &mut Ui, pen: &mut Pen, r: Rect, on: bool, key: u64, ink: &Ink, alpha: f32) {
     let s = pen.scale;
     let t = ui.motion.toward(key, on, 0.2, 0.2, EASE_OUT);
     let hot = ui.hover("switch", key as usize, r);

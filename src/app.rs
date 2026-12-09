@@ -183,6 +183,7 @@ pub struct App {
     last_scroll: Instant,
     pub overlay: Overlay,
     pub closing: Option<Overlay>,
+    pub legacy: Option<crate::migrate::Found>,
     settings_left: Option<(SettingsState, Instant)>,
     pub guide: Option<Onboarding>,
     pub toast: Option<(String, Instant)>,
@@ -258,6 +259,7 @@ impl App {
             last_scroll: now,
             overlay: Overlay::None,
             closing: None,
+            legacy: None,
             settings_left: None,
             guide: None,
             toast: None,
@@ -1950,6 +1952,7 @@ impl App {
         match self.state.onboarding {
             OnboardingStatus::Started => self.start_onboarding(),
             OnboardingStatus::Unknown if fresh => self.start_onboarding(),
+            OnboardingStatus::Unknown if self.legacy.is_some() => self.start_onboarding(),
             _ => {}
         }
     }
@@ -1961,13 +1964,39 @@ impl App {
             self.state.save();
         }
         self.toast = None;
-        let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop());
+        let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop(), self.legacy.as_ref().map(|f| f.available));
         if !self.cfg.providers.local_library.default_dir.trim().is_empty() {
             guide.stores_syncs = Some(true);
         }
         let first = guide.first();
         self.guide = Some(guide);
         self.guide_go(first);
+    }
+
+    fn import_lyrminal(&mut self, found: &crate::migrate::Found, wanted: crate::migrate::Parts) {
+        let done = crate::migrate::import_now(found, wanted);
+        if done.state {
+            self.state = State::load();
+            self.state.onboarding = OnboardingStatus::Started;
+            self.state.save();
+        }
+        if done.config
+            && let Err(e) = self.reload_config()
+        {
+            self.notify(format!("Lyrminal settings could not be read: {e}"));
+        }
+        if done.library {
+            self.library_changed(&crate::ipc::LibraryChange::default());
+        }
+        if self.track.is_some() && self.temporary.is_none() {
+            self.schedule_fetch(Duration::ZERO);
+        }
+        let missed = (wanted.config && !done.config) || (wanted.state && !done.state) || (wanted.library && !done.library) || (wanted.cache && !done.cache);
+        match (done.notice(), missed) {
+            (Some(n), false) => self.notify(n),
+            (Some(n), true) => self.notify(format!("{n}; the rest could not be copied")),
+            (None, _) => self.notify("Nothing could be copied from Lyrminal"),
+        }
     }
 
     fn guide_next(&self) -> Option<Step> {
@@ -2186,6 +2215,27 @@ impl App {
                     }
                 }
             }
+            GuideRow::Import(part) => {
+                if let Some(g) = self.guide.as_mut() {
+                    part.flip(&mut g.import);
+                }
+            }
+            GuideRow::ImportNow => {
+                let wanted = self.guide.as_ref().map(|g| g.import).unwrap_or_default();
+                if let Some(found) = self.legacy.take()
+                    && wanted.any()
+                {
+                    self.import_lyrminal(&found, wanted);
+                }
+                if let Some(next) = self.guide_next() {
+                    self.guide_go(next);
+                }
+            }
+            GuideRow::Fresh => {
+                if let Some(next) = self.guide_next() {
+                    self.guide_go(next);
+                }
+            }
             GuideRow::Next => match self.guide_next() {
                 Some(next) => self.guide_go(next),
                 None => self.finish_onboarding(false),
@@ -2323,7 +2373,7 @@ mod tests {
         let (player_tx, _player_rx) = tokio::sync::mpsc::unbounded_channel();
         let (msg_tx, _msg_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(Config::default(), Config::stamp(), TermCaps::default(), player_tx, msg_tx);
-        app.guide = Some(Onboarding::new(false));
+        app.guide = Some(Onboarding::new(false, None));
         app.guide_go(Step::Player);
         app
     }
@@ -2399,7 +2449,7 @@ mod tests {
     #[tokio::test]
     async fn text_only_tour_starts_with_the_terminal() {
         let mut app = app();
-        app.guide = Some(Onboarding::new(false));
+        app.guide = Some(Onboarding::new(false, None));
         app.guide_go(Step::Terminal);
         let shown = screen(&mut app, 160, 40);
         assert!(shown.iter().any(|l| l.contains("Your terminal")));
