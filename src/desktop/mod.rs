@@ -3,6 +3,7 @@ mod gpu;
 mod icons;
 mod input;
 mod lyrics;
+mod menu;
 mod motion;
 mod paint;
 mod renderer;
@@ -24,6 +25,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
 
 use self::gpu::Gpu;
+use self::menu::Command;
 use self::renderer::{Frame, Renderer};
 use self::scenery::Scenery;
 use self::text::Text;
@@ -46,6 +48,7 @@ pub enum UserEvent {
     Msg(AppMsg),
     Ipc(Incoming),
     Paste(String),
+    Notice(String),
 }
 
 pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -284,9 +287,115 @@ impl Shell {
         self.last_motion = Instant::now();
     }
 
+    fn open_menu(&mut self) {
+        let Some(at) = self.cursor else { return };
+        if !matches!(self.app().overlay, Overlay::None) || self.ui.guide_rect.is_some_and(|r| r.contains(at.0, at.1)) {
+            return;
+        }
+        let line = self.current_line();
+        let fullscreen = self.fullscreen;
+        let app = self.app();
+        let track = app.track.is_some();
+        let offset = track && app.track_offset_ms() != 0;
+        let mut entries = vec![
+            menu::entry("Choose a sync", Command::App(Action::Syncs)),
+            menu::entry("Local library", Command::App(Action::Library)),
+            menu::entry("Choose a player", Command::App(Action::Players)),
+            None,
+        ];
+        if track {
+            entries.push(menu::entry("Lyrics earlier by 50 ms", Command::App(Action::Offset(50))));
+            entries.push(menu::entry("Lyrics later by 50 ms", Command::App(Action::Offset(-50))));
+            if offset {
+                entries.push(menu::entry("Reset this song's timing", Command::App(Action::OffsetReset)));
+            }
+            entries.push(menu::entry("Fetch lyrics again", Command::App(Action::Refetch)));
+            entries.push(None);
+        }
+        if line.is_some() {
+            entries.push(menu::entry("Copy lyric line", Command::CopyLine));
+        }
+        if track {
+            entries.push(menu::entry("Copy song title", Command::CopyTitle));
+        }
+        entries.push(None);
+        entries.push(menu::entry(if fullscreen { "Exit fullscreen" } else { "Fullscreen" }, Command::Fullscreen));
+        entries.push(menu::entry("Settings", Command::App(Action::Settings)));
+        self.ui.menu = Some(menu::Menu::new(at, entries));
+        self.app().dirty = true;
+    }
+
+    fn close_menu(&mut self) -> bool {
+        let Some(m) = self.ui.menu.as_mut().filter(|m| m.open) else { return false };
+        m.open = false;
+        self.app().dirty = true;
+        true
+    }
+
+    fn current_line(&self) -> Option<String> {
+        let app = &self.core.as_ref()?.app;
+        let (prepared, _) = app.prepared()?;
+        let item = prepared.items.get(self.ui.last_item?)?;
+        let crate::lyrics::process::ItemKind::Line(i) = item.kind else { return None };
+        let text = prepared.lyrics.lines.get(i)?.lead.text();
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+
+    fn run_command(&mut self, command: Command) {
+        match command {
+            Command::App(action) => self.app().on_action(action),
+            Command::Fullscreen => self.toggle_fullscreen(),
+            Command::CopyLine => {
+                if let Some(text) = self.current_line() {
+                    self.copy(text, "Copied the lyric line");
+                }
+            }
+            Command::CopyTitle => {
+                let title = self.app().track.as_ref().map(|t| {
+                    if t.artists.is_empty() {
+                        t.title.clone()
+                    } else {
+                        format!("{} — {}", t.title, t.artists.join(", "))
+                    }
+                });
+                if let Some(text) = title {
+                    self.copy(text, "Copied the song title");
+                }
+            }
+        }
+    }
+
+    fn copy(&mut self, text: String, done: &'static str) {
+        let proxy = self.proxy.clone();
+        tokio::task::spawn_blocking(move || {
+            let msg = match input::copy(&text) {
+                Ok(()) => done.to_string(),
+                Err(e) => e,
+            };
+            let _ = proxy.send_event(UserEvent::Notice(msg));
+        });
+    }
+
     fn click(&mut self, event_loop: &ActiveEventLoop) {
         let Some((x, y)) = self.cursor else { return };
         let hit = self.ui.hit_at(x, y);
+        if self.ui.menu.as_ref().is_some_and(|m| m.open) {
+            match hit {
+                Some(Hit::Menu(i)) => {
+                    let command = self.ui.menu.as_ref().and_then(|m| m.command(i));
+                    self.close_menu();
+                    if let Some(c) = command {
+                        self.run_command(c);
+                    }
+                }
+                Some(Hit::MenuArea) => {}
+                _ => {
+                    self.close_menu();
+                }
+            }
+            return;
+        }
         let overlay = !matches!(self.app().overlay, Overlay::None);
         if overlay {
             match hit {
@@ -349,6 +458,9 @@ impl Shell {
 
     fn shortcut(&mut self, key: &Key) -> bool {
         let ctrl = self.mods.control_key();
+        if matches!(key, Key::Named(NamedKey::Escape)) && self.close_menu() {
+            return true;
+        }
         let is = |c: &str| matches!(key, Key::Character(s) if s.eq_ignore_ascii_case(c));
         let overlay = !matches!(self.app().overlay, Overlay::None);
         if ctrl && (is("q") || is("w") && !self.app().editing()) {
@@ -382,6 +494,7 @@ impl Shell {
         let scale = self.scale();
         let (x, y) = self.cursor.unwrap_or((0.0, 0.0));
         self.ui.keyboard = false;
+        self.close_menu();
         let (dy, smooth) = match delta {
             MouseScrollDelta::LineDelta(_, l) => (-l * scroll::LINE * scale, true),
             MouseScrollDelta::PixelDelta(p) => (-p.y as f32, false),
@@ -420,6 +533,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::Msg(m) => app.on_msg(m),
             UserEvent::Ipc(m) => app.on_ipc(m),
             UserEvent::Paste(text) => app.paste(&text),
+            UserEvent::Notice(text) => {
+                app.notify(text);
+                app.dirty = true;
+            }
         }
     }
 
@@ -527,7 +644,15 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.update_cursor();
                 }
             },
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => self.app().press(crossterm::event::KeyCode::Esc),
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => {
+                if !self.close_menu() {
+                    self.app().press(crossterm::event::KeyCode::Esc);
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
+                self.ui.keyboard = false;
+                self.open_menu();
+            }
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WindowEvent::DroppedFile(path) => self.app().drop_file(&path),
             _ => {}

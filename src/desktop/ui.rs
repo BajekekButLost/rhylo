@@ -45,6 +45,8 @@ pub enum Hit {
     GuideArea,
     RowKey(usize, crossterm::event::KeyCode),
     GuideKey(usize, crossterm::event::KeyCode),
+    Menu(usize),
+    MenuArea,
 }
 
 pub struct Ctx {
@@ -118,6 +120,7 @@ pub struct Ui {
     tips: Vec<(Rect, String)>,
     tip: Option<(String, Rect, Instant)>,
     tip_shown: Option<(String, Rect)>,
+    pub menu: Option<super::menu::Menu>,
     pub modal_rect: Option<Rect>,
     pub last_item: Option<usize>,
     pub scroll: Scrolls,
@@ -145,6 +148,7 @@ impl Default for Ui {
             tips: Vec::new(),
             tip: None,
             tip_shown: None,
+            menu: None,
             modal_rect: None,
             last_item: None,
             scroll: Scrolls::default(),
@@ -174,7 +178,7 @@ impl Ui {
             Some(Hit::Seek | Hit::Slider(..)) => CursorIcon::Grab,
             Some(Hit::Key(..) | Hit::Target(_) | Hit::Guide(_)) if field => CursorIcon::Text,
             Some(Hit::Lyric(_)) if lyric_seek => CursorIcon::Pointer,
-            Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea) | None => CursorIcon::Default,
+            Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea | Hit::MenuArea) | None => CursorIcon::Default,
             Some(_) => CursorIcon::Pointer,
         }
     }
@@ -467,6 +471,8 @@ impl Ui {
                 pen.chunk();
             }
             animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
+            pen.chunk();
+            animating |= super::menu::draw(self, &mut pen, Rect::new(0.0, 0.0, w, h), &ink);
             animating |= self.draw_tip(&mut pen, &ink, ctx);
         }
         animating |= self.motion.busy || self.scroll.busy;
