@@ -115,8 +115,47 @@ pub struct GlobalArgs {
     pub socket: Option<String>,
 }
 
+impl Cli {
+    pub fn split(&mut self) -> (Option<Entry>, LaunchArgs) {
+        let mut launch = std::mem::take(&mut self.launch);
+        let entry = self.command.take().map(|command| match command {
+            Command::Tui(tui) => {
+                launch.merge(tui.launch);
+                Entry::Tui
+            }
+            other => Entry::Command(Box::new(other)),
+        });
+        (entry, launch)
+    }
+}
+
+impl LaunchArgs {
+    fn merge(&mut self, other: LaunchArgs) {
+        self.set.extend(other.set);
+        self.renderer = other.renderer.or(self.renderer.take());
+        self.style = other.style.or(self.style.take());
+        self.preset = other.preset.or(self.preset.take());
+        self.player = other.player.or(self.player.take());
+        self.offset = other.offset.or(self.offset);
+        self.no_controls |= other.no_controls;
+    }
+}
+
+pub enum Entry {
+    Tui,
+    Command(Box<Command>),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct TuiArgs {
+    #[command(flatten)]
+    pub launch: LaunchArgs,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    #[command(about = "Show the lyrics in this terminal instead of a window")]
+    Tui(TuiArgs),
     #[command(about = "Show where Rhylo keeps its files")]
     Paths(paths::PathsArgs),
     #[command(about = "Read and change the settings (everything except the lyrics providers)")]
@@ -239,6 +278,7 @@ pub fn read_value(value: Option<String>, what: &str) -> String {
 
 pub async fn run(command: Command) -> i32 {
     match command {
+        Command::Tui(_) => 2,
         Command::Paths(args) => paths::run(args),
         Command::Settings(args) => settings::run(args),
         Command::Providers(args) => providers::run(args),

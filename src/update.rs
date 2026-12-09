@@ -455,21 +455,22 @@ where
     Ok(dest)
 }
 
-fn restart_args() -> Vec<std::ffi::OsString> {
+fn restart_args(front: &[&str]) -> Vec<std::ffi::OsString> {
     let mut args = crate::config::relaunch_args();
     args.extend(crate::overrides::relaunch_args());
+    args.extend(front.iter().map(std::ffi::OsString::from));
     args
 }
 
 #[cfg(unix)]
-pub fn restart(path: &Path) -> std::io::Error {
+pub fn restart(path: &Path, front: &[&str]) -> std::io::Error {
     use std::os::unix::process::CommandExt;
-    std::process::Command::new(path).args(restart_args()).exec()
+    std::process::Command::new(path).args(restart_args(front)).exec()
 }
 
 #[cfg(not(unix))]
-pub fn restart(path: &Path) -> std::io::Error {
-    match std::process::Command::new(path).args(restart_args()).spawn() {
+pub fn restart(path: &Path, front: &[&str]) -> std::io::Error {
+    match std::process::Command::new(path).args(restart_args(front)).spawn() {
         Ok(_) => std::process::exit(0),
         Err(e) => e,
     }
