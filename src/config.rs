@@ -596,11 +596,21 @@ pub fn relaunch_args() -> Vec<std::ffi::OsString> {
 }
 
 fn user_dir(base_rel: &str, system: Option<PathBuf>) -> PathBuf {
-    match base_dir() {
+    match base_dir().map(Path::to_path_buf).or_else(test_base_dir) {
         Some(base) => base.join(base_rel),
         None => system.unwrap_or_else(|| PathBuf::from(".")),
     }
     .join("rhylo")
+}
+
+#[cfg(test)]
+fn test_base_dir() -> Option<PathBuf> {
+    Some(std::env::temp_dir().join(format!("rhylo-tests-{}", std::process::id())))
+}
+
+#[cfg(not(test))]
+fn test_base_dir() -> Option<PathBuf> {
+    None
 }
 
 pub fn config_dir() -> PathBuf {
