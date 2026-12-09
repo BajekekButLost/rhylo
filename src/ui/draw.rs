@@ -1302,10 +1302,8 @@ impl Graphics {
                     self.placed = Some(p);
                 }
             }
-            (_, Some((id, _))) => {
-                if self.placed.take().is_some() {
-                    kitty::delete_placements(out, *id)?;
-                }
+            (_, Some((id, _))) if self.placed.take().is_some() => {
+                kitty::delete_placements(out, *id)?;
             }
             _ => {}
         }

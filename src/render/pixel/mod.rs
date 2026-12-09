@@ -102,8 +102,7 @@ impl Part {
                 };
                 let total: f32 = (0..seg.len()).map(|pos| extent(pos) * out[seg[pos]].1).sum();
                 let mut cursor = (lo + hi) / 2.0 - total / 2.0;
-                for pos in 0..seg.len() {
-                    let k = seg[pos];
+                for (pos, &k) in seg.iter().enumerate() {
                     let s = out[k].1;
                     out[k].0 = cursor - self.syl_boxes[k].0 * s;
                     cursor += extent(pos) * s;
@@ -184,6 +183,7 @@ impl SylAnim {
 }
 
 type AnimKey = (usize, PartKind, usize);
+type HitBox = (f32, f32, f32, f32, f64);
 type LetterKey = (usize, PartKind, usize, usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -684,11 +684,11 @@ impl PixelRenderer {
         match img.content {
             SwashContent::Mask => layer.stamp_resampled(&img.data, w, h, left, top, k, shade),
             SwashContent::SubpixelMask => {
-                let a: Vec<u8> = img.data.chunks_exact(4).map(|p| p[1]).collect();
+                let a: Vec<u8> = img.data.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
                 layer.stamp_resampled(&a, w, h, left, top, k, shade)
             }
             SwashContent::Color => {
-                let a: Vec<u8> = img.data.chunks_exact(4).map(|p| p[3]).collect();
+                let a: Vec<u8> = img.data.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
                 layer.stamp_resampled(&a, w, h, left, top, k, shade)
             }
         }
@@ -703,7 +703,7 @@ impl PixelRenderer {
         let (w, h) = (img.placement.width as usize, img.placement.height as usize);
         let alpha: Vec<u8> = match img.content {
             SwashContent::Mask => img.data.clone(),
-            _ => img.data.chunks_exact(4).map(|p| p[3].max(p[1])).collect(),
+            _ => img.data.as_chunks::<4>().0.iter().map(|p| p[3].max(p[1])).collect(),
         };
         let m = Mask {
             w,
@@ -893,7 +893,7 @@ impl PixelRenderer {
                         _ => None,
                     };
                     let words_mode = input.scroll.click_seek == ClickSeek::Words && kind == SyncKind::Syllable && group.is_some();
-                    let mut boxes: HashMap<(i32, usize), (f32, f32, f32, f32, f64)> = HashMap::new();
+                    let mut boxes: HashMap<(i32, usize), HitBox> = HashMap::new();
                     for g in part.glyphs.iter().filter(|g| !g.blank) {
                         let key = (g.baseline as i32, if words_mode { g.word } else { 0 });
                         let gx0 = x0 + part.x + g.glyph.x;
@@ -1397,7 +1397,7 @@ mod tests {
         let mut renderer = PixelRenderer::new(load_fonts());
         let (glyphs, _) = shape(
             &mut renderer.fonts,
-            ShapeSpec { text: "o", ranges: &[0..1], words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700 },
+            ShapeSpec { text: "o", ranges: std::slice::from_ref(&(0..1)), words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700 },
         );
         let glyph = glyphs[0].glyph.clone();
         let mut last: Option<(f64, f64)> = None;
@@ -1519,8 +1519,7 @@ mod tests {
         let lyrics = sample();
         let mut renderer = PixelRenderer::new(load_fonts());
         for (name, style, t) in [("spring", VisualStyle::Spring, 4.6), ("spring-held", VisualStyle::Spring, 6.4), ("bloom", VisualStyle::Bloom, 4.6)] {
-            let mut appearance = AppearanceConfig::default();
-            appearance.style = style;
+            let appearance = AppearanceConfig { style, ..Default::default() };
             let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Bloom, join_split_words: false, fix_background: false });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
@@ -1555,15 +1554,15 @@ mod tests {
     #[ignore]
     fn render_transition_strips() {
         let lyrics = sample();
-        let strips: [(&str, VisualStyle, &[f64], (u32, u32, u32, u32)); 3] = [
+        type Strip<'a> = (&'a str, VisualStyle, &'a [f64], (u32, u32, u32, u32));
+        let strips: [Strip; 3] = [
             ("held", VisualStyle::Spring, &[6.25, 6.45, 6.65, 6.85, 7.05, 7.25, 7.45, 7.75, 8.3], (440, 320, 360, 90)),
             ("handover", VisualStyle::Spring, &[3.6, 3.85, 3.95, 4.05, 4.2, 4.35, 4.6, 5.2], (60, 230, 760, 250)),
             ("bloom-handover", VisualStyle::Bloom, &[3.6, 3.85, 4.0, 4.2, 4.4, 4.7, 5.2], (60, 230, 760, 250)),
         ];
         for (name, style, times, (cx, cy, cw, chh)) in strips {
             let mut renderer = PixelRenderer::new(load_fonts());
-            let mut appearance = AppearanceConfig::default();
-            appearance.style = style;
+            let appearance = AppearanceConfig { style, ..Default::default() };
             let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Bloom, join_split_words: false, fix_background: false });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();

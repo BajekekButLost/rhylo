@@ -50,7 +50,7 @@ impl Ink {
     }
 }
 
-fn group_of<'a>(prepared: &'a Prepared, line: usize, group: Group) -> Option<&'a VocalGroup> {
+fn group_of(prepared: &Prepared, line: usize, group: Group) -> Option<&VocalGroup> {
     let l = prepared.lyrics.lines.get(line)?;
     match group {
         Group::Lead => Some(&l.lead),

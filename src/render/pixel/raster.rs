@@ -178,7 +178,7 @@ impl Canvas {
             let t = if self.h > 1 { y as f32 / (self.h - 1) as f32 } else { 0.0 };
             let [r, g, b] = top.mix(bottom, t).to_u8();
             let row = &mut self.px[y * self.w * 4..(y + 1) * self.w * 4];
-            for p in row.chunks_exact_mut(4) {
+            for p in row.as_chunks_mut::<4>().0 {
                 p[0] = r;
                 p[1] = g;
                 p[2] = b;
@@ -202,6 +202,7 @@ impl Canvas {
         p[3] = (255.0 * a + p[3] as f32 * inv).round() as u8;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_alpha(
         &mut self,
         data: &[u8],
@@ -238,6 +239,7 @@ impl Canvas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn disc(&mut self, cx: f32, cy: f32, radius: f32, softness: f32, color: Rgb, alpha: f32, clip: (i32, i32, i32, i32)) {
         if radius <= 0.0 || alpha <= 0.0 {
             return;
@@ -261,12 +263,12 @@ impl Canvas {
     }
 
     pub fn is_opaque(&self) -> bool {
-        self.px.chunks_exact(4).all(|p| p[3] == 255)
+        self.px.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
     }
 
     pub fn straight_rgba(&self) -> Vec<u8> {
         let mut out = self.px.clone();
-        for p in out.chunks_exact_mut(4) {
+        for p in out.as_chunks_mut::<4>().0 {
             let a = p[3];
             if a != 0 && a != 255 {
                 let k = 255.0 / a as f32;

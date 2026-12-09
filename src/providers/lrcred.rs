@@ -193,7 +193,7 @@ impl LyricsProvider for LrcRed {
                 return Ok(Vec::new());
             }
             let mut out: Vec<Candidate> = self.search_hits(q).await?.iter().map(|h| self.candidate(q, h)).collect();
-            out.sort_by(|a, b| a.tier.cmp(&b.tier));
+            out.sort_by_key(|c| c.tier);
             Ok(out)
         })
     }
