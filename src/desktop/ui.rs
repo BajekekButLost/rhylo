@@ -11,7 +11,7 @@ use super::scroll::Scrolls;
 use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
-use crate::config::WindowLayout;
+use crate::config::{VisualStyle, WindowLayout};
 use crate::player::Status;
 use crate::ui::draw::{Target, album_line, fmt_time, source_line};
 use crate::ui::keys::Action;
@@ -701,6 +701,9 @@ impl Ui {
             _ => Icon::PLAYER,
         };
         let chip_w = |pen: &mut Pen, label: &str, icon: bool| {
+            if label.is_empty() {
+                return pill_h;
+            }
             let iw = if icon { (STATUS_ICON + STATUS_ICON_GAP) * s } else { 0.0 };
             STATUS_PAD * s * 2.0 + iw + pen.measure(label, STATUS_TEXT, 600)
         };
@@ -712,22 +715,24 @@ impl Ui {
         }
         self.status_content(pen, player_chip, Some(icon), &left, player_color);
         self.hits.push((player_chip, Hit::Action(Action::Players)));
-        let mut parts: Vec<(String, Option<Icon>, Option<Action>)> = Vec::new();
+        let mut parts: Vec<(String, Option<Icon>, Option<Action>, Option<&str>)> = Vec::new();
         let offset = app.cfg.sync.offset_ms + app.track_offset_ms();
         if offset != 0 {
-            parts.push((format!("offset {offset:+} ms"), Some(Icon::TIMER), None));
+            parts.push((format!("offset {offset:+} ms"), Some(Icon::TIMER), None, None));
         }
         if app.follow.manual {
-            parts.push(("Follow the song".into(), Some(Icon::SCROLL), Some(Action::Follow)));
+            parts.push(("Follow the song".into(), Some(Icon::SCROLL), Some(Action::Follow), None));
         }
         if let Some(hint) = app.update.hint() {
-            parts.push((hint, Some(Icon::UPDATE), Some(Action::Updates)));
+            parts.push((hint, Some(Icon::UPDATE), Some(Action::Updates), None));
         }
-        parts.push(("Syncs".into(), Some(Icon::SYNCS), Some(Action::Syncs)));
-        parts.push(("Library".into(), Some(Icon::LIBRARY), Some(Action::Library)));
-        parts.push(("Settings".into(), Some(Icon::SETTINGS), Some(Action::Settings)));
+        parts.push(("Syncs".into(), Some(Icon::SYNCS), Some(Action::Syncs), None));
+        parts.push(("Library".into(), Some(Icon::LIBRARY), Some(Action::Library), None));
+        parts.push(("Settings".into(), Some(Icon::SETTINGS), Some(Action::Settings), None));
+        let (glyph, tip) = if ctx.fullscreen { (Icon::MINIMIZE, "Exit fullscreen") } else { (Icon::MAXIMIZE, "Fullscreen") };
+        parts.push((String::new(), Some(glyph), Some(Action::Fullscreen), Some(tip)));
         let mut x = r.right() - margin;
-        for (n, (label, icon, action)) in parts.iter().rev().enumerate() {
+        for (n, (label, icon, action, tip)) in parts.iter().rev().enumerate() {
             let w = chip_w(pen, label, icon.is_some());
             if x - w < player_chip.right() + margin * 2.0 {
                 break;
@@ -744,13 +749,101 @@ impl Ui {
             if let Some(act) = action {
                 self.hits.push((chip, Hit::Action(*act)));
             }
+            if let Some(t) = tip {
+                self.tip(chip, t);
+            }
             x -= STATUS_GAP * s;
+        }
+        self.status_view(pen, app, (player_chip.right() + margin * 2.0, x - margin), r.x + r.w / 2.0, cy, ink, a);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn status_view(&mut self, pen: &mut Pen, app: &App, (lo, hi): (f32, f32), mid: f32, cy: f32, ink: &Ink, a: f32) {
+        let LyricsState::Ready { prepared, .. } = &app.lyrics else { return };
+        let s = pen.scale;
+        let pill_h = STATUS_PILL * s;
+        let lyrics = &prepared.lyrics;
+        let mut toggles: Vec<(Icon, Action, bool, &str)> = Vec::new();
+        if lyrics.has_translation() {
+            let on = app.cfg.lyrics.translation;
+            toggles.push((Icon::TRANSLATION, Action::ToggleTranslation, on, if on { "Hide translation" } else { "Show translation" }));
+        }
+        if lyrics.has_romanization() {
+            let on = app.cfg.lyrics.romanization;
+            toggles.push((Icon::ROMANIZATION, Action::ToggleRomanization, on, if on { "Hide romanization" } else { "Show romanization" }));
+        }
+        if lyrics.lines.iter().any(|l| !l.background.is_empty()) {
+            let on = app.cfg.lyrics.background_vocals;
+            toggles.push((Icon::VOCALS, Action::ToggleBackgroundVocals, on, if on { "Hide background vocals" } else { "Show background vocals" }));
+        }
+        let styles = [
+            ("Rise", VisualStyle::Rise, "Words rise and glow as they are sung"),
+            ("Flow", VisualStyle::Flow, "A soft edge sweeps through each line"),
+        ];
+        let inset = 3.0 * s;
+        let widths: Vec<f32> = styles.iter().map(|(l, ..)| pen.measure(l, STATUS_TEXT, 600) + 24.0 * s).collect();
+        let seg_w = widths.iter().sum::<f32>() + inset * 2.0;
+        let total = seg_w + toggles.len() as f32 * (pill_h + STATUS_GAP * s) + if toggles.is_empty() { 0.0 } else { 4.0 * s };
+        let x0 = (mid - total / 2.0).min(hi - total).max(lo);
+        if x0 + total > hi {
+            return;
+        }
+        let seg = Rect::new(x0, cy - pill_h / 2.0, seg_w, pill_h);
+        pen.fill(seg, ink.t(0.07 * a), pill_h / 2.0);
+        let cur = styles.iter().position(|(_, v, _)| *v == app.cfg.appearance.style).unwrap_or(0);
+        let mut sx = seg.x + inset;
+        let mut spans = Vec::with_capacity(styles.len());
+        for w in &widths {
+            spans.push((sx, *w));
+            sx += w;
+        }
+        let (cx, cw) = spans[cur];
+        let px = self.motion.slide(motion::key("status-style", 0), cx - seg.x, motion::SLIDE);
+        let pw = self.motion.slide(motion::key("status-style", 1), cw, motion::SLIDE);
+        let knob_h = pill_h - inset * 2.0;
+        pen.panel(Rect::new(seg.x + px, seg.y + inset, pw, knob_h), &Panel {
+            shadow: 6.0 * s,
+            shadow_alpha: 0.22 * a,
+            ..Panel::flat(ink.t(0.18 * a), knob_h / 2.0)
+        });
+        for (j, ((label, _, tip), (x, w))) in styles.iter().zip(spans).enumerate() {
+            let b = Rect::new(x, seg.y, w, seg.h);
+            let on = j == cur;
+            let hot = if on { 0.0 } else { self.hover("status-style", 10 + j, b) };
+            let color = if on { ink.t(0.96 * a) } else { ink.t((0.5 + 0.4 * hot) * a) };
+            pen.label_mid_center(label, x + w / 2.0, cy, STATUS_TEXT, 600, color);
+            if !on {
+                self.hits.push((b, Hit::Action(Action::ToggleStyle)));
+                self.tip(b, tip);
+            }
+        }
+        let mut x = seg.right() + STATUS_GAP * s + 4.0 * s;
+        for (j, (icon, action, on, tip)) in toggles.into_iter().enumerate() {
+            let b = Rect::new(x, cy - pill_h / 2.0, pill_h, pill_h);
+            let hot = self.hover("status-toggle", j, b);
+            let down = self.press("status-toggle", j, b);
+            let lit = self.motion.toward(motion::key("status-toggle-on", j), on, 0.18, 0.18, motion::EASE);
+            let fill = ink.t((0.1 * hot + 0.14 * lit) * a);
+            if fill[3] > 0.0 {
+                pen.fill(b.scale_about_center(1.0 - 0.04 * down), fill, pill_h / 2.0);
+            }
+            let alpha = 0.5 + 0.3 * hot + 0.45 * lit;
+            pen.icon(icon, b.x + b.w / 2.0, cy, STATUS_ICON + 1.0, ink.t(alpha.min(1.0) * a));
+            self.hits.push((b, Hit::Action(action)));
+            self.tip(b, tip);
+            x += pill_h + STATUS_GAP * s;
         }
     }
 
     fn status_content(&self, pen: &mut Pen, chip: Rect, icon: Option<Icon>, label: &str, color: Color) {
         let s = pen.scale;
         let cy = chip.y + chip.h / 2.0;
+        if label.is_empty() {
+            if let Some(i) = icon {
+                pen.icon(i, chip.x + chip.w / 2.0, cy, STATUS_ICON, color);
+            }
+            return;
+        }
         let mut x = chip.x + STATUS_PAD * s;
         if let Some(i) = icon {
             pen.icon(i, x + STATUS_ICON * s / 2.0, cy, STATUS_ICON, color);

@@ -36,6 +36,10 @@ impl Icon {
     pub const CHEVRON_DOWN: Icon = Icon('\u{e06d}');
     pub const TRASH: Icon = Icon('\u{e18d}');
     pub const RESET: Icon = Icon('\u{e148}');
+    pub const TRANSLATION: Icon = Icon('\u{e0fe}');
+    pub const ROMANIZATION: Icon = Icon('\u{e3d9}');
+    pub const MAXIMIZE: Icon = Icon('\u{e112}');
+    pub const MINIMIZE: Icon = Icon('\u{e11a}');
 
     pub fn section(title: &str) -> Icon {
         match title {
