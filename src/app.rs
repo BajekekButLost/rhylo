@@ -51,6 +51,7 @@ pub enum SyncRow {
     Candidate(Candidate),
 }
 
+#[derive(Clone)]
 pub struct SyncPicker {
     pub generation: u64,
     pub pending: Vec<String>,
@@ -106,6 +107,7 @@ impl SyncPicker {
     }
 }
 
+#[derive(Clone)]
 pub enum Overlay {
     None,
     Help,
@@ -180,6 +182,7 @@ pub struct App {
     pub follow: Follow,
     last_scroll: Instant,
     pub overlay: Overlay,
+    pub closing: Option<Overlay>,
     settings_left: Option<(SettingsState, Instant)>,
     pub guide: Option<Onboarding>,
     pub toast: Option<(String, Instant)>,
@@ -254,6 +257,7 @@ impl App {
             follow: Follow::default(),
             last_scroll: now,
             overlay: Overlay::None,
+            closing: None,
             settings_left: None,
             guide: None,
             toast: None,
@@ -1036,7 +1040,14 @@ impl App {
     }
 
     fn set_overlay(&mut self, next: Overlay) {
-        if let Overlay::Settings(state) = std::mem::replace(&mut self.overlay, next) {
+        let leaving = matches!(next, Overlay::None) && !matches!(self.overlay, Overlay::None);
+        let old = std::mem::replace(&mut self.overlay, next);
+        if leaving {
+            self.closing = Some(old.clone());
+        } else if !matches!(self.overlay, Overlay::None) {
+            self.closing = None;
+        }
+        if let Overlay::Settings(state) = old {
             self.settings_left = Some((state, Instant::now()));
         }
     }

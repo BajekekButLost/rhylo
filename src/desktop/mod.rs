@@ -3,6 +3,7 @@ mod gpu;
 mod icons;
 mod input;
 mod lyrics;
+mod motion;
 mod paint;
 mod renderer;
 mod scenery;
@@ -421,8 +422,14 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.app().dirty = true;
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
-                ElementState::Pressed => self.click(event_loop),
+                ElementState::Pressed => {
+                    self.ui.pressed = self.cursor;
+                    self.app().dirty = true;
+                    self.click(event_loop);
+                }
                 ElementState::Released => {
+                    self.ui.pressed = None;
+                    self.app().dirty = true;
                     if let Some(frac) = self.ui.scrub.take() {
                         self.app().seek_fraction(frac);
                     }

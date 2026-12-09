@@ -90,6 +90,7 @@ pub enum Outcome {
     Remove(Entry),
 }
 
+#[derive(Clone)]
 pub struct LibraryDialog {
     pub track: Option<(TrackQuery, String)>,
     pub view: View,

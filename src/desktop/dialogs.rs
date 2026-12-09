@@ -1,6 +1,6 @@
 use super::icons::Icon;
 use super::paint::{Color, Panel, Pen, Rect, TextAlign, with_alpha};
-use super::ui::{Ctx, Hit, Ink, Ui};
+use super::ui::{Hit, Ink, Ui};
 use crate::app::{App, LyricsState, Overlay, SyncRow};
 use crate::providers::{ordered_ids, provider_name};
 use crate::ui::draw::{self, Target};
@@ -35,11 +35,12 @@ fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: &str
     let pad = 28.0 * s;
     pen.label(title, r.x + pad, r.y + 22.0 * s, 20.0, 700, ink.t(0.96 * fade));
     let close = Rect::new(r.right() - 22.0 * s - 32.0 * s, r.y + 18.0 * s, 32.0 * s, 32.0 * s);
-    let hot = ui.cursor.is_some_and(|(x, y)| close.contains(x, y));
-    if hot {
-        pen.fill(close, ink.t(0.1 * fade), close.w / 2.0);
+    let hot = ui.hover("close", 0, close);
+    let down = ui.press("close", 0, close);
+    if hot > 0.0 {
+        pen.fill(close.scale_about_center(1.0 - 0.06 * down), ink.t(0.1 * hot * fade), close.w / 2.0);
     }
-    pen.icon(Icon::CLOSE, close.x + close.w / 2.0, close.y + close.h / 2.0, 18.0, ink.t((if hot { 0.95 } else { 0.55 }) * fade));
+    pen.icon(Icon::CLOSE, close.x + close.w / 2.0, close.y + close.h / 2.0, 18.0, ink.t((0.55 + 0.4 * hot) * fade));
     ui.hits.push((close, Hit::Close));
     Frame {
         inner: Rect::new(r.x + pad, r.y + 64.0 * s, r.w - pad * 2.0, r.h - 64.0 * s - 20.0 * s),
@@ -58,14 +59,14 @@ struct RowLook<'a> {
     fade: f32,
 }
 
-fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, ctx: &Ctx, hit: Hit) {
+fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, hit: Hit) {
     let s = pen.scale;
     let fade = look.fade;
-    let hot = ctx.cursor.is_some_and(|(x, y)| r.contains(x, y));
+    let hot = ui.hover(look.label, (r.y / s) as usize, r);
     if look.selected {
         pen.fill(r, ink.a(0.2 * fade), 10.0 * s);
-    } else if hot {
-        pen.fill(r, ink.t(0.06 * fade), 10.0 * s);
+    } else if hot > 0.0 {
+        pen.fill(r, ink.t(0.06 * hot * fade), 10.0 * s);
     }
     let ty = r.y + (r.h - 18.0 * s) / 2.0 - 1.0 * s;
     let mut lx = r.x + 14.0 * s;
@@ -116,21 +117,21 @@ fn footer(pen: &mut Pen, f: &Frame, text: &str, ink: &Ink) {
     pen.fitted(text, f.inner.x, f.inner.bottom() - 16.0 * s, f.inner.w, 12.5, 500, ink.t(0.45 * f.fade));
 }
 
-pub fn overlay(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx: &Ctx, open: f32) -> bool {
+pub fn overlay(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
     match &app.overlay {
         Overlay::None => {
             ui.modal_rect = None;
             false
         }
-        Overlay::Help => help(ui, pen, full, ink, ctx, open),
-        Overlay::Settings(_) => settings_dialog(ui, pen, app, full, ink, ctx, open),
-        Overlay::Players { .. } => players(ui, pen, app, full, ink, ctx, open),
-        Overlay::Syncs(_) => syncs(ui, pen, app, full, ink, ctx, open),
-        Overlay::Library(_) => library(ui, pen, app, full, ink, ctx, open),
+        Overlay::Help => help(ui, pen, full, ink, open),
+        Overlay::Settings(_) => settings_dialog(ui, pen, app, full, ink, open),
+        Overlay::Players { .. } => players(ui, pen, app, full, ink, open),
+        Overlay::Syncs(_) => syncs(ui, pen, app, full, ink, open),
+        Overlay::Library(_) => library(ui, pen, app, full, ink, open),
     }
 }
 
-fn help(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink, ctx: &Ctx, open: f32) -> bool {
+fn help(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink, open: f32) -> bool {
     let s = pen.scale;
     let f = modal(ui, pen, full, (880.0 * s, 680.0 * s), "Keys", ink, open);
     let col_w = (f.inner.w - 32.0 * s) / 2.0;
@@ -174,11 +175,10 @@ fn help(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink, ctx: &Ctx, open: f32)
         "Rhylo is unofficial and not affiliated with Spicy Lyrics, lrc.red, Better Lyrics, lrcmux or LRCLIB. Any key closes this.",
         ink,
     );
-    let _ = ctx;
     false
 }
 
-fn settings_dialog(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx: &Ctx, open: f32) -> bool {
+fn settings_dialog(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
     let s = pen.scale;
     let Overlay::Settings(state) = &app.overlay else { return false };
     let f = modal(ui, pen, full, (980.0 * s, 700.0 * s), "Settings", ink, open);
@@ -190,11 +190,13 @@ fn settings_dialog(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &
     let nav_row = 34.0 * s;
     for (i, sec) in secs.iter().enumerate() {
         let r = Rect::new(f.inner.x - 8.0 * s, f.inner.y + i as f32 * nav_row, nav_w, nav_row - 4.0 * s);
-        let hot = ctx.cursor.is_some_and(|(x, y)| r.contains(x, y));
-        if i == section {
-            pen.fill(r, ink.a(0.22 * f.fade), 9.0 * s);
-        } else if hot {
-            pen.fill(r, ink.t(0.06 * f.fade), 9.0 * s);
+        let hot = ui.hover("nav", i, r);
+        if hot > 0.0 && i != section {
+            pen.fill(r, ink.t(0.06 * hot * f.fade), 9.0 * s);
+        }
+        if i == 0 {
+            let y = ui.motion.slide(super::motion::key("nav-sel", 0), f.inner.y + section as f32 * nav_row, super::motion::SLIDE);
+            pen.fill(Rect::new(r.x, y, r.w, r.h), ink.a(0.22 * f.fade), 9.0 * s);
         }
         let color = if i == section { ink.t(f.fade) } else { ink.t(0.62 * f.fade) };
         pen.icon(Icon::section(sec.title), r.x + 22.0 * s, r.y + r.h / 2.0, 16.0, if i == section { ink.a(f.fade) } else { color });
@@ -240,7 +242,6 @@ fn settings_dialog(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &
                 fade: f.fade,
             },
             ink,
-            ctx,
             Hit::Target(Target::Row(i)),
         );
     }
@@ -257,7 +258,7 @@ fn settings_dialog(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &
     false
 }
 
-fn players(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx: &Ctx, open: f32) -> bool {
+fn players(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
     let s = pen.scale;
     let Overlay::Players { selected } = &app.overlay else { return false };
     let selected = *selected;
@@ -282,7 +283,6 @@ fn players(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx
                 fade: f.fade,
             },
             ink,
-            ctx,
             Hit::Target(Target::Row(i)),
         );
     }
@@ -293,7 +293,7 @@ fn players(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx
     false
 }
 
-fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx: &Ctx, open: f32) -> bool {
+fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
     let s = pen.scale;
     let Overlay::Syncs(picker) = &app.overlay else { return false };
     let f = modal(ui, pen, full, (1000.0 * s, 760.0 * s), "Choose a sync", ink, open);
@@ -328,7 +328,6 @@ fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx: 
                         fade: f.fade,
                     },
                     ink,
-                    ctx,
                     Hit::Target(Target::Row(i)),
                 );
             }
@@ -357,7 +356,6 @@ fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx: 
                         fade: f.fade,
                     },
                     ink,
-                    ctx,
                     Hit::Target(Target::Row(i)),
                 );
             }
@@ -370,7 +368,7 @@ fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx: 
     busy
 }
 
-fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx: &Ctx, open: f32) -> bool {
+fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
     let s = pen.scale;
     let f = modal(ui, pen, full, (1040.0 * s, 760.0 * s), "Local library", ink, open);
     let card_w = 300.0 * s;
@@ -397,8 +395,9 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx
         LibView::Library => {
             let button = Rect::new(area.x, area.y, 230.0 * s, 38.0 * s);
             let sel = selected == 0;
-            let hot = ctx.cursor.is_some_and(|(x, y)| button.contains(x, y));
-            pen.fill(button, if sel { ink.a(0.9 * f.fade) } else { ink.a((if hot { 0.3 } else { 0.18 }) * f.fade) }, 19.0 * s);
+            let hot = ui.hover("import", 0, button);
+            let down = ui.press("import", 0, button);
+            pen.fill(button.scale_about_center(1.0 - 0.03 * down), if sel { ink.a(0.9 * f.fade) } else { ink.a((0.18 + 0.12 * hot) * f.fade) }, 19.0 * s);
             let on = if sel { [0.05, 0.05, 0.07, f.fade] } else { ink.t(f.fade) };
             let lw = pen.measure("Import a new sync", 14.0, 700);
             let lx = button.x + (button.w - lw - 22.0 * s) / 2.0;
@@ -432,9 +431,9 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx
                     let c = i % cols;
                     let card = Rect::new(area.x + c as f32 * (cw + gap), grid_top + (r - first) as f32 * (card_h + gap), cw, card_h);
                     let is_sel = selected == i + 1;
-                    let hot = ctx.cursor.is_some_and(|(x, y)| card.contains(x, y));
+                    let hot = ui.hover("card", i, card);
                     pen.panel(card, &Panel {
-                        fill: if is_sel { ink.a(0.22 * f.fade) } else { ink.t((if hot { 0.09 } else { 0.05 }) * f.fade) },
+                        fill: if is_sel { ink.a(0.22 * f.fade) } else { ink.t((0.05 + 0.04 * hot) * f.fade) },
                         border: s,
                         stroke: if is_sel { ink.a(0.7 * f.fade) } else { ink.t(0.08 * f.fade) },
                         ..Panel::flat([0.0; 4], 14.0 * s)
@@ -485,7 +484,6 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx
                         fade: f.fade,
                     },
                     ink,
-                    ctx,
                     Hit::Target(Target::Row(i)),
                 );
             }
@@ -511,7 +509,7 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ctx
     d.busy.is_some()
 }
 
-pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink, ctx: &Ctx) -> bool {
+pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bool {
     let s = pen.scale;
     let Some(g) = app.guide.as_ref() else { return false };
     let panel = r.inset(14.0 * s);
@@ -588,7 +586,6 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink, ctx:
                 fade: 1.0,
             },
             ink,
-            ctx,
             Hit::Guide(Target::Row(i)),
         );
     }

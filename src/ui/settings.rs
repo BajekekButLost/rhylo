@@ -1455,6 +1455,7 @@ pub fn step_value(cfg: &mut Config, kind: &Kind, dir: i32, shift: bool) -> bool 
     }
 }
 
+#[derive(Clone)]
 pub struct SettingsState {
     pub section: usize,
     pub item: usize,

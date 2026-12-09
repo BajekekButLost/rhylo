@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use super::icons::Icon;
 use super::lyrics::{self, LyricsView};
+use super::motion::{self, Motion};
 use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, rgba, with_alpha};
 use super::renderer::Frame;
 use super::text::Text;
@@ -87,9 +88,9 @@ pub struct Ui {
     pub scrub: Option<f64>,
     pub hover: Option<Hit>,
     pub cursor: Option<(f32, f32)>,
-    toast: Spring,
     toast_text: String,
-    pub modal: Spring,
+    pub motion: Motion,
+    pub pressed: Option<(f32, f32)>,
     reveal: Spring,
     last_lyrics: usize,
     pub bar: Option<Rect>,
@@ -106,9 +107,9 @@ impl Default for Ui {
             scrub: None,
             hover: None,
             cursor: None,
-            toast: Spring::new(0.0, 2.4, 0.78),
             toast_text: String::new(),
-            modal: Spring::new(0.0, 2.6, 0.82),
+            motion: Motion::default(),
+            pressed: None,
             reveal: Spring::new(0.0, 1.4, 1.0),
             last_lyrics: 0,
             bar: None,
@@ -133,6 +134,16 @@ impl Ui {
         ctx.cursor.is_some_and(|(x, y)| r.contains(x, y))
     }
 
+    pub fn hover(&mut self, tag: &str, index: usize, r: Rect) -> f32 {
+        let on = self.cursor.is_some_and(|(x, y)| r.contains(x, y));
+        self.motion.hover(motion::key(tag, index), on)
+    }
+
+    pub fn press(&mut self, tag: &str, index: usize, r: Rect) -> f32 {
+        let on = self.pressed.is_some_and(|(x, y)| r.contains(x, y)) && self.cursor.is_some_and(|(x, y)| r.contains(x, y));
+        self.motion.press(motion::key(tag, index), on)
+    }
+
     pub fn build(&mut self, app: &mut App, text: &mut Text, frame: &mut Frame, ctx: &Ctx) -> Built {
         self.hits.clear();
         self.cursor = ctx.cursor;
@@ -147,12 +158,12 @@ impl Ui {
         let mut animating = false;
         let mut line_changed = false;
 
+        self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
         let overlay_open = !matches!(app.overlay, Overlay::None);
-        self.modal.frequency = 2.6 * app.cfg.desktop.animation_speed.clamp(0.25, 4.0) as f64;
-        self.modal.set_goal(if overlay_open { 1.0 } else { 0.0 });
-        self.modal.step(ctx.dt);
-        animating |= !self.modal.is_settled();
-        let modal = self.modal.position.clamp(0.0, 1.2) as f32;
+        let modal = self.motion.toward(motion::key("modal", 0), overlay_open, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        if !overlay_open && modal <= 0.0 {
+            app.closing = None;
+        }
 
         let side = match app.cfg.desktop.layout {
             WindowLayout::Side => w > 620.0 * s,
@@ -294,16 +305,26 @@ impl Ui {
                 let r = Rect::new(0.0, 0.0, guide_w, h);
                 self.guide_rect = Some(r);
                 self.hits.push((r, Hit::GuideArea));
-                animating |= super::dialogs::guide(self, &mut pen, app, r, &ink, ctx);
+                animating |= super::dialogs::guide(self, &mut pen, app, r, &ink);
                 pen.chunk();
             }
             if modal > 0.001 {
                 let full = Rect::new(0.0, 0.0, w, h);
-                animating |= super::dialogs::overlay(self, &mut pen, app, full, &ink, ctx, modal);
+                if overlay_open {
+                    animating |= super::dialogs::overlay(self, &mut pen, app, full, &ink, modal);
+                } else if let Some(closing) = app.closing.take() {
+                    let keep = self.hits.len();
+                    let open = std::mem::replace(&mut app.overlay, closing);
+                    super::dialogs::overlay(self, &mut pen, app, full, &ink, modal);
+                    app.closing = Some(std::mem::replace(&mut app.overlay, open));
+                    self.hits.truncate(keep);
+                    self.modal_rect = None;
+                }
                 pen.chunk();
             }
-            animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink, ctx);
+            animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
         }
+        animating |= self.motion.busy;
         Built { animating, line_changed }
     }
 
@@ -356,7 +377,7 @@ impl Ui {
             self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx);
             y += 44.0 * s;
         }
-        self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), ink, ctx, false);
+        self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), ink, false);
     }
 
     fn draw_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx) {
@@ -385,7 +406,7 @@ impl Ui {
         let bar_h = 54.0 * s;
         let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s, body.w - 48.0 * s, bar_h);
         let controls_w = 150.0 * s;
-        self.transport(pen, app, Rect::new(r.x, r.y + 2.0 * s, controls_w, bar_h - 4.0 * s), ink, ctx, true);
+        self.transport(pen, app, Rect::new(r.x, r.y + 2.0 * s, controls_w, bar_h - 4.0 * s), ink, true);
         if app.cfg.appearance.show_progress {
             self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y + 10.0 * s, r.w - controls_w - 18.0 * s, 34.0 * s), ink, ctx);
         }
@@ -397,17 +418,19 @@ impl Ui {
         let pos = self.scrub.map(|f| f * len).unwrap_or_else(|| app.position(ctx.now));
         let frac = if len > 0.0 { (pos / len).clamp(0.0, 1.0) as f32 } else { 0.0 };
         let track = Rect::new(r.x, r.y + 6.0 * s, r.w, 5.0 * s);
-        let hot = self.hovered(Rect::new(r.x - 6.0 * s, r.y - 4.0 * s, r.w + 12.0 * s, 24.0 * s), ctx) || self.scrub.is_some();
-        let thick = if hot { 7.0 * s } else { 5.0 * s };
+        let zone = Rect::new(r.x - 6.0 * s, r.y - 4.0 * s, r.w + 12.0 * s, 24.0 * s);
+        let on = self.hovered(zone, ctx) || self.scrub.is_some();
+        let hot = self.motion.hover(motion::key("progress", 0), on);
+        let thick = (5.0 + 2.0 * hot) * s;
         let track = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
         pen.fill(track, ink.t(0.16), thick / 2.0);
         pen.fill(Rect::new(track.x, track.y, track.w * frac, track.h), ink.t(0.88), thick / 2.0);
-        if hot {
-            let k = 14.0 * s;
+        if hot > 0.01 {
+            let k = (8.0 + 6.0 * hot) * s;
             pen.panel(Rect::new(track.x + track.w * frac - k / 2.0, track.y + thick / 2.0 - k / 2.0, k, k), &Panel {
-                shadow: 10.0 * s,
-                shadow_alpha: 0.4,
-                ..Panel::flat(ink.t(1.0), k / 2.0)
+                shadow: 10.0 * s * hot,
+                shadow_alpha: 0.4 * hot,
+                ..Panel::flat(ink.t(hot), k / 2.0)
             });
         }
         let hit = Rect::new(r.x - 8.0 * s, r.y - 6.0 * s, r.w + 16.0 * s, 26.0 * s);
@@ -419,7 +442,7 @@ impl Ui {
         pen.label_right(&right, r.right(), track.bottom() + 8.0 * s, 12.0, 600, ink.t(0.55));
     }
 
-    fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx, compact: bool) {
+    fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, compact: bool) {
         let s = pen.scale;
         let playing = app.snapshot.as_ref().is_some_and(|x| x.status == Status::Playing);
         let big = if compact { 44.0 * s } else { 58.0 * s };
@@ -433,10 +456,12 @@ impl Ui {
             (Rect::new(x0 + small + gap, cy - big / 2.0, big, big), Action::PlayPause),
             (Rect::new(x0 + small + gap * 2.0 + big, cy - small / 2.0, small, small), Action::Next),
         ];
-        for (b, action) in buttons {
-            let hot = self.hovered(b, ctx);
+        for (i, (hit_box, action)) in buttons.into_iter().enumerate() {
+            let hot = self.hover("transport", i, hit_box);
+            let down = self.press("transport", i, hit_box);
+            let b = hit_box.scale_about_center(1.0 - 0.03 * down);
             let main = action == Action::PlayPause;
-            let fill = if main { ink.t(if hot { 1.0 } else { 0.92 }) } else { ink.t(if hot { 0.16 } else { 0.0 }) };
+            let fill = if main { ink.t(0.92 + 0.08 * hot) } else { ink.t(0.16 * hot) };
             pen.panel(b, &Panel {
                 shadow: if main { 18.0 * s } else { 0.0 },
                 shadow_alpha: 0.3,
@@ -451,7 +476,7 @@ impl Ui {
             };
             let nudge = if glyph == Icon::PLAY { b.w * 0.04 } else { 0.0 };
             pen.icon(glyph, b.x + b.w / 2.0 + nudge, b.y + b.h / 2.0, b.w * 0.42 / s, color);
-            self.hits.push((b, Hit::Action(action)));
+            self.hits.push((hit_box, Hit::Action(action)));
         }
     }
 
@@ -505,7 +530,12 @@ impl Ui {
         let ix = r.x + 22.0 * s;
         pen.icon(icon, ix + 7.0 * s, y + 8.5 * s, 14.0, player_color);
         let lw = pen.label(&left, ix + 22.0 * s, y, 12.5, 600, player_color) + 22.0 * s;
-        self.hits.push((Rect::new(ix - 6.0 * s, r.y, lw + 12.0 * s, r.h), Hit::Action(Action::Players)));
+        let chip = Rect::new(ix - 10.0 * s, r.y + 5.0 * s, lw + 20.0 * s, r.h - 10.0 * s);
+        let hot = self.hover("status-player", 0, chip);
+        if hot > 0.0 {
+            pen.fill(chip, ink.t(0.1 * hot * a), chip.h / 2.0);
+        }
+        self.hits.push((chip, Hit::Action(Action::Players)));
         let mut parts: Vec<(String, Option<Icon>, Option<Action>)> = Vec::new();
         let offset = app.cfg.sync.offset_ms + app.track_offset_ms();
         if offset != 0 {
@@ -522,16 +552,17 @@ impl Ui {
         parts.push(("Settings".into(), Some(Icon::SETTINGS), Some(Action::Settings)));
         parts.push(("Keys".into(), Some(Icon::KEYBOARD), Some(Action::Help)));
         let mut x = r.right() - 22.0 * s;
-        for (label, icon, action) in parts.iter().rev() {
+        for (n, (label, icon, action)) in parts.iter().rev().enumerate() {
             let tw = pen.measure(label, 12.5, 600);
             let iw = if icon.is_some() { 20.0 * s } else { 0.0 };
             x -= tw + iw;
             let chip = Rect::new(x - 10.0 * s, r.y + 5.0 * s, tw + iw + 20.0 * s, r.h - 10.0 * s);
-            let hot = action.is_some() && self.hovered(chip, ctx);
-            if hot {
-                pen.fill(chip, ink.t(0.1 * a), chip.h / 2.0);
+            let hot = if action.is_some() { self.hover("status", n, chip) } else { 0.0 };
+            let down = if action.is_some() { self.press("status", n, chip) } else { 0.0 };
+            if hot > 0.0 {
+                pen.fill(chip.scale_about_center(1.0 - 0.03 * down), ink.t(0.1 * hot * a), chip.h / 2.0);
             }
-            let alpha = if action.is_some() { if hot { 0.95 } else { 0.55 } } else { 0.75 };
+            let alpha = if action.is_some() { 0.55 + 0.4 * hot } else { 0.75 };
             if let Some(i) = icon {
                 pen.icon(*i, x + 7.0 * s, y + 8.5 * s, 14.0, ink.t(alpha * a));
             }
@@ -546,19 +577,14 @@ impl Ui {
         }
     }
 
-    fn draw_toast(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) -> bool {
+    fn draw_toast(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) -> bool {
         let s = pen.scale;
-        match &app.toast {
-            Some((msg, _)) => {
-                self.toast_text = msg.clone();
-                self.toast.set_goal(1.0);
-            }
-            None => self.toast.set_goal(0.0),
+        if let Some((msg, _)) = &app.toast {
+            self.toast_text = msg.clone();
         }
-        self.toast.step(ctx.dt);
-        let k = self.toast.position.clamp(0.0, 1.2) as f32;
-        if k < 0.005 {
-            return !self.toast.is_settled();
+        let k = self.motion.toward(motion::key("toast", 0), app.toast.is_some(), 0.4, 0.2, motion::EASE_OUT);
+        if k <= 0.0 {
+            return false;
         }
         let max_w = (r.w - 80.0 * s).min(680.0 * s);
         let shaped = pen.shape(&self.toast_text, 14.5, 600, Some(max_w - 40.0 * s), TextAlign::Center);
@@ -577,6 +603,6 @@ impl Ui {
         };
         pen.panel(Rect::new(x, y, box_w, box_h), &panel);
         pen.shaped(&shaped, x + 20.0 * s + (tw - shaped.width) / 2.0, y + 11.0 * s, ink.t(0.95 * alpha));
-        !self.toast.is_settled()
+        false
     }
 }
