@@ -43,7 +43,7 @@ pub struct Override {
 static OVERRIDES: OnceLock<Vec<Override>> = OnceLock::new();
 
 pub fn parse(pair: &str, flag: &str) -> Result<Override, String> {
-    let (key, value) = pair.split_once('=').ok_or_else(|| format!("{flag} needs KEY=VALUE, e.g. appearance.style=bloom"))?;
+    let (key, value) = pair.split_once('=').ok_or_else(|| format!("{flag} needs KEY=VALUE, e.g. appearance.style=flow"))?;
     make(key.trim(), value.trim(), flag)
 }
 
@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn overrides_apply_lock_and_stay_out_of_the_file() {
         let list = vec![
-            parse("appearance.style=bloom", "--set").unwrap(),
+            parse("appearance.style=flow", "--set").unwrap(),
             parse("providers.order=lrclib,spicy", "--set").unwrap(),
             make("appearance.preset", "spicy-lyrics", "--preset").unwrap(),
         ];
@@ -195,7 +195,7 @@ mod tests {
         base.sync.offset_ms = 40;
         let mut cfg = base.clone();
         apply_list(&list, &mut cfg);
-        assert_eq!(cfg.appearance.style, crate::config::VisualStyle::Bloom);
+        assert_eq!(cfg.appearance.style, crate::config::VisualStyle::Flow);
         assert_eq!(crate::providers::ordered_ids(&cfg)[1], "lrclib");
         assert!(cfg.appearance.glow);
         assert_eq!(lock_in(&list, "appearance.glow").map(|o| o.flag.as_str()), Some("--preset"));

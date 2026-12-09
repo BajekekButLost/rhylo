@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::SpicyLyrics));
         set(&mut cfg, "player.preferred", "a, b").unwrap();
         assert_eq!(cfg.player.preferred, vec!["a", "b"]);
-        assert!(set(&mut cfg, "appearance.style", "s").is_ok());
+        assert!(set(&mut cfg, "appearance.style", "r").is_ok());
         assert!(choice_index(&["staggered", "smooth"], "s").is_err());
         assert!(find("appearance.fontScal").err().unwrap().contains("appearance.fontScale"));
     }

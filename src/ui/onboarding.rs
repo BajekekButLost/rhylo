@@ -227,7 +227,7 @@ impl Onboarding {
                 }
                 if app.use_pixel() {
                     rows.extend(setting("Appearance", "Pixel font size"));
-                    if cfg.appearance.style == VisualStyle::Spring {
+                    if cfg.appearance.style == VisualStyle::Rise {
                         rows.extend(setting("Appearance", "Syllable spacing"));
                     }
                 } else {

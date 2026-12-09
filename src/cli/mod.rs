@@ -32,12 +32,12 @@ pub struct LaunchArgs {
         long = "set",
         value_name = "KEY=VALUE",
         allow_hyphen_values = true,
-        help = "Start with a setting changed just for this session, e.g. --set appearance.style=bloom (see rhylo settings list); repeat it for more"
+        help = "Start with a setting changed just for this session, e.g. --set appearance.style=flow (see rhylo settings list); repeat it for more"
     )]
     pub set: Vec<String>,
     #[arg(long, value_name = "cell|pixel", help = "Use this renderer for this session")]
     pub renderer: Option<String>,
-    #[arg(long, value_name = "spring|bloom", help = "Use this animation style for this session")]
+    #[arg(long, value_name = "rise|flow", help = "Use this animation style for this session")]
     pub style: Option<String>,
     #[arg(long, value_name = "rhylo|spicy-lyrics", help = "Use this look preset for this session")]
     pub preset: Option<String>,

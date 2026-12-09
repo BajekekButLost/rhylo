@@ -62,7 +62,7 @@ pub const HELP: &[BindingGroup] = &[
     BindingGroup {
         title: "View",
         bindings: &[
-            Binding { keys: "v", desc: "Switch style (Spring / Bloom)" },
+            Binding { keys: "v", desc: "Switch style (Rise / Flow)" },
             Binding { keys: RENDERER_KEY, desc: "Switch renderer (cell / pixel)" },
             Binding { keys: "t", desc: "Toggle translation" },
             Binding { keys: "r", desc: "Toggle romanization" },

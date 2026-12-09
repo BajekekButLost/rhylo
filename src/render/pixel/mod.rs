@@ -627,7 +627,7 @@ impl PixelRenderer {
             });
             let group = line.and_then(|line| part_group(part.kind, line));
             let spring_idle = idle
-                && input.style() == VisualStyle::Spring
+                && input.style() == VisualStyle::Rise
                 && input.prepared.lyrics.kind == SyncKind::Syllable
                 && group.is_some();
             let rest_scale = effects::SPLINES.word_scale.at(0.0) as f32;
@@ -775,7 +775,7 @@ impl PixelRenderer {
             translation: input.lyrics.translation,
             background: input.lyrics.background_vocals,
             center: input.appearance.alignment == Alignment::Center,
-            bloom: style == VisualStyle::Bloom,
+            bloom: style == VisualStyle::Flow,
             spacing: input.appearance.syllable_spacing,
         };
         if self.layout.as_ref().is_none_or(|l| l.key != key) {
@@ -785,7 +785,7 @@ impl PixelRenderer {
         }
         let prepared = input.prepared;
         let kind = prepared.lyrics.kind;
-        let t = if style == VisualStyle::Bloom { input.t - bloom::CLOCK_LAG } else { input.t };
+        let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
         let anchor = (lh * 0.4) as f64;
         let (target, silence) = input.scroll_target(t);
         let (total, credits_top) = {
@@ -855,7 +855,7 @@ impl PixelRenderer {
             let distance = item_idx.abs_diff(target);
             if let ItemKind::Interlude { start, end } = it.kind {
                 if state == State::Active {
-                    let dots = if style == VisualStyle::Bloom { effects::bloom_dots(t, start, end) } else { effects::spring_dots(t, start, end) };
+                    let dots = if style == VisualStyle::Flow { effects::bloom_dots(t, start, end) } else { effects::spring_dots(t, start, end) };
                     let spacing = size * 0.62;
                     let r0 = size * 0.17;
                     let total_w = spacing * 2.0;
@@ -871,7 +871,7 @@ impl PixelRenderer {
                         let cx = bx + spacing + (i as f32 - 1.0) * spacing * d.spread as f32;
                         let r = r0 * d.scale as f32;
                         let dy = d.lift as f32 * size;
-                        let alpha = if style == VisualStyle::Bloom { d.opacity as f32 } else { (d.opacity * (0.55 + 0.4 * d.fill)) as f32 };
+                        let alpha = if style == VisualStyle::Flow { d.opacity as f32 } else { (d.opacity * (0.55 + 0.4 * d.fill)) as f32 };
                         if input.appearance.glow && d.glow > 0.01 {
                             self.canvas.disc(cx, cy + dy, r, r * 1.6, glow_color, (d.glow * 0.35) as f32 * alpha, clip);
                         }
@@ -923,7 +923,7 @@ impl PixelRenderer {
             let active_target = if !static_kind && state == State::Active { 1.0 } else { 0.0 };
             let look = self.lines.step(item_idx, active_target, blur_target, input.dt);
             let line = &prepared.lyrics.lines[li];
-            let bloom_settling = style == VisualStyle::Bloom && state == State::Sung && t - line.full_end() < 1.5;
+            let bloom_settling = style == VisualStyle::Flow && state == State::Sung && t - line.full_end() < 1.5;
             let springs_busy = !self.springs_settled.get(&bi).copied().unwrap_or(true);
             let live = !static_kind && (state == State::Active || !look.settled || springs_busy || bloom_settling);
             let fade = if input.appearance.fade_previous && !manual && state == State::Sung && item_idx < target {
@@ -1059,16 +1059,16 @@ impl PixelRenderer {
         let Some(group) = part_group(part.kind, line).filter(|_| kind == SyncKind::Syllable) else {
             let act = match (part.kind, kind, style) {
                 (PartKind::Translation | PartKind::Roman { .. }, _, _) => 0.62,
-                (_, SyncKind::Line, VisualStyle::Bloom) => {
+                (_, SyncKind::Line, VisualStyle::Flow) => {
                     lerp(bloom::UNLIT as f64, bloom::LIT as f64, effects::bloom_line_tone(t, line.start, line.end)) as f32
                 }
-                (_, SyncKind::Line, VisualStyle::Spring) => {
+                (_, SyncKind::Line, VisualStyle::Rise) => {
                     let p = process::progress(t, line.start, line.end);
                     lerp(spring::LINE_UNLIT as f64, spring::ACTIVE_LIT as f64, p) as f32
                 }
                 _ => 0.6,
             };
-            let glow = if kind == SyncKind::Line && style == VisualStyle::Spring {
+            let glow = if kind == SyncKind::Line && style == VisualStyle::Rise {
                 effects::SPLINES.line_glow.at(process::progress(t, line.start, line.end)) as f32 * 0.4 * active
             } else {
                 0.0
@@ -1086,17 +1086,17 @@ impl PixelRenderer {
         };
 
         let (unlit, lit) = match style {
-            VisualStyle::Spring if background => (spring::BG_UNLIT, spring::BG_LIT),
-            VisualStyle::Spring => (spring::ACTIVE_UNLIT, spring::ACTIVE_LIT),
-            VisualStyle::Bloom if background => (bloom::BG_UNLIT, bloom::BG_LIT),
-            VisualStyle::Bloom => (bloom::UNLIT, bloom::LIT),
+            VisualStyle::Rise if background => (spring::BG_UNLIT, spring::BG_LIT),
+            VisualStyle::Rise => (spring::ACTIVE_UNLIT, spring::ACTIVE_LIT),
+            VisualStyle::Flow if background => (bloom::BG_UNLIT, bloom::BG_LIT),
+            VisualStyle::Flow => (bloom::UNLIT, bloom::LIT),
         };
         let words = process::words(group);
         let line_done = if state == State::Sung { Some(line.full_end()) } else { None };
         let emphasis_on = input.appearance.emphasis && !matches!(part.kind, PartKind::Roman { .. });
         let mut settled = true;
 
-        if style == VisualStyle::Spring {
+        if style == VisualStyle::Rise {
             let dt = input.dt;
             let rest_scale = effects::SPLINES.letter_scale.at(0.0);
             let rest_lift = effects::SPLINES.letter_lift.at(0.0);
@@ -1153,14 +1153,14 @@ impl PixelRenderer {
         }
 
         let mut edges: HashMap<i32, f64> = HashMap::new();
-        if style == VisualStyle::Bloom && state == State::Active {
+        if style == VisualStyle::Flow && state == State::Active {
             let fade = 0.882 * size as f64;
             for (row, ws) in edge_rows(part, group, &words) {
                 edges.insert(row, effects::bloom_row_edge(&ws, t, fade));
             }
         }
 
-        let chain = if style == VisualStyle::Spring {
+        let chain = if style == VisualStyle::Rise {
             let anims = &self.anims;
             part.syllable_chain(input.appearance.syllable_spacing, |si| {
                 anims
@@ -1183,7 +1183,7 @@ impl PixelRenderer {
             let origin0 = (gx0, baseline);
             let (ul, l) = (unlit, lit);
             match style {
-                VisualStyle::Spring => {
+                VisualStyle::Rise => {
                     let syl = self.anims.get(&(bi, part.kind, si)).copied().unwrap_or_else(SylAnim::new);
                     let (ca, cs) = chain[si.min(chain.len() - 1)];
                     let place = |x: f32| px + ca + (x - px) * cs;
@@ -1228,7 +1228,7 @@ impl PixelRenderer {
                         glows.push((key, gx, gy, glow, size * scale));
                     }
                 }
-                VisualStyle::Bloom => {
+                VisualStyle::Flow => {
                     let w = &words[g.word.min(words.len() - 1)];
                     let mut lift = bloom_lift(t - w.start) * 0.0588;
                     if let Some(done) = line_done {
@@ -1302,16 +1302,16 @@ fn rest_alpha(input: &FrameInput, rest: State, part: &Part, line: &LyricLine, t:
         return if rest == State::Sung { 0.32 } else { 0.26 };
     }
     let mut a = match (style, rest) {
-        (VisualStyle::Bloom, State::Sung) => {
+        (VisualStyle::Flow, State::Sung) => {
             let (lit, unlit) = if part.background { (bloom::BG_LIT, bloom::BG_UNLIT) } else { (bloom::LIT, bloom::UNLIT) };
             lerp(lit as f64, unlit as f64, effects::bloom_sung_dim(t - line.full_end())) as f32
         }
-        (VisualStyle::Bloom, _) if part.background => bloom::BG_UNLIT,
-        (VisualStyle::Bloom, _) => bloom::UNLIT,
-        (VisualStyle::Spring, State::Sung) => spring::SUNG,
+        (VisualStyle::Flow, _) if part.background => bloom::BG_UNLIT,
+        (VisualStyle::Flow, _) => bloom::UNLIT,
+        (VisualStyle::Rise, State::Sung) => spring::SUNG,
         _ => spring::NOT_SUNG,
     };
-    if part.background && style == VisualStyle::Spring {
+    if part.background && style == VisualStyle::Rise {
         a *= spring::BG_REST;
     }
     if matches!(part.kind, PartKind::Roman { timed: true, .. }) {
@@ -1518,9 +1518,9 @@ mod tests {
     fn render_preview_pngs() {
         let lyrics = sample();
         let mut renderer = PixelRenderer::new(load_fonts());
-        for (name, style, t) in [("spring", VisualStyle::Spring, 4.6), ("spring-held", VisualStyle::Spring, 6.4), ("bloom", VisualStyle::Bloom, 4.6)] {
+        for (name, style, t) in [("spring", VisualStyle::Rise, 4.6), ("spring-held", VisualStyle::Rise, 6.4), ("bloom", VisualStyle::Flow, 4.6)] {
             let appearance = AppearanceConfig { style, ..Default::default() };
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Bloom, join_split_words: false, fix_background: false });
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();
@@ -1556,14 +1556,14 @@ mod tests {
         let lyrics = sample();
         type Strip<'a> = (&'a str, VisualStyle, &'a [f64], (u32, u32, u32, u32));
         let strips: [Strip; 3] = [
-            ("held", VisualStyle::Spring, &[6.25, 6.45, 6.65, 6.85, 7.05, 7.25, 7.45, 7.75, 8.3], (440, 320, 360, 90)),
-            ("handover", VisualStyle::Spring, &[3.6, 3.85, 3.95, 4.05, 4.2, 4.35, 4.6, 5.2], (60, 230, 760, 250)),
-            ("bloom-handover", VisualStyle::Bloom, &[3.6, 3.85, 4.0, 4.2, 4.4, 4.7, 5.2], (60, 230, 760, 250)),
+            ("held", VisualStyle::Rise, &[6.25, 6.45, 6.65, 6.85, 7.05, 7.25, 7.45, 7.75, 8.3], (440, 320, 360, 90)),
+            ("handover", VisualStyle::Rise, &[3.6, 3.85, 3.95, 4.05, 4.2, 4.35, 4.6, 5.2], (60, 230, 760, 250)),
+            ("bloom-handover", VisualStyle::Flow, &[3.6, 3.85, 4.0, 4.2, 4.4, 4.7, 5.2], (60, 230, 760, 250)),
         ];
         for (name, style, times, (cx, cy, cw, chh)) in strips {
             let mut renderer = PixelRenderer::new(load_fonts());
             let appearance = AppearanceConfig { style, ..Default::default() };
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Bloom, join_split_words: false, fix_background: false });
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();

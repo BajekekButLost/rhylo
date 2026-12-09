@@ -169,7 +169,7 @@ impl CellRenderer {
         let prepared = input.prepared;
         let kind = prepared.lyrics.kind;
         let style = input.style();
-        let t = if style == VisualStyle::Bloom { input.t - bloom::CLOCK_LAG } else { input.t };
+        let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
         let anchor = (area.height as f64 * 0.4).floor();
         let (target, silence) = input.scroll_target(t);
         let mut spacing = self.space.settle(
@@ -307,7 +307,7 @@ impl CellRenderer {
                         && item_state == State::Active
                         && let ItemKind::Interlude { start, end } = it.kind
                     {
-                        let dots = if style == VisualStyle::Bloom {
+                        let dots = if style == VisualStyle::Flow {
                             effects::bloom_dots(t, start, end)
                         } else {
                             effects::spring_dots(t, start, end)
@@ -322,7 +322,7 @@ impl CellRenderer {
                             } else {
                                 "●"
                             };
-                            let alpha = if style == VisualStyle::Bloom {
+                            let alpha = if style == VisualStyle::Flow {
                                 d.opacity as f32
                             } else {
                                 (d.opacity * (0.55 + 0.4 * d.fill)) as f32
@@ -346,7 +346,7 @@ impl CellRenderer {
                 let mut link_text = vec![String::new(); row.links.len()];
                 let mut link_ink: Vec<Option<Ink>> = vec![None; row.links.len()];
 
-                let bloom_edge = if style == VisualStyle::Bloom
+                let bloom_edge = if style == VisualStyle::Flow
                     && active_amount > 0.0
                     && kind == SyncKind::Syllable
                     && let (Some(li), RowKind::Lyric(g) | RowKind::Roman { group: g, timed: true }) = (line_idx, &row.kind)
@@ -533,7 +533,7 @@ impl CellRenderer {
         let (_, it) = item.unwrap();
 
         match style {
-            VisualStyle::Spring => {
+            VisualStyle::Rise => {
                 let (unlit, lit) = if background {
                     (spring::BG_UNLIT, spring::BG_LIT)
                 } else {
@@ -585,7 +585,7 @@ impl CellRenderer {
                     }
                 }
             }
-            VisualStyle::Bloom => {
+            VisualStyle::Flow => {
                 let lit_tone = if background { bloom::BG_LIT } else { bloom::LIT };
                 let unlit = if background { bloom::BG_UNLIT } else { bloom::UNLIT };
                 match item_state {

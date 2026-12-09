@@ -391,17 +391,17 @@ fn desktop_sections() -> Vec<Section> {
                 setting(
                     "desktop.scenery",
                     "Background",
-                    "Flow lets the album's colours drift slowly behind the lyrics. Still is a calm gradient of the same colours. Solid uses one colour.",
+                    "Drift lets the album's colours float slowly behind the lyrics. Still is a calm gradient of the same colours. Solid uses one colour.",
                     Kind::Choice {
-                        options: &["flow", "still", "solid"],
+                        options: &["drift", "still", "solid"],
                         get: |c| match c.desktop.scenery {
-                            Scenery::Flow => 0,
+                            Scenery::Drift => 0,
                             Scenery::Still => 1,
                             Scenery::Solid => 2,
                         },
                         set: |c, i| {
                             c.desktop.scenery = match i {
-                                0 => Scenery::Flow,
+                                0 => Scenery::Drift,
                                 1 => Scenery::Still,
                                 _ => Scenery::Solid,
                             }
@@ -411,7 +411,7 @@ fn desktop_sections() -> Vec<Section> {
                 setting(
                     "desktop.sceneryMotion",
                     "Motion",
-                    "How fast the colours drift in Flow. 0 holds them still. The drift rests while the music is paused.",
+                    "How fast the colours move in Drift. 0 holds them still. The drift rests while the music is paused.",
                     Kind::Number {
                         min: 0.0,
                         max: 3.0,
@@ -761,11 +761,11 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "appearance.style",
                     "Style",
-                    "Spring: per-word gradient wipe with glow and springy emphasis. Bloom: one soft edge sweeping the line, rippling scroll and flame emphasis.",
+                    "Rise: per-word gradient wipe with glow and springy emphasis. Flow: one soft edge sweeping the line, rippling scroll and flame emphasis.",
                     Kind::Choice {
-                        options: &["spring", "bloom"],
-                        get: |c| (c.appearance.style == VisualStyle::Bloom) as usize,
-                        set: |c, i| c.appearance.style = if i == 1 { VisualStyle::Bloom } else { VisualStyle::Spring },
+                        options: &["rise", "flow"],
+                        get: |c| (c.appearance.style == VisualStyle::Flow) as usize,
+                        set: |c, i| c.appearance.style = if i == 1 { VisualStyle::Flow } else { VisualStyle::Rise },
                     },
                 ),
                 setting(
@@ -896,7 +896,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "appearance.syllableSpacing",
                     "Syllable spacing",
-                    "Pixel renderer, Spring style. Joined keeps the syllables of a word touching as they grow and shrink. Separate scales each syllable on its own, like Spicy Lyrics, so small gaps open inside words.",
+                    "Pixel renderer, Rise style. Joined keeps the syllables of a word touching as they grow and shrink. Separate scales each syllable on its own, like Spicy Lyrics, so small gaps open inside words.",
                     Kind::Choice {
                         options: &["joined", "separate"],
                         get: |c| (c.appearance.syllable_spacing == SyllableSpacing::Separate) as usize,

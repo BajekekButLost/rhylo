@@ -382,7 +382,7 @@ impl App {
             } else {
                 self.cfg.lyrics.interlude_threshold_secs
             },
-            extend_lines: self.cfg.appearance.style == VisualStyle::Bloom || fade,
+            extend_lines: self.cfg.appearance.style == VisualStyle::Flow || fade,
             join_split_words: self.cfg.lyrics.join_split_words,
             fix_background: self.cfg.lyrics.fix_background_lines,
         }
@@ -1792,13 +1792,13 @@ impl App {
             Action::ToggleStyle => {
                 self.toggle(|c| {
                     c.appearance.style = match c.appearance.style {
-                        VisualStyle::Spring => VisualStyle::Bloom,
-                        VisualStyle::Bloom => VisualStyle::Spring,
+                        VisualStyle::Rise => VisualStyle::Flow,
+                        VisualStyle::Flow => VisualStyle::Rise,
                     }
                 });
                 let name = match self.cfg.appearance.style {
-                    VisualStyle::Spring => "Spring",
-                    VisualStyle::Bloom => "Bloom",
+                    VisualStyle::Rise => "Rise",
+                    VisualStyle::Flow => "Flow",
                 };
                 self.notify(format!("Style: {name}"));
             }

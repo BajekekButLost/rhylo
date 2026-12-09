@@ -125,7 +125,7 @@ impl Scenery {
     }
 
     pub fn update(&mut self, dt: f64, playing: bool, cfg: &DesktopConfig) -> bool {
-        let moving = cfg.scenery == Mode::Flow && cfg.scenery_motion > 0.0;
+        let moving = cfg.scenery == Mode::Drift && cfg.scenery_motion > 0.0;
         let want = if playing && moving { 1.0 } else { 0.0 };
         let k = 1.0 - (-dt * 1.6).exp();
         self.flow += (want - self.flow) * k;
@@ -140,7 +140,7 @@ impl Scenery {
 
     pub fn uniform(&self, size: (u32, u32), cfg: &DesktopConfig, opacity: f32) -> SceneryUniform {
         let mode = match cfg.scenery {
-            Mode::Flow => 0.0,
+            Mode::Drift => 0.0,
             Mode::Still => 1.0,
             Mode::Solid => 2.0,
         };

@@ -28,7 +28,8 @@ pub struct Config {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Scenery {
-    Flow,
+    #[serde(alias = "flow")]
+    Drift,
     Still,
     Solid,
 }
@@ -65,7 +66,7 @@ pub struct DesktopConfig {
 impl Default for DesktopConfig {
     fn default() -> Self {
         Self {
-            scenery: Scenery::Flow,
+            scenery: Scenery::Drift,
             scenery_motion: 1.0,
             scenery_vibrance: 0.7,
             scenery_dim: 0.42,
@@ -352,8 +353,10 @@ pub enum Renderer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum VisualStyle {
-    Spring,
-    Bloom,
+    #[serde(alias = "spring")]
+    Rise,
+    #[serde(alias = "bloom")]
+    Flow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -410,7 +413,7 @@ impl Default for AppearanceConfig {
     fn default() -> Self {
         Self {
             renderer: Renderer::Pixel,
-            style: VisualStyle::Spring,
+            style: VisualStyle::Rise,
             album_theming: true,
             background: Background::Gradient,
             album_art: true,
@@ -861,7 +864,7 @@ mod tests {
         assert!(cfg.appearance.glow);
         assert_eq!(cfg.providers.spicy_lyrics.api_key, "sl_sk_kept");
         assert_eq!(cfg.sync.offset_ms, 120);
-        cfg.appearance.style = VisualStyle::Bloom;
+        cfg.appearance.style = VisualStyle::Flow;
         assert_eq!(Preset::detect(&cfg, true), None);
         Preset::Rhylo.apply(&mut cfg);
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::Rhylo));
