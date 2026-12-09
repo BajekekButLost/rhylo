@@ -20,7 +20,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle};
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use self::gpu::Gpu;
@@ -34,6 +34,7 @@ use crate::ipc::Incoming;
 use crate::launch::{self, Channels, Core, Launch};
 use crate::player::PlayerEvent;
 use crate::ui::draw::Target;
+use crate::ui::keys::Action;
 
 pub const APP_ID: &str = "rhylo";
 const IDLE_TICK: Duration = Duration::from_millis(250);
@@ -317,6 +318,37 @@ impl Shell {
         let _ = event_loop;
     }
 
+    fn shortcut(&mut self, key: &Key) -> bool {
+        let ctrl = self.mods.control_key();
+        let is = |c: &str| matches!(key, Key::Character(s) if s.eq_ignore_ascii_case(c));
+        let overlay = !matches!(self.app().overlay, Overlay::None);
+        if ctrl && (is("q") || is("w") && !self.app().editing()) {
+            self.app().on_action(Action::Quit);
+            return true;
+        }
+        if ctrl && is(",") {
+            if matches!(self.app().overlay, Overlay::Settings(_)) {
+                self.app().close_overlay();
+            } else {
+                self.app().on_action(Action::Settings);
+            }
+            return true;
+        }
+        match key {
+            Key::Named(NamedKey::F11) => {
+                self.app().on_action(Action::Fullscreen);
+                true
+            }
+            Key::Named(NamedKey::Escape) if !overlay && self.app().guide.is_none() => {
+                if self.fullscreen {
+                    self.toggle_fullscreen();
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn wheel(&mut self, delta: MouseScrollDelta) {
         let scale = self.scale();
         let (x, y) = self.cursor.unwrap_or((0.0, 0.0));
@@ -396,6 +428,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                             let _ = proxy.send_event(UserEvent::Paste(text));
                         }
                     });
+                    return;
+                }
+                if self.shortcut(&event.logical_key) {
                     return;
                 }
                 if let Some(key) = input::key_event(&event.logical_key, self.mods) {

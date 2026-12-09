@@ -1098,6 +1098,20 @@ impl App {
         self.press(code);
     }
 
+    pub fn editing(&self) -> bool {
+        let overlay = match &self.overlay {
+            Overlay::Settings(s) => s.editing.is_some(),
+            Overlay::Library(d) => d.editing.is_some(),
+            _ => false,
+        };
+        overlay || self.guide.as_ref().is_some_and(|g| g.editing.is_some())
+    }
+
+    pub fn close_overlay(&mut self) {
+        self.dirty = true;
+        self.set_overlay(Overlay::None);
+    }
+
     pub fn overlay_select(&mut self, i: usize) {
         self.dirty = true;
         match &mut self.overlay {

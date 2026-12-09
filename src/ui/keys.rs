@@ -101,6 +101,32 @@ pub const HELP: &[BindingGroup] = &[
 ];
 
 pub fn map(key: KeyEvent) -> Option<Action> {
+    if crate::front::desktop() {
+        return desktop(key);
+    }
+    terminal(key)
+}
+
+fn desktop(key: KeyEvent) -> Option<Action> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Char(_) if ctrl => None,
+        KeyCode::Esc
+        | KeyCode::Char('?')
+        | KeyCode::F(1)
+        | KeyCode::Char('j' | 'k' | 'g' | 'G')
+        | KeyCode::Up
+        | KeyCode::Down
+        | KeyCode::PageUp
+        | KeyCode::PageDown
+        | KeyCode::Home
+        | KeyCode::End
+        | KeyCode::Enter => None,
+        _ => terminal(key),
+    }
+}
+
+fn terminal(key: KeyEvent) -> Option<Action> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     Some(match key.code {
         KeyCode::Char('c') if ctrl => Action::Quit,
@@ -136,6 +162,6 @@ pub fn map(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('n') => Action::Next,
         KeyCode::Char('N') => Action::Previous,
         KeyCode::Enter => Action::SeekToCursor,
-        KeyCode::F(11) if crate::front::desktop() => Action::Fullscreen,        _ => return None,
+        _ => return None,
     })
 }
