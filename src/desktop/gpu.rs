@@ -19,12 +19,15 @@ impl Gpu {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display)));
         let size = window.inner_size();
         let surface = instance.create_surface(window).context("creating the window surface")?;
-        let adapter = futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .context("no graphics adapter can draw to this window")?;
+        let adapter = match display_adapter(&instance, &surface) {
+            Some(a) => a,
+            None => futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            }))
+            .context("no graphics adapter can draw to this window")?,
+        };
         let (device, queue) = futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rhylo"),
             required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
@@ -83,6 +86,46 @@ impl Gpu {
     pub fn size(&self) -> (u32, u32) {
         (self.config.width, self.config.height)
     }
+}
+
+fn display_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface) -> Option<wgpu::Adapter> {
+    let screens = display_gpus();
+    if screens.is_empty() {
+        return None;
+    }
+    let adapters = futures::executor::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    let rank = |a: &wgpu::Adapter| match a.get_info().backend {
+        wgpu::Backend::Vulkan => 0,
+        wgpu::Backend::Gl => 1,
+        _ => 2,
+    };
+    adapters
+        .into_iter()
+        .filter(|a| {
+            let info = a.get_info();
+            screens.contains(&(info.vendor, info.device)) && a.is_surface_supported(surface)
+        })
+        .min_by_key(rank)
+}
+
+fn display_gpus() -> Vec<(u32, u32)> {
+    let hex = |p: std::path::PathBuf| std::fs::read_to_string(p).ok().and_then(|s| u32::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok());
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else { return Vec::new() };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some((card, _)) = name.split_once('-') else { continue };
+        if !card.starts_with("card") || std::fs::read_to_string(e.path().join("status")).map(|s| s.trim() != "connected").unwrap_or(true) {
+            continue;
+        }
+        let dev = std::path::Path::new("/sys/class/drm").join(card).join("device");
+        if let (Some(v), Some(d)) = (hex(dev.join("vendor")), hex(dev.join("device")))
+            && !out.contains(&(v, d))
+        {
+            out.push((v, d));
+        }
+    }
+    out
 }
 
 pub fn target(device: &wgpu::Device, label: &str, width: u32, height: u32, format: wgpu::TextureFormat) -> wgpu::TextureView {
