@@ -115,6 +115,7 @@ pub struct Ui {
     pub last_item: Option<usize>,
     pub scroll: Scrolls,
     pub keyboard: bool,
+    pub focus: f32,
 }
 
 impl Default for Ui {
@@ -137,6 +138,7 @@ impl Default for Ui {
             last_item: None,
             scroll: Scrolls::default(),
             keyboard: false,
+            focus: 0.0,
         }
     }
 }
@@ -197,6 +199,7 @@ impl Ui {
 
         self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
         self.scroll.begin(ctx.dt);
+        self.focus = self.motion.toward(motion::key("focus-visible", 0), self.keyboard, 0.12, 0.2, motion::EASE);
         let overlay_open = !matches!(app.overlay, Overlay::None);
         let modal = self.motion.toward(motion::key("modal", 0), overlay_open, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         if !overlay_open && modal <= 0.0 {

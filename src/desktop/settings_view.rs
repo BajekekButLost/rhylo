@@ -80,7 +80,19 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
             top += 56.0 * s;
         }
         None => {
-            pen.label(secs[section].title, body.x, top - 2.0 * s, 22.0, 700, ink.t(0.96 * fade));
+            let w = pen.label(secs[section].title, body.x, top - 2.0 * s, 22.0, 700, ink.t(0.96 * fade));
+            if secs[section].title == "Providers" {
+                let x = body.x + w + 16.0 * s;
+                pen.fitted_mid(
+                    "Lyrics come from the first provider that has them.",
+                    x,
+                    top + 13.0 * s,
+                    body.right() - x,
+                    13.0,
+                    500,
+                    ink.t(0.5 * fade),
+                );
+            }
             top += 46.0 * s;
         }
     }
@@ -90,8 +102,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let text_w = list.w - control_w - 56.0 * s;
     let mut boxes = Vec::with_capacity(items.len());
     let mut y = 0.0;
+    let keyboard = ui.keyboard;
     for (i, it) in items.iter().enumerate() {
-        let desc = row_desc(app, &state, &items, it, i, selected);
+        let desc = row_desc(app, &state, &items, it, i, selected, keyboard);
         let desc_h = if desc.is_empty() { 0.0 } else { pen.shape(&desc, 12.5, 500, Some(text_w), TextAlign::Left).height };
         let h = (14.0 + 21.0) * s + if desc_h > 0.0 { desc_h + 4.0 * s } else { 0.0 } + 14.0 * s;
         let h = h.max(58.0 * s);
@@ -119,9 +132,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     });
     let sel_y = ui.motion.slide(motion::key("sel-y", section), sel_box.0, motion::SLIDE);
     let sel_h = ui.motion.slide(motion::key("sel-h", section), sel_box.1, motion::SLIDE);
-    if !items.is_empty() {
+    if !items.is_empty() && ui.focus > 0.0 {
         let r = Rect::new(card.x + 4.0 * s, card.y + sel_y + 4.0 * s, card.w - 8.0 * s, sel_h - 8.0 * s);
-        pen.fill(r, ink.a(0.13 * fade), 12.0 * s);
+        pen.fill(r, ink.a(0.13 * ui.focus * fade), 12.0 * s);
     }
     for (i, (it, b)) in items.iter().zip(&boxes).enumerate() {
         let r = Rect::new(card.x, card.y + b.y, card.w, b.h);
@@ -133,8 +146,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         }
         let visible = Rect::new(r.x, r.y.max(list.y), r.w, (r.bottom().min(list.bottom()) - r.y.max(list.y)).max(0.0));
         let hot = ui.hover("set-row", i, visible);
-        if hot > 0.0 && i != selected {
-            pen.fill(Rect::new(r.x + 4.0 * s, r.y + 4.0 * s, r.w - 8.0 * s, r.h - 8.0 * s), ink.t(0.04 * hot * fade), 12.0 * s);
+        let dim = if i == selected { 1.0 - ui.focus } else { 1.0 };
+        if hot > 0.0 && dim > 0.0 && !matches!(it.kind, Kind::Info) {
+            pen.fill(Rect::new(r.x + 4.0 * s, r.y + 4.0 * s, r.w - 8.0 * s, r.h - 8.0 * s), ink.t(0.04 * hot * dim * fade), 12.0 * s);
         }
         let row_hit = match &it.kind {
             Kind::Toggle { .. } | Kind::Text { .. } | Kind::Action(_) | Kind::Provider(_) | Kind::Preset { .. } => Hit::Key(i, KeyCode::Enter),
@@ -142,18 +156,19 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         };
         ui.hits.push((visible, row_hit));
         let is_sel = i == selected;
+        let focused = is_sel && keyboard;
         let label_y = r.y + 14.0 * s;
         let lx = r.x + 20.0 * s;
         let info = matches!(it.kind, Kind::Info);
-        let label_weight = if info || is_sel { 600 } else { 500 };
-        let label_color = ink.t((if is_sel || info { 0.97 } else { 0.86 }) * fade);
+        let label_weight = if info || focused { 600 } else { 500 };
+        let label_color = ink.t((if focused || info { 0.97 } else { 0.86 }) * fade);
         if b.desc_h > 0.0 {
             pen.fitted(&it.label, lx, label_y, text_w, 15.0, label_weight, label_color);
         } else {
             pen.fitted_mid(&it.label, lx, r.y + r.h / 2.0, text_w, 15.0, label_weight, label_color);
         }
         if b.desc_h > 0.0 {
-            let desc = row_desc(app, &state, &items, it, i, selected);
+            let desc = row_desc(app, &state, &items, it, i, selected, keyboard);
             let accent = is_sel && (state.confirm.is_some() || state.editing.is_some());
             let color = if accent { ink.a(0.95 * fade) } else { ink.t(0.55 * fade) };
             pen.paragraph(&desc, Rect::new(lx, label_y + 23.0 * s, text_w, b.desc_h), 12.5, 500, color, TextAlign::Left);
@@ -161,7 +176,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let ctl = Rect::new(r.right() - 20.0 * s - control_w, r.y, control_w, r.h);
         let locked = crate::overrides::item_lock(it).is_some();
         let alpha = if locked { 0.45 } else { 1.0 } * fade;
-        let left = control(ui, pen, app, &state, it, i, is_sel, ctl, ink, alpha);
+        let left = control(ui, pen, app, &state, it, i, focused, ctl, ink, alpha);
         if locked {
             pen.icon(Icon::LOCK, left - 18.0 * s, r.y + r.h / 2.0, 14.0, ink.t(0.5 * fade));
         } else if !is_default(&app.cfg, &defaults, &it.kind) {
@@ -183,14 +198,14 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     false
 }
 
-fn row_desc(app: &App, state: &settings::SettingsState, items: &[Item], it: &Item, i: usize, selected: usize) -> String {
+fn row_desc(app: &App, state: &settings::SettingsState, items: &[Item], it: &Item, i: usize, selected: usize, keyboard: bool) -> String {
     if i == selected && (state.confirm.is_some() || state.editing.is_some()) {
         return draw::settings_desc(app, state, items, selected);
     }
     if matches!(it.kind, Kind::Action(SettingsAction::Update)) {
         return app.update.desc();
     }
-    if matches!(it.kind, Kind::Provider(_)) && i != selected {
+    if matches!(it.kind, Kind::Provider(_)) && (i != selected || !keyboard) {
         return String::new();
     }
     it.desc.clone()
@@ -246,7 +261,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
         }
         Kind::Text { get, placeholder, .. } => {
             let r = Rect::new(ctl.right() - ctl.w.min(260.0 * s), cy - 17.0 * s, ctl.w.min(260.0 * s), 34.0 * s);
-            let editing = is_sel && state.editing.is_some();
+            let editing = state.item == i && state.editing.is_some();
             let focus = ui.motion.hover(motion::key(&it.label, 13), editing);
             let hot = ui.hover("field", i, r);
             pen.panel(r, &Panel {

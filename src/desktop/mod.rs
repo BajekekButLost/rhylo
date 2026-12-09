@@ -272,6 +272,7 @@ impl Shell {
         let overlay = !matches!(self.app().overlay, Overlay::None);
         if overlay {
             match hit {
+                Some(Hit::Target(Target::Row(i))) => self.app().overlay_activate(i),
                 Some(Hit::Target(t)) => self.app().overlay_click(Some(t), true),
                 Some(Hit::Modal) => self.app().overlay_click(None, true),
                 Some(Hit::Close) => self.app().overlay_click(None, false),
@@ -289,7 +290,7 @@ impl Shell {
         }
         match hit {
             Some(Hit::Action(a)) => self.app().on_action(a),
-            Some(Hit::Guide(Target::Row(i))) => self.app().guide_click(i),
+            Some(Hit::Guide(Target::Row(i))) => self.app().guide_key(i, crossterm::event::KeyCode::Enter),
             Some(Hit::GuideKey(i, code)) => self.app().guide_key(i, code),
             Some(Hit::Seek) => {
                 if let Some(bar) = self.ui.bar {

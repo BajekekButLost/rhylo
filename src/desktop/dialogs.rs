@@ -64,11 +64,17 @@ fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, hit: Hit) 
     let s = pen.scale;
     let fade = look.fade;
     let hot = ui.hover(&format!("{hit:?}"), 0, r);
-    if look.selected {
-        pen.fill(r, ink.a(0.2 * fade), 10.0 * s);
-    } else if hot > 0.0 {
-        pen.fill(r, ink.t(0.06 * hot * fade), 10.0 * s);
+    let focus = if look.selected { ui.focus } else { 0.0 };
+    if hot > 0.0 {
+        pen.fill(r, ink.t(0.06 * hot * (1.0 - focus) * fade), 10.0 * s);
     }
+    if focus > 0.0 {
+        pen.fill(r, ink.a(0.2 * focus * fade), 10.0 * s);
+    }
+    let look = RowLook {
+        selected: look.selected && ui.keyboard,
+        ..look
+    };
     let ty = r.y + (r.h - 18.0 * s) / 2.0 - 1.0 * s;
     let mut lx = r.x + 14.0 * s;
     if look.check {
@@ -279,7 +285,7 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
     match d.view {
         LibView::Library => {
             let button = Rect::new(area.x, area.y, 230.0 * s, 38.0 * s);
-            let sel = selected == 0;
+            let sel = selected == 0 && ui.keyboard;
             let hot = ui.hover("import", 0, button);
             let down = ui.press("import", 0, button);
             pen.fill(button.scale_about_center(1.0 - 0.03 * down), if sel { ink.a(0.9 * f.fade) } else { ink.a((0.18 + 0.12 * hot) * f.fade) }, 19.0 * s);
@@ -322,7 +328,7 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     if card.bottom() < grid.y || card.y > grid.bottom() {
                         continue;
                     }
-                    let is_sel = selected == i + 1;
+                    let is_sel = selected == i + 1 && ui.keyboard;
                     let hot = ui.hover("card", i, card);
                     pen.panel(card, &Panel {
                         fill: if is_sel { ink.a(0.22 * f.fade) } else { ink.t((0.05 + 0.04 * hot) * f.fade) },

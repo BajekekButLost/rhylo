@@ -1132,13 +1132,34 @@ impl App {
         self.press(code);
     }
 
+    pub fn overlay_activate(&mut self, i: usize) {
+        match &self.overlay {
+            Overlay::Settings(s) => {
+                let items = s.items(&self.cfg);
+                if items.get(i).is_none_or(|it| matches!(it.kind, Kind::Choice { .. } | Kind::Number { .. } | Kind::Info)) {
+                    self.overlay_select(i);
+                    return;
+                }
+            }
+            Overlay::Library(d) if d.editing.is_some() && d.selected == i => return,
+            _ => {}
+        }
+        self.overlay_key(i, KeyCode::Enter);
+    }
+
     pub fn guide_key(&mut self, i: usize, code: KeyCode) {
         self.dirty = true;
-        let Some((_, sel, _, editing)) = self.guide_state() else { return };
+        let Some((rows, sel, _, editing)) = self.guide_state() else { return };
+        if editing && sel == i && code == KeyCode::Enter {
+            return;
+        }
         if editing && sel != i {
             self.guide_press(KeyCode::Enter);
         }
         self.guide_select(i);
+        if code == KeyCode::Enter && matches!(rows.get(i).and_then(|r| r.kind()), Some(Kind::Number { .. })) {
+            return;
+        }
         self.guide_press(code);
     }
 
