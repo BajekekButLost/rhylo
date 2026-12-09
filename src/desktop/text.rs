@@ -19,6 +19,20 @@ const SANS: [&str; 12] = [
     "Arial",
 ];
 
+pub const UI_FAMILY: &str = "Poppins";
+
+const BUNDLED: [&[u8]; 4] = [
+    include_bytes!("../../assets/fonts/poppins/Poppins-Regular.ttf"),
+    include_bytes!("../../assets/fonts/poppins/Poppins-Medium.ttf"),
+    include_bytes!("../../assets/fonts/poppins/Poppins-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/poppins/Poppins-Bold.ttf"),
+];
+
+pub fn ui_family(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() { UI_FAMILY.to_string() } else { name.to_string() }
+}
+
 pub const ATLAS_W: u32 = 4096;
 pub const ATLAS_H: u32 = 2048;
 
@@ -135,6 +149,9 @@ impl<'a> Style<'a> {
 impl Text {
     pub fn new() -> Self {
         let mut system = FontSystem::new();
+        for data in BUNDLED {
+            system.db_mut().load_font_data(data.to_vec());
+        }
         let installed: std::collections::HashSet<String> = system
             .db()
             .faces()

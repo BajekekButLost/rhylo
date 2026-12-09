@@ -519,8 +519,8 @@ fn desktop_sections() -> Vec<Section> {
                 ),
                 setting(
                     "desktop.fontFamily",
-                    "Font",
-                    "Font family for the lyrics and the interface. Empty picks a clean sans-serif font that is installed.",
+                    "Lyrics font",
+                    "Font family for the lyrics. Empty picks a clean sans-serif font that is installed.",
                     Kind::Text {
                         get: |c| c.desktop.font_family.clone(),
                         set: |c, v| c.desktop.font_family = v.trim().to_string(),
@@ -530,8 +530,20 @@ fn desktop_sections() -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "desktop.uiFontFamily",
+                    "Interface font",
+                    "Font family for menus, dialogs, the track header and the status bar. Empty uses Poppins, which comes with Rhylo.",
+                    Kind::Text {
+                        get: |c| c.desktop.ui_font_family.clone(),
+                        set: |c, v| c.desktop.ui_font_family = v.trim().to_string(),
+                        secret: false,
+                        placeholder: "Poppins",
+                        folder: false,
+                    },
+                ),
+                setting(
                     "desktop.fontWeight",
-                    "Font weight",
+                    "Lyrics font weight",
                     "Weight of the lyrics: 100 is thin, 400 regular, 700 bold, 900 black.",
                     Kind::Number {
                         min: 100.0,

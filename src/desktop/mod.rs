@@ -213,7 +213,7 @@ impl Shell {
         if (self.chrome - goal).abs() < 0.004 {
             self.chrome = goal;
         }
-        let family = app.cfg.desktop.font_family.trim().to_string();
+        let family = text::ui_family(&app.cfg.desktop.ui_font_family);
         let ctx = Ctx {
             size: (w as f32, h as f32),
             scale,
