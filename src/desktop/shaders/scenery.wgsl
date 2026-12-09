@@ -84,9 +84,15 @@ fn field(p: vec2<f32>, t: f32, now: bool) -> vec3<f32> {
     return acc / max(total, 0.0001);
 }
 
+fn soft_floor(x: vec3<f32>, knee: f32) -> vec3<f32> {
+    return select(x, knee * exp((x - vec3<f32>(knee)) / knee), x < vec3<f32>(knee));
+}
+
 fn grade(c: vec3<f32>, vibrance: f32) -> vec3<f32> {
     let l = dot(c, vec3<f32>(0.299, 0.587, 0.114));
-    return clamp(mix(vec3<f32>(l), c, 1.0 + vibrance * 0.8), vec3<f32>(0.0), vec3<f32>(1.0));
+    let boosted = mix(vec3<f32>(l), c, 1.0 + vibrance * 0.8);
+    let low = soft_floor(boosted, 0.06);
+    return vec3<f32>(1.0) - soft_floor(vec3<f32>(1.0) - low, 0.06);
 }
 
 @fragment
