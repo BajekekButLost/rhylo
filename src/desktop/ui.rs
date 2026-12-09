@@ -785,10 +785,10 @@ impl Ui {
         let widths: Vec<f32> = styles.iter().map(|(l, ..)| pen.measure(l, STATUS_TEXT, 600) + 24.0 * s).collect();
         let seg_w = widths.iter().sum::<f32>() + inset * 2.0;
         let total = seg_w + toggles.len() as f32 * (pill_h + STATUS_GAP * s) + if toggles.is_empty() { 0.0 } else { 4.0 * s };
-        let x0 = (mid - total / 2.0).min(hi - total).max(lo);
-        if x0 + total > hi {
+        if hi - lo < total {
             return;
         }
+        let x0 = (mid - total / 2.0).min(hi - total).max(lo);
         let seg = Rect::new(x0, cy - pill_h / 2.0, seg_w, pill_h);
         pen.fill(seg, ink.t(0.07 * a), pill_h / 2.0);
         let cur = styles.iter().position(|(_, v, _)| *v == app.cfg.appearance.style).unwrap_or(0);
