@@ -1,0 +1,493 @@
+mod dialogs;
+mod gpu;
+mod input;
+mod lyrics;
+mod paint;
+mod renderer;
+mod scenery;
+mod text;
+mod ui;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle};
+use winit::keyboard::ModifiersState;
+use winit::window::{Fullscreen, Window, WindowId};
+
+use self::gpu::Gpu;
+use self::renderer::{Frame, Renderer};
+use self::scenery::Scenery;
+use self::text::Text;
+use self::ui::{Ctx, Hit, Ui};
+use crate::app::{AppMsg, Overlay};
+use crate::config::ClickSeek;
+use crate::ipc::Incoming;
+use crate::launch::{self, Channels, Core, Launch};
+use crate::player::PlayerEvent;
+use crate::ui::draw::Target;
+
+pub const APP_ID: &str = "rhylo";
+const IDLE_TICK: Duration = Duration::from_millis(250);
+const CHROME_IDLE: Duration = Duration::from_millis(2600);
+
+pub enum UserEvent {
+    Player(PlayerEvent),
+    Msg(AppMsg),
+    Ipc(Incoming),
+    Paste(String),
+}
+
+pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
+    crate::front::set_desktop();
+    let _guard = runtime.enter();
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build().context("opening a connection to the display")?;
+    let proxy = event_loop.create_proxy();
+    let start_fullscreen = launch.effective().desktop.start_fullscreen;
+    let (core, channels) = launch::start(launch, crate::term::TermCaps::default());
+    forward(channels, proxy.clone());
+    let mut shell = Shell::new(core, event_loop.owned_display_handle(), proxy, start_fullscreen);
+    event_loop.run_app(&mut shell).context("running the window")?;
+    if let Some(e) = shell.error.take() {
+        return Err(e);
+    }
+    if let Some(core) = shell.core.take() {
+        core.finish(&[]);
+    }
+    Ok(())
+}
+
+fn forward(channels: Channels, proxy: EventLoopProxy<UserEvent>) {
+    let Channels {
+        mut player_rx,
+        mut msg_rx,
+        mut ipc_rx,
+    } = channels;
+    tokio::spawn(async move {
+        loop {
+            let ev = tokio::select! {
+                Some(ev) = player_rx.recv() => UserEvent::Player(ev),
+                Some(m) = msg_rx.recv() => UserEvent::Msg(m),
+                Some(m) = ipc_rx.recv() => UserEvent::Ipc(m),
+                else => break,
+            };
+            if proxy.send_event(ev).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+struct Shell {
+    core: Option<Core>,
+    display: OwnedDisplayHandle,
+    proxy: EventLoopProxy<UserEvent>,
+    window: Option<Arc<Window>>,
+    gpu: Option<Gpu>,
+    renderer: Option<Renderer>,
+    text: Option<Text>,
+    scenery: Scenery,
+    ui: Ui,
+    frame: Frame,
+    mods: ModifiersState,
+    cursor: Option<(f32, f32)>,
+    last_motion: Instant,
+    fullscreen: bool,
+    start_fullscreen: bool,
+    start: Instant,
+    last_frame: Instant,
+    animating: bool,
+    occluded: bool,
+    art_url: Option<String>,
+    chrome: f32,
+    cursor_hidden: bool,
+    error: Option<anyhow::Error>,
+}
+
+impl Shell {
+    fn new(core: Core, display: OwnedDisplayHandle, proxy: EventLoopProxy<UserEvent>, start_fullscreen: bool) -> Self {
+        let now = Instant::now();
+        Self {
+            core: Some(core),
+            display,
+            proxy,
+            window: None,
+            gpu: None,
+            renderer: None,
+            text: None,
+            scenery: Scenery::default(),
+            ui: Ui::default(),
+            frame: Frame::default(),
+            mods: ModifiersState::empty(),
+            cursor: None,
+            last_motion: now,
+            fullscreen: false,
+            start_fullscreen,
+            start: now,
+            last_frame: now,
+            animating: true,
+            occluded: false,
+            art_url: None,
+            chrome: 1.0,
+            cursor_hidden: false,
+            error: None,
+        }
+    }
+
+    fn app(&mut self) -> &mut crate::app::App {
+        &mut self.core.as_mut().expect("core").app
+    }
+
+    fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let size = self.core.as_ref().and_then(|c| c.app.state.window).unwrap_or([1180, 760]);
+        let mut attrs = Window::default_attributes()
+            .with_title("Rhylo")
+            .with_transparent(true)
+            .with_min_inner_size(LogicalSize::new(420.0, 320.0))
+            .with_inner_size(LogicalSize::new(size[0].max(420) as f64, size[1].max(320) as f64));
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, APP_ID);
+        }
+        if self.start_fullscreen {
+            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
+            self.fullscreen = true;
+        }
+        let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
+        let gpu = Gpu::new(window.clone(), self.display.clone())?;
+        let renderer = Renderer::new(&gpu);
+        self.text = Some(Text::new());
+        self.gpu = Some(gpu);
+        self.renderer = Some(renderer);
+        window.request_redraw();
+        self.window = Some(window);
+        Ok(())
+    }
+
+    fn scale(&self) -> f32 {
+        self.window.as_ref().map(|w| w.scale_factor() as f32).unwrap_or(1.0)
+    }
+
+    fn sync_artwork(&mut self) {
+        let (url, image) = {
+            let app = &self.core.as_ref().expect("core").app;
+            match &app.artwork {
+                Some(a) => (Some(a.url.clone()), Some(a.image.clone())),
+                None => (None, None),
+            }
+        };
+        if url == self.art_url {
+            return;
+        }
+        self.art_url = url.clone();
+        if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
+            r.set_cover(gpu, image.as_deref());
+        }
+        let colors = match image.as_deref() {
+            Some(img) => scenery::extract(img),
+            None => scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
+        };
+        self.scenery.set_palette(url, colors);
+    }
+
+    fn redraw(&mut self) {
+        let now = Instant::now();
+        self.sync_artwork();
+        let scale = self.scale();
+        let Some(core) = self.core.as_mut() else { return };
+        let app = &mut core.app;
+        let dt = app.begin_frame(now);
+        let (Some(gpu), Some(renderer), Some(text)) = (self.gpu.as_mut(), self.renderer.as_mut(), self.text.as_mut()) else { return };
+        let (w, h) = gpu.size();
+        let playing = app.clock.is_playing();
+        let idle = now.saturating_duration_since(self.last_motion) > CHROME_IDLE;
+        let hide = self.fullscreen && idle && matches!(app.overlay, Overlay::None) && app.guide.is_none() && self.ui.scrub.is_none();
+        let goal = if hide { 0.0 } else { 1.0 };
+        let k = 1.0 - (-dt as f32 * 5.0).exp();
+        self.chrome += (goal - self.chrome) * k;
+        if (self.chrome - goal).abs() < 0.004 {
+            self.chrome = goal;
+        }
+        let family = app.cfg.desktop.font_family.trim().to_string();
+        let ctx = Ctx {
+            size: (w as f32, h as f32),
+            scale,
+            now,
+            dt,
+            wall: now.saturating_duration_since(self.start).as_secs_f64(),
+            fullscreen: self.fullscreen,
+            cursor: self.cursor,
+            chrome: self.chrome,
+            family,
+        };
+        let moving = self.scenery.update(dt, playing, &app.cfg.desktop);
+        let built = self.ui.build(app, text, &mut self.frame, &ctx);
+        if built.line_changed {
+            self.scenery.kick();
+        }
+        let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
+        self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
+        self.animating = built.animating || moving || self.chrome != goal || app.needs_animation();
+        app.dirty = false;
+        let surface = match gpu.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                gpu.reconfigure();
+                self.animating = true;
+                return;
+            }
+            _ => {
+                self.animating = true;
+                return;
+            }
+        };
+        let view = surface.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        renderer.render(gpu, &self.frame, text, &view);
+        if let Some(window) = self.window.as_ref() {
+            window.pre_present_notify();
+        }
+        gpu.queue.present(surface);
+        self.last_frame = now;
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        let Some(window) = self.window.as_ref() else { return };
+        self.fullscreen = !self.fullscreen;
+        window.set_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)));
+        self.last_motion = Instant::now();
+    }
+
+    fn click(&mut self, event_loop: &ActiveEventLoop) {
+        let Some((x, y)) = self.cursor else { return };
+        let hit = self.ui.hit_at(x, y);
+        let overlay = !matches!(self.app().overlay, Overlay::None);
+        if overlay {
+            match hit {
+                Some(Hit::Target(t)) => self.app().overlay_click(Some(t), true),
+                Some(Hit::Modal) => self.app().overlay_click(None, true),
+                _ => self.app().overlay_click(None, false),
+            }
+            return;
+        }
+        match hit {
+            Some(Hit::Action(a)) => self.app().on_action(a),
+            Some(Hit::Guide(Target::Row(i))) => self.app().guide_click(i),
+            Some(Hit::Guide(Target::Decrease)) => self.app().guide_press(crossterm::event::KeyCode::Left),
+            Some(Hit::Guide(Target::Increase)) => self.app().guide_press(crossterm::event::KeyCode::Right),
+            Some(Hit::Seek) => {
+                if let Some(bar) = self.ui.bar {
+                    self.ui.scrub = Some(((x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);
+                }
+            }
+            Some(Hit::Lyric(time)) => {
+                if self.app().cfg.scroll.click_seek != ClickSeek::Off {
+                    self.app().seek_lyric(time);
+                }
+            }
+            Some(Hit::Link(url)) => input::open_url(&url),
+            Some(Hit::Drag) => {
+                if let Some(w) = self.window.as_ref() {
+                    let _ = w.drag_window();
+                }
+            }
+            _ => {}
+        }
+        if self.app().fullscreen_toggle {
+            self.app().fullscreen_toggle = false;
+            self.toggle_fullscreen();
+        }
+        let _ = event_loop;
+    }
+
+    fn scroll(&mut self, rows: f64) {
+        let (x, y) = self.cursor.unwrap_or((0.0, 0.0));
+        let overlay = !matches!(self.app().overlay, Overlay::None);
+        let steps = rows.round() as i32;
+        if overlay || self.ui.guide_rect.is_some_and(|r| r.contains(x, y)) {
+            if steps == 0 {
+                return;
+            }
+            let code = if steps > 0 { crossterm::event::KeyCode::Down } else { crossterm::event::KeyCode::Up };
+            for _ in 0..steps.unsigned_abs().min(6) {
+                if overlay {
+                    self.app().press(code);
+                } else {
+                    self.app().guide_press(code);
+                }
+            }
+            return;
+        }
+        self.app().scroll_by(rows);
+    }
+}
+
+impl ApplicationHandler<UserEvent> for Shell {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        if let Err(e) = self.create(event_loop) {
+            self.error = Some(e);
+            event_loop.exit();
+        }
+    }
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+        let app = self.app();
+        match event {
+            UserEvent::Player(ev) => app.on_player(ev),
+            UserEvent::Msg(m) => app.on_msg(m),
+            UserEvent::Ipc(m) => app.on_ipc(m),
+            UserEvent::Paste(text) => app.paste(&text),
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.resize(size.width, size.height);
+                }
+                if !self.fullscreen {
+                    let scale = self.scale() as f64;
+                    let logical = size.to_logical::<f64>(scale);
+                    self.app().state.window = Some([logical.width.round() as u32, logical.height.round() as u32]);
+                }
+                self.app().dirty = true;
+            }
+            WindowEvent::ScaleFactorChanged { .. } => self.app().dirty = true,
+            WindowEvent::Occluded(o) => {
+                self.occluded = o;
+                self.app().dirty = true;
+            }
+            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state != ElementState::Pressed {
+                    return;
+                }
+                self.last_motion = Instant::now();
+                if input::is_paste(&event.logical_key, self.mods) {
+                    let proxy = self.proxy.clone();
+                    tokio::spawn(async move {
+                        if let Ok(text) = crate::library::read_clipboard().await {
+                            let _ = proxy.send_event(UserEvent::Paste(text));
+                        }
+                    });
+                    return;
+                }
+                if let Some(key) = input::key_event(&event.logical_key, self.mods) {
+                    self.app().key(key);
+                }
+                if self.app().fullscreen_toggle {
+                    self.app().fullscreen_toggle = false;
+                    self.toggle_fullscreen();
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = (position.x as f32, position.y as f32);
+                self.cursor = Some(p);
+                self.last_motion = Instant::now();
+                if let (Some(_), Some(bar)) = (self.ui.scrub, self.ui.bar) {
+                    self.ui.scrub = Some(((p.0 - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);
+                    self.app().dirty = true;
+                }
+                let hover = self.ui.hit_at(p.0, p.1);
+                if hover != self.ui.hover {
+                    self.ui.hover = hover;
+                    self.app().dirty = true;
+                }
+                if self.cursor_hidden {
+                    if let Some(w) = self.window.as_ref() {
+                        w.set_cursor_visible(true);
+                    }
+                    self.cursor_hidden = false;
+                }
+                if self.chrome < 1.0 {
+                    self.app().dirty = true;
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                self.ui.hover = None;
+                self.app().dirty = true;
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
+                ElementState::Pressed => self.click(event_loop),
+                ElementState::Released => {
+                    if let Some(frac) = self.ui.scrub.take() {
+                        self.app().seek_fraction(frac);
+                    }
+                }
+            },
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => self.app().press(crossterm::event::KeyCode::Esc),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let scale = self.scale() as f64;
+                let rows = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y as f64 * 3.0,
+                    MouseScrollDelta::PixelDelta(p) => -p.y / (lyrics::ROW as f64 * scale),
+                };
+                self.scroll(rows);
+            }
+            WindowEvent::DroppedFile(path) => self.app().drop_file(&path),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        let Some(core) = self.core.as_mut() else { return };
+        let app = &mut core.app;
+        app.tick(now);
+        if app.quit {
+            if let Some(w) = self.window.as_ref() {
+                w.set_visible(false);
+            }
+            app.state.save();
+            event_loop.exit();
+            return;
+        }
+        if app.fullscreen_toggle {
+            app.fullscreen_toggle = false;
+            self.toggle_fullscreen();
+        }
+        let app = &mut self.core.as_mut().expect("core").app;
+        let hide_cursor = self.fullscreen
+            && app.cfg.desktop.hide_cursor
+            && now.saturating_duration_since(self.last_motion) > CHROME_IDLE
+            && matches!(app.overlay, Overlay::None);
+        if hide_cursor && !self.cursor_hidden {
+            if let Some(w) = self.window.as_ref() {
+                w.set_cursor_visible(false);
+            }
+            self.cursor_hidden = true;
+        }
+        let chrome_due = self.fullscreen && self.chrome > 0.0 && now.saturating_duration_since(self.last_motion) > CHROME_IDLE;
+        let wants = app.dirty || self.animating || app.needs_animation() || chrome_due;
+        let max_fps = app.cfg.desktop.max_fps;
+        let mut wake = now + IDLE_TICK;
+        if wants && !self.occluded {
+            let due = if max_fps > 0 { self.last_frame + Duration::from_secs_f64(1.0 / max_fps.clamp(10, 480) as f64) } else { now };
+            if now >= due {
+                if let Some(w) = self.window.as_ref() {
+                    w.request_redraw();
+                }
+            } else {
+                wake = wake.min(due);
+            }
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(core) = self.core.as_mut() {
+            core.app.state.save();
+        }
+    }
+}

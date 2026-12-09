@@ -22,6 +22,8 @@ pub struct State {
     pub choices: HashMap<String, Candidate>,
     pub offsets: HashMap<String, i64>,
     pub onboarding: OnboardingStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<[u32; 2]>,
 }
 
 impl State {

@@ -22,6 +22,65 @@ pub struct Config {
     pub cache: CacheConfig,
     pub updates: UpdatesConfig,
     pub general: GeneralConfig,
+    pub desktop: DesktopConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Scenery {
+    Flow,
+    Still,
+    Solid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowLayout {
+    Auto,
+    Side,
+    Stacked,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DesktopConfig {
+    pub scenery: Scenery,
+    pub scenery_motion: f32,
+    pub scenery_vibrance: f32,
+    pub scenery_dim: f32,
+    pub glass_blur: f32,
+    pub window_opacity: f32,
+    pub animation_speed: f32,
+    pub text_size: f32,
+    pub font_family: String,
+    pub font_weight: u16,
+    pub depth_blur: bool,
+    pub layout: WindowLayout,
+    pub start_fullscreen: bool,
+    pub hide_cursor: bool,
+    pub max_fps: u32,
+}
+
+impl Default for DesktopConfig {
+    fn default() -> Self {
+        Self {
+            scenery: Scenery::Flow,
+            scenery_motion: 1.0,
+            scenery_vibrance: 0.7,
+            scenery_dim: 0.42,
+            glass_blur: 0.6,
+            window_opacity: 1.0,
+            animation_speed: 1.0,
+            text_size: 40.0,
+            font_family: String::new(),
+            font_weight: 700,
+            depth_blur: true,
+            layout: WindowLayout::Auto,
+            start_fullscreen: false,
+            hide_cursor: true,
+            max_fps: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

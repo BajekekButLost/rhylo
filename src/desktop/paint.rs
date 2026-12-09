@@ -1,0 +1,217 @@
+use cosmic_text::Align;
+
+use super::renderer::{GlyphInst, Layer, Quad};
+use super::text::{Shaped, Style, Text};
+pub use cosmic_text::Align as TextAlign;
+use crate::anim::Rgb;
+
+pub type Color = [f32; 4];
+
+pub const NO_CLIP: [f32; 4] = [-1.0e9, -1.0e9, 1.0e9, 1.0e9];
+
+pub fn rgba(c: Rgb, a: f32) -> Color {
+    [c.r, c.g, c.b, a]
+}
+
+pub fn with_alpha(c: Color, a: f32) -> Color {
+    [c[0], c[1], c[2], c[3] * a]
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+
+    pub fn bottom(&self) -> f32 {
+        self.y + self.h
+    }
+
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+
+    pub fn inset(&self, d: f32) -> Rect {
+        Rect::new(self.x + d, self.y + d, (self.w - d * 2.0).max(0.0), (self.h - d * 2.0).max(0.0))
+    }
+
+    pub fn pad(&self, x: f32, y: f32) -> Rect {
+        Rect::new(self.x + x, self.y + y, (self.w - x * 2.0).max(0.0), (self.h - y * 2.0).max(0.0))
+    }
+
+    pub fn centered(&self, w: f32, h: f32) -> Rect {
+        Rect::new(self.x + (self.w - w) / 2.0, self.y + (self.h - h) / 2.0, w, h)
+    }
+
+    pub fn scale_about_center(&self, s: f32) -> Rect {
+        let (w, h) = (self.w * s, self.h * s);
+        Rect::new(self.x + (self.w - w) / 2.0, self.y + (self.h - h) / 2.0, w, h)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Panel {
+    pub fill: Color,
+    pub radius: f32,
+    pub border: f32,
+    pub stroke: Color,
+    pub shadow: f32,
+    pub shadow_alpha: f32,
+    pub glass: f32,
+}
+
+impl Panel {
+    pub fn flat(fill: Color, radius: f32) -> Self {
+        Self {
+            fill,
+            radius,
+            border: 0.0,
+            stroke: [0.0; 4],
+            shadow: 0.0,
+            shadow_alpha: 0.0,
+            glass: 0.0,
+        }
+    }
+}
+
+pub struct Pen<'a> {
+    pub text: &'a mut Text,
+    pub layer: &'a mut Layer,
+    pub clip: [f32; 4],
+    pub family: &'a str,
+    pub scale: f32,
+}
+
+impl Pen<'_> {
+    pub fn chunk(&mut self) {
+        self.layer.chunk();
+    }
+
+    pub fn panel(&mut self, r: Rect, p: &Panel) {
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [p.radius, p.border, p.shadow, p.glass],
+            fill: p.fill,
+            stroke: p.stroke,
+            shade: [0.0, 0.0, p.shadow * 0.25, p.shadow_alpha],
+            clip: self.clip,
+            extra: [0.0; 4],
+        });
+    }
+
+    pub fn fill(&mut self, r: Rect, color: Color, radius: f32) {
+        self.panel(r, &Panel::flat(color, radius));
+    }
+
+    pub fn picture(&mut self, r: Rect, radius: f32, alpha: f32, shadow: f32) {
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [radius, 0.0, shadow, 0.0],
+            fill: [0.0; 4],
+            stroke: [0.0; 4],
+            shade: [0.0, 0.0, shadow * 0.3, 0.45 * alpha],
+            clip: self.clip,
+            extra: [1.0, alpha, 0.0, 0.0],
+        });
+    }
+
+    pub fn triangle(&mut self, r: Rect, color: Color, left: bool, round: f32) {
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [round, 0.0, 0.0, 0.0],
+            fill: color,
+            stroke: [0.0; 4],
+            shade: [0.0; 4],
+            clip: self.clip,
+            extra: [0.0, 0.0, 0.0, if left { 2.0 } else { 1.0 }],
+        });
+    }
+
+    pub fn shape(&mut self, s: &str, size: f32, weight: u16, wrap: Option<f32>, align: Align) -> Shaped {
+        let mut style = Style::new(size * self.scale, weight, self.family).align(align);
+        if let Some(w) = wrap {
+            style = style.wrap(w);
+        }
+        self.text.shape(s, &style)
+    }
+
+    pub fn measure(&mut self, s: &str, size: f32, weight: u16) -> f32 {
+        self.shape(s, size, weight, None, Align::Left).width
+    }
+
+    pub fn fit(&mut self, s: &str, size: f32, weight: u16, max: f32) -> String {
+        if self.measure(s, size, weight) <= max {
+            return s.to_string();
+        }
+        let chars: Vec<char> = s.chars().collect();
+        let (mut lo, mut hi) = (0usize, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let candidate: String = chars[..mid].iter().collect::<String>().trim_end().to_string() + "…";
+            if self.measure(&candidate, size, weight) <= max {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"
+    }
+
+    pub fn shaped(&mut self, shaped: &Shaped, x: f32, y: f32, color: Color) {
+        for g in &shaped.glyphs {
+            let Some(tile) = self.text.tile(g.key, false) else { continue };
+            let gx = (x + g.x).round() + tile.left;
+            let gy = (y + g.baseline).round() - tile.top;
+            self.layer.glyphs.push(GlyphInst {
+                rect: [gx, gy, tile.width, tile.height],
+                uv: tile.uv,
+                lit: color,
+                dim: color,
+                params: [1.0e6, 1.0, 0.0, 0.0],
+                clip: self.clip,
+                flags: [if tile.color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            });
+        }
+    }
+
+    pub fn label(&mut self, s: &str, x: f32, y: f32, size: f32, weight: u16, color: Color) -> f32 {
+        let shaped = self.shape(s, size, weight, None, Align::Left);
+        self.shaped(&shaped, x, y, color);
+        shaped.width
+    }
+
+    pub fn label_right(&mut self, s: &str, right: f32, y: f32, size: f32, weight: u16, color: Color) -> f32 {
+        let shaped = self.shape(s, size, weight, None, Align::Left);
+        self.shaped(&shaped, right - shaped.width, y, color);
+        shaped.width
+    }
+
+    pub fn label_center(&mut self, s: &str, cx: f32, y: f32, size: f32, weight: u16, color: Color) -> f32 {
+        let shaped = self.shape(s, size, weight, None, Align::Left);
+        self.shaped(&shaped, cx - shaped.width / 2.0, y, color);
+        shaped.width
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn fitted(&mut self, s: &str, x: f32, y: f32, max: f32, size: f32, weight: u16, color: Color) -> f32 {
+        let s = self.fit(s, size, weight, max);
+        self.label(&s, x, y, size, weight, color)
+    }
+
+    pub fn paragraph(&mut self, s: &str, r: Rect, size: f32, weight: u16, color: Color, align: Align) -> f32 {
+        let shaped = self.shape(s, size, weight, Some(r.w), align);
+        self.shaped(&shaped, r.x, r.y, color);
+        shaped.height
+    }
+}

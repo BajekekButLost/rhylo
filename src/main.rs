@@ -2,6 +2,8 @@ mod anim;
 mod app;
 mod cli;
 mod config;
+mod desktop;
+mod front;
 mod ipc;
 mod launch;
 mod library;
@@ -103,9 +105,13 @@ fn main() -> Result<()> {
             let code = runtime.block_on(cli::run(*command));
             std::process::exit(code);
         }
-        Some(cli::Entry::Tui) | None => {
+        Some(cli::Entry::Tui) => {
             let launch = launch::prepare(args.global.temp_base_directory, imported.notice());
             runtime.block_on(tui::run(launch))
+        }
+        None => {
+            let launch = launch::prepare(args.global.temp_base_directory, imported.notice());
+            desktop::run(launch, &runtime)
         }
     }
 }

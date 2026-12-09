@@ -81,7 +81,7 @@ fn accent(theme: &Theme) -> Style {
     Style::default().fg(theme.accent.to_color())
 }
 
-fn fmt_time(secs: f64) -> String {
+pub fn fmt_time(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
@@ -188,6 +188,37 @@ pub fn draw(f: &mut Frame, app: &mut App, now: Instant, dt: f64) -> DrawOutput {
     }
 }
 
+pub fn source_line(app: &App) -> String {
+    match &app.lyrics {
+        LyricsState::Ready { resolution, prepared, .. } => {
+            let credits = &prepared.lyrics.credits;
+            let tag = credits.source_tag.as_ref().or_else(|| {
+                credits.source.as_ref().filter(|_| crate::render::cell::layout::provider_in_header(credits))
+            });
+            let mut s = tag.map(|tag| format!("{tag} · ")).unwrap_or_default();
+            s.push_str(&format!(
+                "{} · {}",
+                provider_name(&resolution.candidate.provider),
+                prepared.lyrics.kind.label()
+            ));
+            if resolution.candidate.provider == crate::providers::local::ID && resolution.candidate.id == crate::app::TEMPORARY_ID {
+                s.push_str(" · temporary");
+            } else if resolution.manual {
+                s.push_str(" · chosen");
+            }
+            s
+        }
+        LyricsState::Loading | LyricsState::Waiting => "looking for lyrics".into(),
+        LyricsState::NotFound => "no lyrics found".into(),
+        _ => String::new(),
+    }
+}
+
+pub fn album_line(track: &crate::player::TrackMeta) -> String {
+    let album = track.album.clone().unwrap_or_default();
+    if album.is_empty() { track.album_artists.join(", ") } else { album }
+}
+
 fn draw_header(f: &mut Frame, app: &App, area: Rect) -> Option<Placement> {
     let theme = &app.theme;
     let track = app.track.as_ref()?;
@@ -224,32 +255,10 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) -> Option<Placement> {
     }
     let width = (inner.x + inner.width).saturating_sub(text_x) as usize;
     let source = match &app.lyrics {
-        LyricsState::Ready { resolution, prepared, .. } => {
-            let credits = &prepared.lyrics.credits;
-            let tag = credits.source_tag.as_ref().or_else(|| {
-                credits.source.as_ref().filter(|_| crate::render::cell::layout::provider_in_header(credits))
-            });
-            let mut s = tag.map(|tag| format!("{tag} · ")).unwrap_or_default();
-            s.push_str(&format!(
-                "{} · {}",
-                provider_name(&resolution.candidate.provider),
-                prepared.lyrics.kind.label()
-            ));
-            if resolution.candidate.provider == crate::providers::local::ID && resolution.candidate.id == crate::app::TEMPORARY_ID {
-                s.push_str(" · temporary");
-            } else if resolution.manual {
-                s.push_str(" · chosen");
-            }
-            s
-        }
         LyricsState::Loading | LyricsState::Waiting => format!("{} looking for lyrics", spinner(app)),
-        LyricsState::NotFound => "no lyrics found".into(),
-        _ => String::new(),
+        _ => source_line(app),
     };
-    let mut album = track.album.clone().unwrap_or_default();
-    if album.is_empty() {
-        album = track.album_artists.join(", ");
-    }
+    let album = album_line(track);
     let lines = vec![
         Line::from(Span::styled(
             truncate(&track.title, width),

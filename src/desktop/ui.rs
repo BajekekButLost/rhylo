@@ -1,0 +1,578 @@
+use std::time::Instant;
+
+use super::lyrics::{self, LyricsView};
+use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, rgba, with_alpha};
+use super::renderer::Frame;
+use super::text::Text;
+use crate::anim::{Rgb, Spring};
+use crate::app::{App, LyricsState, Overlay};
+use crate::config::WindowLayout;
+use crate::player::Status;
+use crate::ui::draw::{Target, album_line, fmt_time, source_line};
+use crate::ui::keys::Action;
+
+pub const BRAND: Rgb = Rgb::new(0.97, 0.45, 0.52);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Hit {
+    Action(Action),
+    Target(Target),
+    Guide(Target),
+    Seek,
+    Lyric(f64),
+    Link(String),
+    Drag,
+    Modal,
+    GuideArea,
+}
+
+pub struct Ctx {
+    pub size: (f32, f32),
+    pub scale: f32,
+    pub now: Instant,
+    pub dt: f64,
+    pub wall: f64,
+    pub fullscreen: bool,
+    pub cursor: Option<(f32, f32)>,
+    pub chrome: f32,
+    pub family: String,
+}
+
+#[derive(Clone, Copy)]
+pub struct Ink {
+    pub text: Rgb,
+    pub accent: Rgb,
+    pub glass: Color,
+    pub stroke: Color,
+}
+
+impl Ink {
+    pub fn of(app: &App) -> Self {
+        let accent = if app.artwork.is_some() && app.cfg.appearance.album_theming { app.theme.accent } else { BRAND };
+        let text = Rgb::new(0.97, 0.97, 0.99).mix(accent, 0.05);
+        Self {
+            text,
+            accent,
+            glass: [0.06, 0.06, 0.09, 0.34],
+            stroke: [1.0, 1.0, 1.0, 0.11],
+        }
+    }
+
+    pub fn t(&self, a: f32) -> Color {
+        rgba(self.text, a)
+    }
+
+    pub fn a(&self, a: f32) -> Color {
+        rgba(self.accent, a)
+    }
+
+    pub fn panel(&self, radius: f32, scale: f32) -> Panel {
+        Panel {
+            fill: self.glass,
+            radius,
+            border: scale.max(1.0),
+            stroke: self.stroke,
+            shadow: 28.0 * scale,
+            shadow_alpha: 0.32,
+            glass: 1.0,
+        }
+    }
+}
+
+pub struct Ui {
+    pub lyrics: LyricsView,
+    pub hits: Vec<(Rect, Hit)>,
+    pub scrub: Option<f64>,
+    pub hover: Option<Hit>,
+    toast: Spring,
+    toast_text: String,
+    pub modal: Spring,
+    reveal: Spring,
+    last_lyrics: usize,
+    pub bar: Option<Rect>,
+    pub guide_rect: Option<Rect>,
+    pub modal_rect: Option<Rect>,
+    pub last_item: Option<usize>,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self {
+            lyrics: LyricsView::default(),
+            hits: Vec::new(),
+            scrub: None,
+            hover: None,
+            toast: Spring::new(0.0, 2.4, 0.78),
+            toast_text: String::new(),
+            modal: Spring::new(0.0, 2.6, 0.82),
+            reveal: Spring::new(0.0, 1.4, 1.0),
+            last_lyrics: 0,
+            bar: None,
+            guide_rect: None,
+            modal_rect: None,
+            last_item: None,
+        }
+    }
+}
+
+pub struct Built {
+    pub animating: bool,
+    pub line_changed: bool,
+}
+
+impl Ui {
+    pub fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
+        self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h.clone())
+    }
+
+    fn hovered(&self, r: Rect, ctx: &Ctx) -> bool {
+        ctx.cursor.is_some_and(|(x, y)| r.contains(x, y))
+    }
+
+    pub fn build(&mut self, app: &mut App, text: &mut Text, frame: &mut Frame, ctx: &Ctx) -> Built {
+        self.hits.clear();
+        self.bar = None;
+        self.guide_rect = None;
+        self.modal_rect = None;
+        frame.scene.clear();
+        frame.overlay.clear();
+        let ink = Ink::of(app);
+        let s = ctx.scale;
+        let (w, h) = ctx.size;
+        let mut animating = false;
+        let mut line_changed = false;
+
+        let overlay_open = !matches!(app.overlay, Overlay::None);
+        self.modal.frequency = 2.6 * app.cfg.desktop.animation_speed.clamp(0.25, 4.0) as f64;
+        self.modal.set_goal(if overlay_open { 1.0 } else { 0.0 });
+        self.modal.step(ctx.dt);
+        animating |= !self.modal.is_settled();
+        let modal = self.modal.position.clamp(0.0, 1.2) as f32;
+
+        let side = match app.cfg.desktop.layout {
+            WindowLayout::Side => w > 620.0 * s,
+            WindowLayout::Stacked => false,
+            WindowLayout::Auto => w >= 900.0 * s && w > h * 1.05,
+        };
+        let guide_w = if app.guide.is_some() { (w * 0.36).clamp(340.0 * s, 460.0 * s) } else { 0.0 };
+        let content = Rect::new(guide_w, 0.0, w - guide_w, h);
+        let status_h = if app.cfg.appearance.show_status { 34.0 * s * ctx.chrome } else { 0.0 };
+        let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
+
+        let ready = matches!(app.lyrics, LyricsState::Ready { .. });
+        let lyrics_id = app.prepared().map(|(_, id)| id).unwrap_or(0);
+        if lyrics_id != self.last_lyrics {
+            self.last_lyrics = lyrics_id;
+            self.reveal.snap(0.0);
+        }
+        self.reveal.set_goal(if ready { 1.0 } else { 0.0 });
+        self.reveal.step(ctx.dt);
+        animating |= !self.reveal.is_settled();
+
+        let header = app.cfg.appearance.show_header && app.track.is_some();
+        let (lyrics_area, info_area) = if side && header {
+            let col = (body.w * 0.36).clamp(300.0 * s, if ctx.fullscreen { 560.0 } else { 470.0 } * s);
+            let pad = if ctx.fullscreen { 72.0 } else { 40.0 } * s;
+            (
+                Rect::new(body.x + col + pad * 1.2, body.y, body.w - col - pad * 2.4, body.h),
+                Some((Rect::new(body.x + pad, body.y + pad, col - pad * 0.5, body.h - pad * 2.0), true)),
+            )
+        } else if header {
+            let top = 112.0 * s;
+            (
+                Rect::new(body.x + 36.0 * s, body.y + top, body.w - 72.0 * s, body.h - top - 64.0 * s * ctx.chrome.max(0.5)),
+                Some((Rect::new(body.x + 24.0 * s, body.y + 20.0 * s, body.w - 48.0 * s, top - 28.0 * s), false)),
+            )
+        } else {
+            (Rect::new(body.x + 56.0 * s, body.y, body.w - 112.0 * s, body.h - 56.0 * s * ctx.chrome), None)
+        };
+
+        {
+            let mut pen = Pen {
+                text,
+                layer: &mut frame.scene,
+                clip: NO_CLIP,
+                family: &ctx.family,
+                scale: s,
+            };
+            self.hits.push((Rect::new(0.0, 0.0, w, 28.0 * s), Hit::Drag));
+            match info_area {
+                Some((r, true)) => self.draw_side(&mut pen, app, r, &ink, ctx),
+                Some((r, false)) => self.draw_stacked(&mut pen, app, r, body, &ink, ctx),
+                None => self.draw_footer_bar(&mut pen, app, body, &ink, ctx),
+            }
+        }
+
+        if let LyricsState::Ready { prepared, id, .. } = &app.lyrics {
+            let prepared = prepared.clone();
+            let id = *id;
+            let t = app.song_time(ctx.now);
+            let length = app.clock.duration.unwrap_or(0.0);
+            let in_header = app.cfg.appearance.show_header;
+            let out = {
+                let input = lyrics::Input {
+                    prepared: &prepared,
+                    prepared_id: id,
+                    credits_in_header: in_header,
+                    t,
+                    length,
+                    wall: ctx.wall,
+                    dt: ctx.dt,
+                    cfg: &app.cfg,
+                    follow: &app.follow,
+                    area: lyrics_area,
+                    scale: s,
+                    text: ink.text,
+                    accent: ink.accent,
+                    reveal: self.reveal.position as f32,
+                };
+                self.lyrics.frame(&input, text, &mut frame.scene)
+            };
+            let item = prepared.scroll_target(t + app.cfg.scroll.lead_ms as f64 / 1000.0);
+            if self.last_item != Some(item) {
+                line_changed = self.last_item.is_some();
+                self.last_item = Some(item);
+            }
+            app.frame.base = out.base;
+            app.frame.total = out.total;
+            app.frame.viewport = out.viewport;
+            app.frame.cursor_item = out.cursor_item;
+            app.frame.animating = out.animating;
+            animating |= out.animating;
+            for (r, time) in out.hits {
+                self.hits.push((r, Hit::Lyric(time)));
+            }
+            for (r, url) in out.links {
+                self.hits.push((r, Hit::Link(url)));
+            }
+        } else {
+            self.last_item = None;
+            let mut pen = Pen {
+                text,
+                layer: &mut frame.scene,
+                clip: NO_CLIP,
+                family: &ctx.family,
+                scale: s,
+            };
+            animating |= self.draw_message(&mut pen, app, lyrics_area, &ink, ctx);
+        }
+
+        if status_h > 0.5 {
+            let mut pen = Pen {
+                text,
+                layer: &mut frame.scene,
+                clip: NO_CLIP,
+                family: &ctx.family,
+                scale: s,
+            };
+            self.draw_status(&mut pen, app, Rect::new(content.x, h - status_h, content.w, status_h), &ink, ctx);
+        }
+
+        frame.blur = 0.0;
+        frame.dim = 1.0;
+        if modal > 0.001 {
+            frame.blur = app.cfg.desktop.glass_blur.clamp(0.0, 1.0).max(0.05) * modal.min(1.0);
+            frame.dim = 1.0 - 0.28 * modal.min(1.0);
+        }
+        if app.guide.is_some() {
+            frame.blur = frame.blur.max(app.cfg.desktop.glass_blur.clamp(0.05, 1.0));
+        }
+        {
+            let mut pen = Pen {
+                text,
+                layer: &mut frame.overlay,
+                clip: NO_CLIP,
+                family: &ctx.family,
+                scale: s,
+            };
+            if app.guide.is_some() {
+                let r = Rect::new(0.0, 0.0, guide_w, h);
+                self.guide_rect = Some(r);
+                self.hits.push((r, Hit::GuideArea));
+                animating |= super::dialogs::guide(self, &mut pen, app, r, &ink, ctx);
+                pen.chunk();
+            }
+            if modal > 0.001 {
+                let full = Rect::new(0.0, 0.0, w, h);
+                animating |= super::dialogs::overlay(self, &mut pen, app, full, &ink, ctx, modal);
+                pen.chunk();
+            }
+            animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink, ctx);
+        }
+        Built { animating, line_changed }
+    }
+
+    fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) {
+        if app.artwork.is_some() && app.cfg.appearance.album_art {
+            pen.picture(r, r.w * 0.06, 1.0, 34.0 * pen.scale);
+        } else {
+            pen.panel(r, &Panel {
+                fill: [ink.accent.r * 0.35, ink.accent.g * 0.35, ink.accent.b * 0.35, 0.55],
+                ..ink.panel(r.w * 0.06, pen.scale)
+            });
+            let note = r.w * 0.22;
+            pen.label_center("♪", r.x + r.w / 2.0, r.y + r.h / 2.0 - note * 0.7, note / pen.scale, 500, ink.t(0.5));
+        }
+    }
+
+    fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
+        let s = pen.scale;
+        let Some(track) = app.track.as_ref() else { return };
+        let art = r.w.min(r.h * 0.52).min(420.0 * s);
+        let text_h = 150.0 * s;
+        let block_h = art + 28.0 * s + text_h + 96.0 * s;
+        let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
+        let cover = Rect::new(r.x, top, art, art);
+        self.cover(pen, app, cover, ink);
+        let mut y = cover.bottom() + 26.0 * s;
+        let width = art.max(260.0 * s);
+        let title = pen.shape(&track.title, 25.0, 700, Some(width), TextAlign::Left);
+        let title = if title.lines > 2 {
+            let short = pen.fit(&track.title, 25.0, 700, width * 1.8);
+            pen.shape(&short, 25.0, 700, Some(width), TextAlign::Left)
+        } else {
+            title
+        };
+        pen.shaped(&title, r.x, y, ink.t(0.97));
+        y += title.height + 4.0 * s;
+        pen.fitted(&track.artists.join(", "), r.x, y, width, 17.0, 500, ink.t(0.74));
+        y += 24.0 * s;
+        let album = album_line(track);
+        if !album.is_empty() {
+            pen.fitted(&album, r.x, y, width, 14.5, 500, ink.t(0.5));
+            y += 21.0 * s;
+        }
+        let source = source_line(app);
+        if !source.is_empty() {
+            pen.fitted(&source, r.x, y + 2.0 * s, width, 13.0, 600, ink.a(0.9));
+            y += 22.0 * s;
+        }
+        y += 18.0 * s;
+        if app.cfg.appearance.show_progress {
+            self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx);
+            y += 44.0 * s;
+        }
+        self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), ink, ctx, false);
+    }
+
+    fn draw_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx) {
+        let s = pen.scale;
+        let Some(track) = app.track.as_ref() else { return };
+        let art = r.h.min(84.0 * s);
+        let cover = Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art);
+        self.cover(pen, app, cover, ink);
+        let x = cover.right() + 18.0 * s;
+        let width = r.right() - x;
+        let mut y = cover.y + 2.0 * s;
+        pen.fitted(&track.title, x, y, width, 21.0, 700, ink.t(0.97));
+        y += 28.0 * s;
+        pen.fitted(&track.artists.join(", "), x, y, width, 15.0, 500, ink.t(0.72));
+        y += 22.0 * s;
+        let source = source_line(app);
+        pen.fitted(&source, x, y, width, 12.5, 600, ink.a(0.9));
+        self.draw_footer_bar(pen, app, body, ink, ctx);
+    }
+
+    fn draw_footer_bar(&mut self, pen: &mut Pen, app: &App, body: Rect, ink: &Ink, ctx: &Ctx) {
+        if ctx.chrome < 0.02 {
+            return;
+        }
+        let s = pen.scale;
+        let bar_h = 54.0 * s;
+        let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s, body.w - 48.0 * s, bar_h);
+        let controls_w = 150.0 * s;
+        self.transport(pen, app, Rect::new(r.x, r.y + 2.0 * s, controls_w, bar_h - 4.0 * s), ink, ctx, true);
+        if app.cfg.appearance.show_progress {
+            self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y + 10.0 * s, r.w - controls_w - 18.0 * s, 34.0 * s), ink, ctx);
+        }
+    }
+
+    fn progress(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
+        let s = pen.scale;
+        let len = app.track.as_ref().and_then(|t| t.length).unwrap_or(0.0);
+        let pos = self.scrub.map(|f| f * len).unwrap_or_else(|| app.position(ctx.now));
+        let frac = if len > 0.0 { (pos / len).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let track = Rect::new(r.x, r.y + 6.0 * s, r.w, 5.0 * s);
+        let hot = self.hovered(Rect::new(r.x - 6.0 * s, r.y - 4.0 * s, r.w + 12.0 * s, 24.0 * s), ctx) || self.scrub.is_some();
+        let thick = if hot { 7.0 * s } else { 5.0 * s };
+        let track = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
+        pen.fill(track, ink.t(0.16), thick / 2.0);
+        pen.fill(Rect::new(track.x, track.y, track.w * frac, track.h), ink.t(0.88), thick / 2.0);
+        if hot {
+            let k = 14.0 * s;
+            pen.panel(Rect::new(track.x + track.w * frac - k / 2.0, track.y + thick / 2.0 - k / 2.0, k, k), &Panel {
+                shadow: 10.0 * s,
+                shadow_alpha: 0.4,
+                ..Panel::flat(ink.t(1.0), k / 2.0)
+            });
+        }
+        let hit = Rect::new(r.x - 8.0 * s, r.y - 6.0 * s, r.w + 16.0 * s, 26.0 * s);
+        self.bar = Some(track);
+        self.hits.push((hit, Hit::Seek));
+        let left = fmt_time(pos);
+        let right = if len > 0.0 { format!("-{}", fmt_time((len - pos).max(0.0))) } else { "--:--".into() };
+        pen.label(&left, r.x, track.bottom() + 8.0 * s, 12.0, 600, ink.t(0.55));
+        pen.label_right(&right, r.right(), track.bottom() + 8.0 * s, 12.0, 600, ink.t(0.55));
+    }
+
+    fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx, compact: bool) {
+        let s = pen.scale;
+        let playing = app.snapshot.as_ref().is_some_and(|x| x.status == Status::Playing);
+        let big = if compact { 44.0 * s } else { 58.0 * s };
+        let small = if compact { 36.0 * s } else { 44.0 * s };
+        let gap = if compact { 8.0 * s } else { 22.0 * s };
+        let total = big + small * 2.0 + gap * 2.0;
+        let x0 = if compact { r.x } else { r.x + (r.w - total) / 2.0 };
+        let cy = r.y + r.h / 2.0;
+        let buttons = [
+            (Rect::new(x0, cy - small / 2.0, small, small), Action::Previous),
+            (Rect::new(x0 + small + gap, cy - big / 2.0, big, big), Action::PlayPause),
+            (Rect::new(x0 + small + gap * 2.0 + big, cy - small / 2.0, small, small), Action::Next),
+        ];
+        for (b, action) in buttons {
+            let hot = self.hovered(b, ctx);
+            let main = action == Action::PlayPause;
+            let fill = if main { ink.t(if hot { 1.0 } else { 0.92 }) } else { ink.t(if hot { 0.16 } else { 0.0 }) };
+            pen.panel(b, &Panel {
+                shadow: if main { 18.0 * s } else { 0.0 },
+                shadow_alpha: 0.3,
+                ..Panel::flat(fill, b.w / 2.0)
+            });
+            let icon = if main { with_alpha(rgba(Rgb::new(0.06, 0.06, 0.08), 1.0), 0.92) } else { ink.t(0.9) };
+            let k = b.w * 0.34;
+            let c = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+            match action {
+                Action::PlayPause if playing => {
+                    let bw = k * 0.32;
+                    pen.fill(Rect::new(c.0 - k * 0.42, c.1 - k / 2.0, bw, k), icon, bw * 0.3);
+                    pen.fill(Rect::new(c.0 + k * 0.42 - bw, c.1 - k / 2.0, bw, k), icon, bw * 0.3);
+                }
+                Action::PlayPause => pen.triangle(Rect::new(c.0 - k * 0.38, c.1 - k / 2.0, k * 0.92, k), icon, false, k * 0.06),
+                Action::Previous => {
+                    let k = k * 0.85;
+                    pen.triangle(Rect::new(c.0 - k * 0.38, c.1 - k / 2.0, k * 0.8, k), icon, true, k * 0.05);
+                    pen.fill(Rect::new(c.0 - k * 0.55, c.1 - k / 2.0, k * 0.16, k), icon, k * 0.05);
+                }
+                _ => {
+                    let k = k * 0.85;
+                    pen.triangle(Rect::new(c.0 - k * 0.42, c.1 - k / 2.0, k * 0.8, k), icon, false, k * 0.05);
+                    pen.fill(Rect::new(c.0 + k * 0.39, c.1 - k / 2.0, k * 0.16, k), icon, k * 0.05);
+                }
+            }
+            self.hits.push((b, Hit::Action(action)));
+        }
+    }
+
+    fn draw_message(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) -> bool {
+        let s = pen.scale;
+        let (title, hint, busy) = match &app.lyrics {
+            LyricsState::NoPlayer => (
+                "No music player found".to_string(),
+                app.player_error.clone().unwrap_or_else(|| "Start Spotify, spotifast or any MPRIS player and Rhylo follows it. p picks one.".into()),
+                false,
+            ),
+            LyricsState::NoTrack => ("Nothing is playing".to_string(), "Play a song and its lyrics show up here.".to_string(), false),
+            LyricsState::Unsupported(what) => (what.to_string(), "There are no lyrics for this.".to_string(), false),
+            LyricsState::Waiting | LyricsState::Loading => ("Looking for lyrics".to_string(), String::new(), true),
+            LyricsState::NotFound => ("No lyrics for this song".to_string(), "s searches every provider · L adds your own sync".to_string(), false),
+            LyricsState::Ready { .. } => return false,
+        };
+        let cy = r.y + r.h * 0.42;
+        let mut title = title;
+        if busy {
+            let dots = ((ctx.wall * 2.5) as usize) % 4;
+            title.push_str(&".".repeat(dots));
+        }
+        let size = (app.cfg.desktop.text_size * 0.8).clamp(22.0, 48.0);
+        let shaped = pen.shape(&title, size, 700, Some(r.w), TextAlign::Left);
+        pen.shaped(&shaped, r.x, cy - shaped.height, ink.t(0.9));
+        if !hint.is_empty() {
+            pen.paragraph(&hint, Rect::new(r.x, cy + 10.0 * s, r.w.min(620.0 * s), 200.0 * s), 16.0, 500, ink.t(0.6), TextAlign::Left);
+        }
+        busy
+    }
+
+    fn draw_status(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
+        let s = pen.scale;
+        let a = ctx.chrome;
+        let y = r.y + (r.h - 16.0 * s) / 2.0 - 2.0 * s;
+        let left = match &app.snapshot {
+            Some(snap) => {
+                let mode = if app.cfg.player.mode == crate::config::PlayerMode::Auto { "auto" } else { "fixed" };
+                format!("{} {} · {mode}", snap.status.icon(), snap.player.display_name())
+            }
+            None => "■ no player".into(),
+        };
+        let playing = app.snapshot.as_ref().is_some_and(|x| x.status == Status::Playing);
+        let lw = pen.label(&left, r.x + 22.0 * s, y, 12.5, 600, if playing { ink.a(0.85 * a) } else { ink.t(0.5 * a) });
+        self.hits.push((Rect::new(r.x + 16.0 * s, r.y, lw + 12.0 * s, r.h), Hit::Action(Action::Players)));
+        let mut parts: Vec<(String, Option<Action>)> = Vec::new();
+        let offset = app.cfg.sync.offset_ms + app.track_offset_ms();
+        if offset != 0 {
+            parts.push((format!("offset {offset:+} ms"), None));
+        }
+        if app.follow.manual {
+            parts.push(("scrolling · f follows".into(), Some(Action::Follow)));
+        }
+        if let Some(hint) = app.update.hint() {
+            parts.push((hint, Some(Action::Updates)));
+        }
+        parts.push(("syncs".into(), Some(Action::Syncs)));
+        parts.push(("library".into(), Some(Action::Library)));
+        parts.push(("settings".into(), Some(Action::Settings)));
+        parts.push(("? keys".into(), Some(Action::Help)));
+        let mut x = r.right() - 22.0 * s;
+        for (label, action) in parts.iter().rev() {
+            let tw = pen.measure(label, 12.5, 600);
+            x -= tw;
+            let chip = Rect::new(x - 8.0 * s, r.y + 5.0 * s, tw + 16.0 * s, r.h - 10.0 * s);
+            let hot = action.is_some() && self.hovered(chip, ctx);
+            if hot {
+                pen.fill(chip, ink.t(0.1 * a), chip.h / 2.0);
+            }
+            let alpha = if action.is_some() { if hot { 0.95 } else { 0.55 } } else { 0.75 };
+            pen.label(label, x, y, 12.5, 600, ink.t(alpha * a));
+            if let Some(act) = action {
+                self.hits.push((chip, Hit::Action(*act)));
+            }
+            x -= 18.0 * s;
+            if x < r.x + lw + 60.0 * s {
+                break;
+            }
+        }
+    }
+
+    fn draw_toast(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) -> bool {
+        let s = pen.scale;
+        match &app.toast {
+            Some((msg, _)) => {
+                self.toast_text = msg.clone();
+                self.toast.set_goal(1.0);
+            }
+            None => self.toast.set_goal(0.0),
+        }
+        self.toast.step(ctx.dt);
+        let k = self.toast.position.clamp(0.0, 1.2) as f32;
+        if k < 0.005 {
+            return !self.toast.is_settled();
+        }
+        let max_w = (r.w - 80.0 * s).min(680.0 * s);
+        let shaped = pen.shape(&self.toast_text, 14.5, 600, Some(max_w - 40.0 * s), TextAlign::Center);
+        let tw = shaped.width.min(max_w - 40.0 * s);
+        let box_w = tw + 40.0 * s;
+        let box_h = shaped.height + 22.0 * s;
+        let x = r.x + (r.w - box_w) / 2.0;
+        let y = r.bottom() - box_h - 22.0 * s + (1.0 - k.min(1.0)) * 18.0 * s;
+        let alpha = k.min(1.0);
+        let panel = Panel {
+            fill: [0.08, 0.08, 0.11, 0.55 * alpha],
+            stroke: with_alpha(ink.stroke, alpha),
+            shadow_alpha: 0.3 * alpha,
+            glass: alpha,
+            ..ink.panel(box_h / 2.0, s)
+        };
+        pen.panel(Rect::new(x, y, box_w, box_h), &panel);
+        pen.shaped(&shaped, x + 20.0 * s + (tw - shaped.width) / 2.0, y + 11.0 * s, ink.t(0.95 * alpha));
+        !self.toast.is_settled()
+    }
+}

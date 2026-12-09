@@ -196,6 +196,7 @@ pub struct App {
     update_checks: bool,
     next_update_check: Option<Instant>,
     pub restart_into: Option<std::path::PathBuf>,
+    pub fullscreen_toggle: bool,
     config_stamp: Option<(std::time::SystemTime, u64)>,
     next_config_check: Instant,
     base: Config,
@@ -269,6 +270,7 @@ impl App {
             update_checks: false,
             next_update_check: None,
             restart_into: None,
+            fullscreen_toggle: false,
             config_stamp,
             next_config_check: now + CONFIG_CHECK_EVERY,
             base,
@@ -279,7 +281,7 @@ impl App {
     }
 
     pub fn pixel_supported(&self) -> bool {
-        self.caps.kitty_graphics && self.caps.cell_px.is_some()
+        !crate::front::desktop() && self.caps.kitty_graphics && self.caps.cell_px.is_some()
     }
 
     pub fn use_pixel(&self) -> bool {
@@ -489,7 +491,7 @@ impl App {
     }
 
     fn load_artwork(&mut self) {
-        let wants = self.cfg.appearance.album_theming || (self.cfg.appearance.album_art && self.caps.kitty_graphics);
+        let wants = crate::front::desktop() || self.cfg.appearance.album_theming || (self.cfg.appearance.album_art && self.caps.kitty_graphics);
         let Some(url) = self.track.as_ref().and_then(|t| t.art_url.clone()) else {
             if self.artwork.is_some() {
                 self.artwork = None;
@@ -1019,8 +1021,18 @@ impl App {
         }
     }
 
-    fn press(&mut self, code: KeyCode) {
+    pub fn press(&mut self, code: KeyCode) {
+        self.dirty = true;
         self.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    pub fn key(&mut self, key: KeyEvent) {
+        self.dirty = true;
+        self.on_key(key);
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        self.on_event(Event::Paste(text.to_string()));
     }
 
     fn set_overlay(&mut self, next: Overlay) {
@@ -1044,11 +1056,17 @@ impl App {
     }
 
     fn on_overlay_click(&mut self, column: u16, row: u16) {
-        if !self.ui.in_modal(column, row) {
+        let inside = self.ui.in_modal(column, row);
+        let target = self.ui.at(column, row);
+        self.overlay_click(target, inside);
+    }
+
+    pub fn overlay_click(&mut self, target: Option<Target>, inside: bool) {
+        self.dirty = true;
+        if !inside {
             self.close_library();
             return;
         }
-        let target = self.ui.at(column, row);
         let key = match (&mut self.overlay, target) {
             (Overlay::Help, _) => {
                 self.set_overlay(Overlay::None);
@@ -1419,6 +1437,19 @@ impl App {
         self.set_overlay(Overlay::Library(LibraryDialog::new(track, entries, self.library_seq, start)));
     }
 
+    pub fn drop_file(&mut self, path: &std::path::Path) {
+        self.dirty = true;
+        if !matches!(self.overlay, Overlay::Library(_)) {
+            self.open_library();
+        }
+        if let Overlay::Library(d) = &mut self.overlay {
+            d.open_import();
+            d.form.source = library_ui::SourceKind::File;
+            d.form.path = path.display().to_string();
+            d.selected = d.rows().iter().position(|r| *r == library_ui::Row::Import).unwrap_or(0);
+        }
+    }
+
     fn close_library(&mut self) {
         self.set_overlay(Overlay::None);
     }
@@ -1615,7 +1646,7 @@ impl App {
         self.apply_config(&old);
     }
 
-    fn scroll_by(&mut self, rows: f64) {
+    pub fn scroll_by(&mut self, rows: f64) {
         if !matches!(self.lyrics, LyricsState::Ready { .. }) {
             return;
         }
@@ -1690,6 +1721,21 @@ impl App {
         self.seek_to(hit.time - offset - 0.05);
     }
 
+    pub fn seek_lyric(&mut self, time: f64) {
+        if !self.controls_allowed() {
+            return;
+        }
+        let offset = (self.cfg.sync.offset_ms + self.track_offset_ms()) as f64 / 1000.0;
+        self.seek_to(time - offset - 0.05);
+    }
+
+    pub fn seek_fraction(&mut self, frac: f64) {
+        let Some(len) = self.track.as_ref().and_then(|t| t.length).filter(|l| *l > 0.0) else { return };
+        if self.controls_allowed() {
+            self.seek_to(frac.clamp(0.0, 1.0) * len);
+        }
+    }
+
     fn seek_to(&mut self, position: f64) {
         let len = self.track.as_ref().and_then(|t| t.length).filter(|l| *l > 0.0);
         let target = match len {
@@ -1721,9 +1767,11 @@ impl App {
         }
     }
 
-    fn on_action(&mut self, action: Action) {
+    pub fn on_action(&mut self, action: Action) {
+        self.dirty = true;
         match action {
             Action::Quit => self.quit = true,
+            Action::Fullscreen => self.fullscreen_toggle = true,
             Action::Help => self.set_overlay(Overlay::Help),
             Action::Settings => self.open_settings(),
             Action::Players => self.open_players(),
@@ -1950,7 +1998,8 @@ impl App {
         }
     }
 
-    fn guide_press(&mut self, code: KeyCode) {
+    pub fn guide_press(&mut self, code: KeyCode) {
+        self.dirty = true;
         self.on_guide_key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
@@ -2116,7 +2165,8 @@ impl App {
         }
     }
 
-    fn guide_click(&mut self, i: usize) {
+    pub fn guide_click(&mut self, i: usize) {
+        self.dirty = true;
         let Some((_, sel, _, editing)) = self.guide_state() else { return };
         let same = sel == i;
         if editing {

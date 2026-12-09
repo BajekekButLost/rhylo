@@ -6,10 +6,12 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.104"
 base64 = "0.23.1"
+bytemuck = { version = "1.25.2", features = ["derive"] }
 clap = { version = "4.6.9", features = ["derive"] }
 cosmic-text = "0.19.0"
 crossterm = { version = "0.29", features = ["event-stream"] }
 dirs = "7.0.0"
+etagere = "0.3.1"
 flate2 = "1.1.11"
 futures = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
@@ -24,4 +26,6 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.3"
-zbus = { version = "6.4.0", default-features = false, features = ["tokio", "proxy"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "gles", "wgsl"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
+zbus ={ version = "6.4.0", default-features = false, features = ["tokio", "proxy"] }

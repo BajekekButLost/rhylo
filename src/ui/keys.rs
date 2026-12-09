@@ -28,6 +28,7 @@ pub enum Action {
     Next,
     Previous,
     SeekToCursor,
+    Fullscreen,
 }
 
 pub struct Binding {
@@ -135,6 +136,6 @@ pub fn map(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('n') => Action::Next,
         KeyCode::Char('N') => Action::Previous,
         KeyCode::Enter => Action::SeekToCursor,
-        _ => return None,
+        KeyCode::F(11) if crate::front::desktop() => Action::Fullscreen,        _ => return None,
     })
 }

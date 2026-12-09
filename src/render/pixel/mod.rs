@@ -253,9 +253,9 @@ fn push_glued(text: &mut String, syllable: &str) {
     text.push_str(tail);
 }
 
-const WORD_JOINER: char = '\u{2060}';
+pub const WORD_JOINER: char = '\u{2060}';
 
-fn group_text(group: &VocalGroup, roman: bool, glue: bool) -> (String, Vec<Range<usize>>) {
+pub fn group_text(group: &VocalGroup, roman: bool, glue: bool) -> (String, Vec<Range<usize>>) {
     let mut text = String::new();
     let mut ranges = Vec::new();
     let n = group.syllables.len();
