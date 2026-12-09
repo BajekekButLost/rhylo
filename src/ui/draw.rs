@@ -1346,7 +1346,8 @@ impl Graphics {
             }
             self.next_id = self.next_id.wrapping_add(1).max(1);
             let id = 7000 + (self.next_id % 1000);
-            kitty::transmit_direct(out, id, art.image.width(), art.image.height(), art.image.as_raw())?;
+            let image = crate::theme::rounded_cover(&art.image);
+            kitty::transmit_direct(out, id, image.width(), image.height(), image.as_raw())?;
             self.art = Some((id, art.url.clone()));
             self.placed = None;
         }

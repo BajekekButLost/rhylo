@@ -352,12 +352,13 @@ impl Ui {
     }
 
     fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) {
+        let radius = r.w * 0.06;
         if app.artwork.is_some() && app.cfg.appearance.album_art {
-            pen.picture(r, r.w * 0.06, 1.0, 34.0 * pen.scale);
+            pen.picture(r, radius, 1.0, 34.0 * pen.scale);
         } else {
             pen.panel(r, &Panel {
                 fill: [ink.accent.r * 0.35, ink.accent.g * 0.35, ink.accent.b * 0.35, 0.55],
-                ..ink.panel(r.w * 0.06, pen.scale)
+                ..ink.panel(radius, pen.scale)
             });
             pen.icon(Icon::MUSIC, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.3 / pen.scale, ink.t(0.5));
         }
