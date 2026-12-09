@@ -43,6 +43,7 @@ pub fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: 
     }
     pen.icon(Icon::CLOSE, close.x + close.w / 2.0, close.y + close.h / 2.0, 18.0, ink.t((0.55 + 0.4 * hot) * fade));
     ui.hits.push((close, Hit::Close));
+    ui.tip(close, "Close");
     Frame {
         inner: Rect::new(r.x + pad, r.y + 64.0 * s, r.w - pad * 2.0, r.h - 64.0 * s - 20.0 * s),
         fade,
@@ -365,6 +366,7 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     ui.hits.push((card, Hit::Target(Target::Row(i + 1))));
                     if reveal > 0.01 {
                         ui.hits.push((bin, Hit::RowKey(i + 1, KeyCode::Char('d'))));
+                        ui.tip(bin, "Remove from the library");
                     }
                 }
                 pen.clip = NO_CLIP;
@@ -549,6 +551,7 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
                 pen.icon(icon, b.x + b.w / 2.0, cy, 15.0, ink.t(if usable { 0.45 + 0.5 * hot } else { 0.15 }));
                 if usable {
                     ui.hits.push((b, Hit::GuideKey(i, KeyCode::Char(code))));
+                    ui.tip(b, if code == 'K' { "Move up" } else { "Move down" });
                 }
             }
         }

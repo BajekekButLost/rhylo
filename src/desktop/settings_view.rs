@@ -74,6 +74,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
             pen.fill(back, ink.t((0.06 + 0.08 * hot) * fade), back.w / 2.0);
             pen.icon(Icon::CHEVRON_LEFT, back.x + back.w / 2.0, back.y + back.h / 2.0, 18.0, ink.t(0.9 * fade));
             ui.hits.push((back, Hit::Target(Target::Back)));
+            ui.tip(back, "Back to Providers");
             let bc = back.y + back.h / 2.0;
             pen.label_mid("Providers", back.right() + 12.0 * s, bc - 11.0 * s, 13.0, 500, ink.t(0.5 * fade));
             pen.label_mid(provider_name(id), back.right() + 12.0 * s, bc + 8.0 * s, 20.0, 700, ink.t(0.96 * fade));
@@ -189,6 +190,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
                 }
                 pen.icon(Icon::RESET, b.x + b.w / 2.0, b.y + b.h / 2.0, 15.0, ink.t((0.35 + 0.55 * own) * show * fade));
                 ui.hits.push((b, Hit::Key(i, KeyCode::Char('r'))));
+                ui.tip(b, "Reset to default");
             }
         }
     }
@@ -309,6 +311,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
                 pen.icon(icon, b.x + b.w / 2.0, cy, 16.0, ink.t(a * alpha));
                 if usable {
                     ui.hits.push((b, Hit::Key(i, KeyCode::Char(code))));
+                    ui.tip(b, if code == 'K' { "Move up" } else { "Move down" });
                 }
             }
             let badge = format!("#{pos}");

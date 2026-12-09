@@ -26,6 +26,7 @@ const STATUS_ICON_GAP: f32 = 7.0;
 const STATUS_GAP: f32 = 4.0;
 const STATUS_ICON: f32 = 14.0;
 const STATUS_TEXT: f32 = 12.5;
+const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Hit {
@@ -114,6 +115,9 @@ pub struct Ui {
     pub bar: Option<Rect>,
     pub guide_rect: Option<Rect>,
     pub fields: Vec<Rect>,
+    tips: Vec<(Rect, String)>,
+    tip: Option<(String, Rect, Instant)>,
+    tip_shown: Option<(String, Rect)>,
     pub modal_rect: Option<Rect>,
     pub last_item: Option<usize>,
     pub scroll: Scrolls,
@@ -138,6 +142,9 @@ impl Default for Ui {
             bar: None,
             guide_rect: None,
             fields: Vec::new(),
+            tips: Vec::new(),
+            tip: None,
+            tip_shown: None,
             modal_rect: None,
             last_item: None,
             scroll: Scrolls::default(),
@@ -186,6 +193,64 @@ impl Ui {
         self.motion.press(motion::key(tag, index), on)
     }
 
+    pub fn tip(&mut self, r: Rect, text: &str) {
+        self.tips.push((r, text.to_string()));
+    }
+
+    fn draw_tip(&mut self, pen: &mut Pen, ink: &Ink, ctx: &Ctx) -> bool {
+        let s = pen.scale;
+        let same = |a: &Rect, b: &Rect| (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0;
+        let top = ctx.cursor.and_then(|(x, y)| self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(r, _)| *r));
+        let under = top.and_then(|t| self.tips.iter().rev().find(|(r, _)| same(r, &t) && (r.w - t.w).abs() < 1.0).cloned());
+        match under {
+            Some((r, text)) => {
+                if !self.tip.as_ref().is_some_and(|(t, tr, _)| *t == text && same(tr, &r)) {
+                    self.tip = Some((text, r, ctx.now));
+                }
+            }
+            None => self.tip = None,
+        }
+        let mut waiting = false;
+        let show = match &self.tip {
+            Some((text, r, since)) if self.pressed.is_none() => {
+                if ctx.now.saturating_duration_since(*since) >= TIP_DELAY {
+                    self.tip_shown = Some((text.clone(), *r));
+                    true
+                } else {
+                    waiting = true;
+                    false
+                }
+            }
+            _ => false,
+        };
+        let k = self.motion.toward(motion::key("tooltip", 0), show, 0.14, 0.1, motion::EASE_OUT);
+        let Some((text, r)) = self.tip_shown.clone() else { return waiting };
+        if k <= 0.0 {
+            if !show {
+                self.tip_shown = None;
+            }
+            return waiting;
+        }
+        let w = pen.measure(&text, 12.5, 600) + 20.0 * s;
+        let h = 26.0 * s;
+        let (sw, sh) = ctx.size;
+        let below = r.bottom() + 8.0 * s;
+        let y = if below + h > sh - 4.0 * s { r.y - 8.0 * s - h } else { below };
+        let x = (r.x + r.w / 2.0 - w / 2.0).clamp(4.0 * s, (sw - w - 4.0 * s).max(4.0 * s));
+        let y = y + (1.0 - k) * 4.0 * s * if y < r.y { 1.0 } else { -1.0 };
+        let b = Rect::new(x, y, w, h);
+        pen.panel(b, &Panel {
+            fill: [0.08, 0.08, 0.11, 0.78 * k],
+            stroke: with_alpha(ink.stroke, k),
+            shadow: 14.0 * s,
+            shadow_alpha: 0.3 * k,
+            glass: k,
+            ..ink.panel(8.0 * s, s)
+        });
+        pen.label_mid_center(&text, b.x + b.w / 2.0, b.y + b.h / 2.0, 12.5, 600, ink.t(0.95 * k));
+        waiting
+    }
+
     pub fn clip_hits(&mut self, from: usize, view: Rect) {
         let mut i = from;
         while i < self.hits.len() {
@@ -204,6 +269,7 @@ impl Ui {
     pub fn build(&mut self, app: &mut App, text: &mut Text, frame: &mut Frame, ctx: &Ctx) -> Built {
         self.hits.clear();
         self.fields.clear();
+        self.tips.clear();
         self.cursor = ctx.cursor;
         self.bar = None;
         self.guide_rect = None;
@@ -401,6 +467,7 @@ impl Ui {
                 pen.chunk();
             }
             animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
+            animating |= self.draw_tip(&mut pen, &ink, ctx);
         }
         animating |= self.motion.busy || self.scroll.busy;
         Built { animating, line_changed }
@@ -571,6 +638,13 @@ impl Ui {
             let nudge = if glyph == Icon::PLAY { b.w * 0.04 } else { 0.0 };
             pen.icon(glyph, b.x + b.w / 2.0 + nudge, b.y + b.h / 2.0, b.w * 0.42 / s, color);
             self.hits.push((hit_box, Hit::Action(action)));
+            let tip = match action {
+                Action::PlayPause if playing => "Pause",
+                Action::PlayPause => "Play",
+                Action::Previous => "Previous track",
+                _ => "Next track",
+            };
+            self.tip(hit_box, tip);
         }
     }
 
