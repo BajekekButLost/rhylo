@@ -5,6 +5,7 @@ use super::lyrics::{self, LyricsView};
 use super::motion::{self, Motion};
 use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, rgba, with_alpha};
 use super::renderer::Frame;
+use super::scroll::Scrolls;
 use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
@@ -110,6 +111,8 @@ pub struct Ui {
     pub guide_rect: Option<Rect>,
     pub modal_rect: Option<Rect>,
     pub last_item: Option<usize>,
+    pub scroll: Scrolls,
+    pub keyboard: bool,
 }
 
 impl Default for Ui {
@@ -130,6 +133,8 @@ impl Default for Ui {
             guide_rect: None,
             modal_rect: None,
             last_item: None,
+            scroll: Scrolls::default(),
+            keyboard: false,
         }
     }
 }
@@ -158,6 +163,21 @@ impl Ui {
         self.motion.press(motion::key(tag, index), on)
     }
 
+    pub fn clip_hits(&mut self, from: usize, view: Rect) {
+        let mut i = from;
+        while i < self.hits.len() {
+            match self.hits[i].0.intersect(&view) {
+                Some(r) => {
+                    self.hits[i].0 = r;
+                    i += 1;
+                }
+                None => {
+                    self.hits.remove(i);
+                }
+            }
+        }
+    }
+
     pub fn build(&mut self, app: &mut App, text: &mut Text, frame: &mut Frame, ctx: &Ctx) -> Built {
         self.hits.clear();
         self.cursor = ctx.cursor;
@@ -174,6 +194,7 @@ impl Ui {
         let mut line_changed = false;
 
         self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
+        self.scroll.begin(ctx.dt);
         let overlay_open = !matches!(app.overlay, Overlay::None);
         let modal = self.motion.toward(motion::key("modal", 0), overlay_open, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         if !overlay_open && modal <= 0.0 {
@@ -356,7 +377,7 @@ impl Ui {
             }
             animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
         }
-        animating |= self.motion.busy;
+        animating |= self.motion.busy || self.scroll.busy;
         Built { animating, line_changed }
     }
 

@@ -1,5 +1,5 @@
 use super::icons::Icon;
-use super::paint::{Color, Panel, Pen, Rect, TextAlign, with_alpha};
+use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, with_alpha};
 use super::ui::{Hit, Ink, Ui};
 use crate::app::{App, LyricsState, Overlay, SyncRow};
 use crate::providers::{ordered_ids, provider_name};
@@ -62,7 +62,7 @@ struct RowLook<'a> {
 fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, hit: Hit) {
     let s = pen.scale;
     let fade = look.fade;
-    let hot = ui.hover(look.label, (r.y / s) as usize, r);
+    let hot = ui.hover(&format!("{hit:?}"), 0, r);
     if look.selected {
         pen.fill(r, ink.a(0.2 * fade), 10.0 * s);
     } else if hot > 0.0 {
@@ -103,13 +103,6 @@ fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, hit: Hit) 
         }
     }
     ui.hits.push((r, hit));
-}
-
-fn window(selected: usize, total: usize, visible: usize) -> usize {
-    if total <= visible {
-        return 0;
-    }
-    selected.saturating_sub(visible.saturating_sub(2)).min(total - visible)
 }
 
 fn footer(pen: &mut Pen, f: &Frame, text: &str, ink: &Ink) {
@@ -185,8 +178,19 @@ fn players(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
     let rows = draw::player_rows(app);
     let h = (rows.len().max(2) as f32 * ROW + 150.0) * s;
     let f = modal(ui, pen, full, (760.0 * s, h), "Players", ink, open);
+    let list = Rect::new(f.inner.x - 6.0 * s, f.inner.y, f.inner.w + 12.0 * s, f.inner.h - 30.0 * s);
+    let key = super::motion::key("players-list", 0);
+    if ui.keyboard {
+        ui.scroll.reveal(key, selected as f32 * ROW * s, (selected as f32 + 1.0) * ROW * s, list.h);
+    }
+    let off = ui.scroll.view(key, list, rows.len() as f32 * ROW * s);
+    let keep = ui.hits.len();
+    pen.clip = list.clip();
     for (i, p) in rows.iter().enumerate() {
-        let r = Rect::new(f.inner.x - 6.0 * s, f.inner.y + i as f32 * ROW * s, f.inner.w + 12.0 * s, ROW * s - 4.0 * s);
+        let r = Rect::new(list.x, list.y - off + i as f32 * ROW * s, list.w, ROW * s - 4.0 * s);
+        if r.bottom() < list.y || r.y > list.bottom() {
+            continue;
+        }
         let label = format!("{}{}", p.name, if p.following { "  · following" } else { "" });
         row(
             ui,
@@ -206,6 +210,9 @@ fn players(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
             Hit::Target(Target::Row(i)),
         );
     }
+    pen.clip = NO_CLIP;
+    ui.clip_hits(keep, list);
+    ui.scroll.indicator(pen, key, list, list.right() + 4.0 * s, ink, f.fade);
     if app.players.is_empty() {
         pen.label("No MPRIS players are running.", f.inner.x + 8.0 * s, f.inner.y + ROW * s + 8.0 * s, 14.0, 500, ink.t(0.5 * f.fade));
     }
@@ -226,10 +233,18 @@ fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open:
     let track_len = app.track.as_ref().and_then(|t| t.length);
     let list = Rect::new(f.inner.x - 6.0 * s, f.inner.y, f.inner.w + 12.0 * s, f.inner.h - 56.0 * s);
     let row_h = 38.0 * s;
-    let visible = ((list.h / row_h).floor() as usize).max(1);
-    let first = window(picker.selected, rows.len(), visible);
-    for (i, r) in rows.iter().enumerate().skip(first).take(visible) {
-        let rect = Rect::new(list.x, list.y + (i - first) as f32 * row_h, list.w, row_h - 4.0 * s);
+    let key = super::motion::key("syncs-list", 0);
+    if ui.keyboard {
+        ui.scroll.reveal(key, picker.selected as f32 * row_h, (picker.selected as f32 + 1.0) * row_h, list.h);
+    }
+    let off = ui.scroll.view(key, list, rows.len() as f32 * row_h);
+    let keep = ui.hits.len();
+    pen.clip = list.clip();
+    for (i, r) in rows.iter().enumerate() {
+        let rect = Rect::new(list.x, list.y - off + i as f32 * row_h, list.w, row_h - 4.0 * s);
+        if rect.bottom() < list.y || rect.y > list.bottom() {
+            continue;
+        }
         match r {
             SyncRow::Auto => {
                 let auto_on = current.as_ref().is_none_or(|c| !c.2);
@@ -281,6 +296,9 @@ fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open:
             }
         }
     }
+    pen.clip = NO_CLIP;
+    ui.clip_hits(keep, list);
+    ui.scroll.indicator(pen, key, list, list.right() + 4.0 * s, ink, f.fade);
     let status = draw::sync_status(app, picker);
     let busy = !picker.pending.is_empty() || picker.applying.is_some();
     pen.fitted(&status, f.inner.x, f.inner.bottom() - 40.0 * s, f.inner.w, 13.5, 600, ink.t(0.75 * f.fade));
@@ -334,10 +352,18 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
             } else {
                 let card_h = 92.0 * s;
                 let cw = (area.w - gap * (cols as f32 - 1.0)) / cols as f32;
-                let rows_visible = (((area.bottom() - grid_top) / (card_h + gap)).floor() as usize).max(1);
-                let sel_row = selected.checked_sub(1).map(|c| c / cols).unwrap_or(0);
+                let grid = Rect::new(area.x - 4.0 * s, grid_top - 4.0 * s, area.w + 8.0 * s, area.bottom() - grid_top + 4.0 * s);
                 let total_rows = n.div_ceil(cols);
-                let first = (sel_row + 1).saturating_sub(rows_visible).min(total_rows.saturating_sub(rows_visible));
+                let key = super::motion::key("library-grid", 0);
+                if ui.keyboard
+                    && let Some(c) = selected.checked_sub(1)
+                {
+                    let top = (c / cols) as f32 * (card_h + gap);
+                    ui.scroll.reveal(key, top, top + card_h + 8.0 * s, grid.h);
+                }
+                let off = ui.scroll.view(key, grid, total_rows as f32 * (card_h + gap) - gap + 8.0 * s);
+                let keep = ui.hits.len();
+                pen.clip = grid.clip();
                 let showing = match &app.lyrics {
                     LyricsState::Ready { resolution, .. } if resolution.candidate.provider == crate::providers::local::ID => Some(resolution.candidate.id.clone()),
                     _ => None,
@@ -345,11 +371,11 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                 let this_song = d.track_entry().map(|e| e.id.clone());
                 for (i, e) in d.entries.iter().enumerate() {
                     let r = i / cols;
-                    if r < first || r >= first + rows_visible {
+                    let c = i % cols;
+                    let card = Rect::new(area.x + c as f32 * (cw + gap), grid_top - off + r as f32 * (card_h + gap), cw, card_h);
+                    if card.bottom() < grid.y || card.y > grid.bottom() {
                         continue;
                     }
-                    let c = i % cols;
-                    let card = Rect::new(area.x + c as f32 * (cw + gap), grid_top + (r - first) as f32 * (card_h + gap), cw, card_h);
                     let is_sel = selected == i + 1;
                     let hot = ui.hover("card", i, card);
                     pen.panel(card, &Panel {
@@ -377,6 +403,9 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     }
                     ui.hits.push((card, Hit::Target(Target::Row(i + 1))));
                 }
+                pen.clip = NO_CLIP;
+                ui.clip_hits(keep, grid);
+                ui.scroll.indicator(pen, key, grid, grid.right() + 4.0 * s, ink, f.fade);
             }
         }
         LibView::Import => {
@@ -385,10 +414,17 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
             let w = pen.label(crumb, area.x + 18.0 * s, area.y, 14.0, 700, ink.a(f.fade)) + 18.0 * s;
             ui.hits.push((Rect::new(area.x - 6.0 * s, area.y - 6.0 * s, w + 12.0 * s, 30.0 * s), Hit::Target(Target::Back)));
             let rows = d.rows();
-            let list_y = area.y + 40.0 * s;
+            let list = Rect::new(area.x - 6.0 * s, area.y + 40.0 * s, area.w + 12.0 * s, (area.h - 40.0 * s).max(ROW * s));
+            let key = super::motion::key("library-form", 0);
+            if ui.keyboard {
+                ui.scroll.reveal(key, selected as f32 * ROW * s, (selected as f32 + 1.0) * ROW * s, list.h);
+            }
+            let off = ui.scroll.view(key, list, rows.len() as f32 * ROW * s);
+            let keep = ui.hits.len();
+            pen.clip = list.clip();
             for (i, r) in rows.iter().enumerate() {
                 let Some((label, value, choice)) = draw::library_form_row(app, d, *r, i == selected) else { continue };
-                let rect = Rect::new(area.x - 6.0 * s, list_y + i as f32 * ROW * s, area.w + 12.0 * s, ROW * s - 4.0 * s);
+                let rect = Rect::new(list.x, list.y - off + i as f32 * ROW * s, list.w, ROW * s - 4.0 * s);
                 row(
                     ui,
                     pen,
@@ -407,6 +443,9 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     Hit::Target(Target::Row(i)),
                 );
             }
+            pen.clip = NO_CLIP;
+            ui.clip_hits(keep, list);
+            ui.scroll.indicator(pen, key, list, list.right() + 4.0 * s, ink, f.fade);
         }
     }
     let desc_rect = Rect::new(f.inner.x, f.inner.bottom() - desc_h - 50.0 * s, f.inner.w, desc_h);
@@ -446,7 +485,25 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
     let bar = Rect::new(inner.x, inner.y + 26.0 * s, inner.w, 3.0 * s);
     pen.fill(bar, ink.t(0.1), 2.0 * s);
     pen.fill(Rect::new(bar.x, bar.y, bar.w * (index + 1) as f32 / steps.len() as f32, bar.h), ink.a(0.9), 2.0 * s);
-    let mut y = bar.bottom() + 22.0 * s;
+    let rows = g.rows(app);
+    let selected = g.selected.min(rows.len().saturating_sub(1));
+    let editing = g.editing.clone();
+    let desc = if editing.is_some() && rows.get(selected).is_some_and(|r| r.is_folder()) {
+        "Type or paste a folder, Tab to complete it, Enter to save, Esc to cancel, Ctrl-U to clear.".to_string()
+    } else if editing.is_some() {
+        "Type or paste the key, Enter to save, Esc to cancel, Ctrl-U to clear.".to_string()
+    } else {
+        rows.get(selected).map(|r| onboarding::row_desc(r, g.step, app)).unwrap_or_default()
+    };
+    let desc_h = pen.shape(&desc, 13.0, 500, Some(inner.w), TextAlign::Left).height.max(40.0 * s);
+    let view_top = bar.bottom() + 8.0 * s;
+    let view = Rect::new(inner.x - 10.0 * s, view_top, inner.w + 20.0 * s, (inner.bottom() - desc_h - 40.0 * s - view_top).max(40.0 * s));
+    let key = super::motion::key(g.step.title(), 41);
+    let off = ui.scroll.offset(key, view);
+    let keep = ui.hits.len();
+    pen.clip = view.clip();
+    let origin = view.y - off;
+    let mut y = origin + 14.0 * s;
     pen.label(g.step.title(), inner.x, y, 24.0, 700, ink.t(0.97));
     y += 40.0 * s;
     let intro = onboarding::intro(g.step, app, true);
@@ -470,24 +527,13 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
         }
     }
     y += 10.0 * s;
-    let rows = g.rows(app);
-    let selected = g.selected.min(rows.len().saturating_sub(1));
-    let editing = g.editing.clone();
-    let desc = if editing.is_some() && rows.get(selected).is_some_and(|r| r.is_folder()) {
-        "Type or paste a folder, Tab to complete it, Enter to save, Esc to cancel, Ctrl-U to clear.".to_string()
-    } else if editing.is_some() {
-        "Type or paste the key, Enter to save, Esc to cancel, Ctrl-U to clear.".to_string()
-    } else {
-        rows.get(selected).map(|r| onboarding::row_desc(r, g.step, app)).unwrap_or_default()
-    };
-    let desc_h = pen.shape(&desc, 13.0, 500, Some(inner.w), TextAlign::Left).height.max(40.0 * s);
-    let list_bottom = inner.bottom() - desc_h - 40.0 * s;
     let row_h = 36.0 * s;
-    let visible = (((list_bottom - y) / row_h).floor() as usize).max(1);
-    let first = window(selected, rows.len(), visible);
     let step = g.step;
-    for (i, rw) in rows.iter().enumerate().skip(first).take(visible) {
-        let rect = Rect::new(inner.x - 8.0 * s, y + (i - first) as f32 * row_h, inner.w + 16.0 * s, row_h - 4.0 * s);
+    for (i, rw) in rows.iter().enumerate() {
+        let rect = Rect::new(inner.x - 8.0 * s, y + i as f32 * row_h, inner.w + 16.0 * s, row_h - 4.0 * s);
+        if rect.bottom() < view.y || rect.y > view.bottom() {
+            continue;
+        }
         let label = onboarding::row_label(rw, step, app);
         let switch_on = match rw {
             onboarding::Row::Import(p) => Some(p.get(&g.import)),
@@ -517,6 +563,15 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
             super::settings_view::switch(ui, pen, sw, on, super::motion::key(&label, 31), ink, 1.0);
         }
     }
+    let rows_top = y - origin;
+    let content = rows_top + rows.len() as f32 * row_h + 6.0 * s;
+    ui.scroll.extent(key, view.h, content);
+    if ui.keyboard {
+        ui.scroll.reveal(key, rows_top + selected as f32 * row_h, rows_top + (selected as f32 + 1.0) * row_h, view.h);
+    }
+    pen.clip = NO_CLIP;
+    ui.clip_hits(keep, view);
+    ui.scroll.indicator(pen, key, view, panel.right() - 12.0 * s, ink, 1.0);
     pen.paragraph(&desc, Rect::new(inner.x, inner.bottom() - desc_h - 28.0 * s, inner.w, desc_h), 13.0, 500, ink.t(0.62), TextAlign::Left);
     pen.fitted("↑↓ move · ←→ change · ↵ choose · Esc back", inner.x, inner.bottom() - 14.0 * s, inner.w, 12.0, 500, ink.t(0.4));
     g.found_at.is_some() || matches!(app.lyrics, LyricsState::Loading | LyricsState::Waiting) || app.snapshot.is_none()

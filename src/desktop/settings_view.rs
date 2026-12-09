@@ -38,25 +38,36 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let selected = state.item.min(items.len().saturating_sub(1));
 
     let nav = Rect::new(f.inner.x - 10.0 * s, f.inner.y, SIDEBAR * s, f.inner.h);
+    let nav_key = motion::key("settings-nav", 0);
+    let nav_total = secs.len() as f32 * NAV_ROW * s;
+    if ui.keyboard {
+        ui.scroll.reveal(nav_key, section as f32 * NAV_ROW * s, (section as f32 + 1.0) * NAV_ROW * s, nav.h);
+    }
+    let nav_off = ui.scroll.view(nav_key, nav, nav_total);
+    let nav_keep = ui.hits.len();
+    pen.clip = nav.clip();
     for i in 0..secs.len() {
-        let r = Rect::new(nav.x, nav.y + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
+        let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
         let hot = ui.hover("nav", i, r);
         if hot > 0.0 && i != section {
             pen.fill(r, ink.t(0.06 * hot * fade), 10.0 * s);
         }
         ui.hits.push((r, Hit::Target(Target::Section(i))));
     }
-    let pill_y = ui.motion.slide(motion::key("nav-pill", 0), nav.y + section as f32 * NAV_ROW * s, motion::SLIDE);
-    let pill = Rect::new(nav.x, pill_y, nav.w, (NAV_ROW - 4.0) * s);
+    let pill_y = ui.motion.slide(motion::key("nav-pill", 0), section as f32 * NAV_ROW * s, motion::SLIDE);
+    let pill = Rect::new(nav.x, nav.y - nav_off + pill_y, nav.w, (NAV_ROW - 4.0) * s);
     pen.fill(pill, ink.a(0.2 * fade), 10.0 * s);
     pen.fill(Rect::new(pill.x + 4.0 * s, pill.y + 9.0 * s, 3.0 * s, pill.h - 18.0 * s), ink.a(0.9 * fade), 2.0 * s);
     for (i, sec) in secs.iter().enumerate() {
-        let r = Rect::new(nav.x, nav.y + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
+        let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
         let on = i == section;
         let color = if on { ink.t(fade) } else { ink.t(0.62 * fade) };
         pen.icon(Icon::section(sec.title), r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, if on { ink.a(fade) } else { color });
         pen.label_mid(sec.title, r.x + 44.0 * s, r.y + r.h / 2.0, 14.0, if on { 600 } else { 500 }, color);
     }
+    pen.clip = NO_CLIP;
+    ui.clip_hits(nav_keep, nav);
+    ui.scroll.indicator(pen, nav_key, nav, nav.right() + 5.0 * s, ink, fade);
     pen.fill(Rect::new(nav.right() + 14.0 * s, f.inner.y, s.max(1.0), f.inner.h - 30.0 * s), ink.t(0.08 * fade), 0.0);
 
     let body = Rect::new(nav.right() + 36.0 * s, f.inner.y, f.inner.right() - nav.right() - 36.0 * s, f.inner.h);
@@ -96,15 +107,11 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let total = y;
     let sel_box = boxes.get(selected).map(|b| (b.y, b.h)).unwrap_or((0.0, 0.0));
     let scroll_key = motion::key(&format!("scroll-{section}-{}", state.page.as_deref().unwrap_or("")), 0);
-    let mut goal = ui.motion.value(scroll_key).unwrap_or(0.0);
-    if sel_box.0 < goal {
-        goal = sel_box.0;
+    if ui.keyboard {
+        ui.scroll.reveal(scroll_key, sel_box.0, sel_box.0 + sel_box.1, list.h);
     }
-    if sel_box.0 + sel_box.1 > goal + list.h {
-        goal = sel_box.0 + sel_box.1 - list.h;
-    }
-    let goal = goal.clamp(0.0, (total - list.h).max(0.0));
-    let offset = ui.motion.slide(scroll_key, goal, 0.22);
+    let offset = ui.scroll.view(scroll_key, list, total);
+    let list_keep = ui.hits.len();
 
     let card = Rect::new(list.x, list.y - offset, list.w, total);
     let clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
@@ -165,12 +172,8 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         }
     }
     pen.clip = NO_CLIP;
-    if total > list.h {
-        let track = Rect::new(list.right() + 8.0 * s, list.y + 6.0 * s, 3.0 * s, list.h - 12.0 * s);
-        let frac = list.h / total;
-        let at = offset / total;
-        pen.fill(Rect::new(track.x, track.y + track.h * at, track.w, track.h * frac), ink.t(0.25 * fade), 2.0 * s);
-    }
+    ui.clip_hits(list_keep, list);
+    ui.scroll.indicator(pen, scroll_key, list, list.right() + 8.0 * s, ink, fade);
 
     let mut hints: Vec<(Cap, &str)> = vec![(Cap::Icon(Icon::ARROW_UP_DOWN), "move"), (Cap::Icon(Icon::ARROW_LEFT_RIGHT), "change"), (Cap::Icon(Icon::ENTER), "select")];
     if state.page.is_none() && secs[section].title == "Providers" {

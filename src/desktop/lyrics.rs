@@ -13,8 +13,11 @@ use crate::render::pixel::{PixelRenderer, load_fonts};
 use crate::render::{Follow, FrameInput};
 use crate::theme::Theme;
 
-pub const ROW: f32 = 24.0;
 const ROWS_PER_LINE: f32 = 2.0;
+
+pub fn row_height(cfg: &Config, scale: f32) -> f32 {
+    (cfg.desktop.text_size * scale).max(8.0) / ROWS_PER_LINE
+}
 
 pub struct Input<'a> {
     pub prepared: &'a Prepared,
@@ -73,7 +76,7 @@ impl LyricsView {
         let d = &input.cfg.desktop;
         let area = input.area;
         let size = (d.text_size * input.scale).max(8.0);
-        let ch = size / ROWS_PER_LINE;
+        let ch = row_height(input.cfg, input.scale);
         let cw = ch * 0.5;
         let cols = ((area.w / cw).floor() as u16).max(1);
         let rows = ((area.h / ch).floor() as u16).max(1);

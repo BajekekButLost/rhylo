@@ -55,6 +55,18 @@ impl Rect {
         let (w, h) = (self.w * s, self.h * s);
         Rect::new(self.x + (self.w - w) / 2.0, self.y + (self.h - h) / 2.0, w, h)
     }
+
+    pub fn intersect(&self, o: &Rect) -> Option<Rect> {
+        let x = self.x.max(o.x);
+        let y = self.y.max(o.y);
+        let r = self.right().min(o.right());
+        let b = self.bottom().min(o.bottom());
+        (r > x && b > y).then(|| Rect::new(x, y, r - x, b - y))
+    }
+
+    pub fn clip(&self) -> [f32; 4] {
+        [self.x, self.y, self.right(), self.bottom()]
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

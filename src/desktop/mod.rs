@@ -7,6 +7,7 @@ mod motion;
 mod paint;
 mod renderer;
 mod scenery;
+mod scroll;
 mod settings_view;
 mod text;
 mod ui;
@@ -315,24 +316,26 @@ impl Shell {
         let _ = event_loop;
     }
 
-    fn scroll(&mut self, rows: f64) {
+    fn wheel(&mut self, delta: MouseScrollDelta) {
+        let scale = self.scale();
         let (x, y) = self.cursor.unwrap_or((0.0, 0.0));
-        let overlay = !matches!(self.app().overlay, Overlay::None);
-        let steps = rows.round() as i32;
-        if overlay || self.ui.guide_rect.is_some_and(|r| r.contains(x, y)) {
-            if steps == 0 {
-                return;
-            }
-            let code = if steps > 0 { crossterm::event::KeyCode::Down } else { crossterm::event::KeyCode::Up };
-            for _ in 0..steps.unsigned_abs().min(6) {
-                if overlay {
-                    self.app().press(code);
-                } else {
-                    self.app().guide_press(code);
-                }
-            }
+        self.ui.keyboard = false;
+        let (dy, smooth) = match delta {
+            MouseScrollDelta::LineDelta(_, l) => (-l * scroll::LINE * scale, true),
+            MouseScrollDelta::PixelDelta(p) => (-p.y as f32, false),
+        };
+        self.app().dirty = true;
+        if self.ui.scroll.wheel(x, y, dy, smooth).is_some() {
             return;
         }
+        let overlay = !matches!(self.app().overlay, Overlay::None);
+        if overlay || self.ui.guide_rect.is_some_and(|r| r.contains(x, y)) {
+            return;
+        }
+        let rows = match delta {
+            MouseScrollDelta::LineDelta(_, l) => -l as f64 * 3.0,
+            MouseScrollDelta::PixelDelta(p) => -p.y / lyrics::row_height(&self.app().cfg, scale) as f64,
+        };
         self.app().scroll_by(rows);
     }
 }
@@ -384,6 +387,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     return;
                 }
                 self.last_motion = Instant::now();
+                self.ui.keyboard = true;
                 if input::is_paste(&event.logical_key, self.mods) {
                     let proxy = self.proxy.clone();
                     tokio::spawn(async move {
@@ -403,6 +407,9 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = (position.x as f32, position.y as f32);
+                if self.cursor.is_some_and(|c| (c.0 - p.0).abs() + (c.1 - p.1).abs() > 1.0) {
+                    self.ui.keyboard = false;
+                }
                 self.cursor = Some(p);
                 self.last_motion = Instant::now();
                 if let (Some(_), Some(bar)) = (self.ui.scrub, self.ui.bar) {
@@ -435,6 +442,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
                 ElementState::Pressed => {
+                    self.ui.keyboard = false;
                     self.ui.pressed = self.cursor;
                     self.app().dirty = true;
                     self.click(event_loop);
@@ -449,14 +457,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 }
             },
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => self.app().press(crossterm::event::KeyCode::Esc),
-            WindowEvent::MouseWheel { delta, .. } => {
-                let scale = self.scale() as f64;
-                let rows = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -y as f64 * 3.0,
-                    MouseScrollDelta::PixelDelta(p) => -p.y / (lyrics::ROW as f64 * scale),
-                };
-                self.scroll(rows);
-            }
+            WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WindowEvent::DroppedFile(path) => self.app().drop_file(&path),
             _ => {}
         }

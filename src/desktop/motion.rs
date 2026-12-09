@@ -118,10 +118,6 @@ impl Motion {
         self.toward(key, on, PRESS_IN, PRESS_OUT, EASE_OUT)
     }
 
-    pub fn value(&self, key: u64) -> Option<f32> {
-        self.slides.get(&key).map(|i| i.from + (i.to - i.from) * EASE_OUT.ease(i.t))
-    }
-
     pub fn slide(&mut self, key: u64, target: f32, duration: f32) -> f32 {
         let step = self.dt * self.speed;
         let frame = self.frame;
