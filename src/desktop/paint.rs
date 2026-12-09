@@ -188,6 +188,24 @@ impl Pen<'_> {
         shaped.width
     }
 
+    pub fn label_mid_right(&mut self, s: &str, right: f32, cy: f32, size: f32, weight: u16, color: Color) -> f32 {
+        let shaped = self.shape(s, size, weight, None, Align::Left);
+        self.shaped(&shaped, right - shaped.width, shaped.top_for_middle(cy), color);
+        shaped.width
+    }
+
+    pub fn label_mid_center(&mut self, s: &str, cx: f32, cy: f32, size: f32, weight: u16, color: Color) -> f32 {
+        let shaped = self.shape(s, size, weight, None, Align::Left);
+        self.shaped(&shaped, cx - shaped.width / 2.0, shaped.top_for_middle(cy), color);
+        shaped.width
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn fitted_mid(&mut self, s: &str, x: f32, cy: f32, max: f32, size: f32, weight: u16, color: Color) -> f32 {
+        let s = self.fit(s, size, weight, max);
+        self.label_mid(&s, x, cy, size, weight, color)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn fitted(&mut self, s: &str, x: f32, y: f32, max: f32, size: f32, weight: u16, color: Color) -> f32 {
         let s = self.fit(s, size, weight, max);

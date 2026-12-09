@@ -55,7 +55,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let on = i == section;
         let color = if on { ink.t(fade) } else { ink.t(0.62 * fade) };
         pen.icon(Icon::section(sec.title), r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, if on { ink.a(fade) } else { color });
-        pen.label(sec.title, r.x + 44.0 * s, r.y + (r.h - 19.0 * s) / 2.0, 14.0, if on { 600 } else { 500 }, color);
+        pen.label_mid(sec.title, r.x + 44.0 * s, r.y + r.h / 2.0, 14.0, if on { 600 } else { 500 }, color);
     }
     pen.fill(Rect::new(nav.right() + 14.0 * s, f.inner.y, s.max(1.0), f.inner.h - 30.0 * s), ink.t(0.08 * fade), 0.0);
 
@@ -68,8 +68,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
             pen.fill(back, ink.t((0.06 + 0.08 * hot) * fade), back.w / 2.0);
             pen.icon(Icon::CHEVRON_LEFT, back.x + back.w / 2.0, back.y + back.h / 2.0, 18.0, ink.t(0.9 * fade));
             ui.hits.push((back, Hit::Target(Target::Back)));
-            pen.label("Providers", back.right() + 12.0 * s, top, 13.0, 500, ink.t(0.5 * fade));
-            pen.label(provider_name(id), back.right() + 12.0 * s, top + 17.0 * s, 20.0, 700, ink.t(0.96 * fade));
+            let bc = back.y + back.h / 2.0;
+            pen.label_mid("Providers", back.right() + 12.0 * s, bc - 11.0 * s, 13.0, 500, ink.t(0.5 * fade));
+            pen.label_mid(provider_name(id), back.right() + 12.0 * s, bc + 8.0 * s, 20.0, 700, ink.t(0.96 * fade));
             top += 56.0 * s;
         }
         None => {
@@ -142,7 +143,13 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let label_y = r.y + 14.0 * s;
         let lx = r.x + 20.0 * s;
         let info = matches!(it.kind, Kind::Info);
-        pen.fitted(&it.label, lx, label_y, text_w, 15.0, if info || is_sel { 600 } else { 500 }, ink.t((if is_sel || info { 0.97 } else { 0.86 }) * fade));
+        let label_weight = if info || is_sel { 600 } else { 500 };
+        let label_color = ink.t((if is_sel || info { 0.97 } else { 0.86 }) * fade);
+        if b.desc_h > 0.0 {
+            pen.fitted(&it.label, lx, label_y, text_w, 15.0, label_weight, label_color);
+        } else {
+            pen.fitted_mid(&it.label, lx, r.y + r.h / 2.0, text_w, 15.0, label_weight, label_color);
+        }
         if b.desc_h > 0.0 {
             let desc = row_desc(app, &state, &items, it, i, selected);
             let accent = is_sel && (state.confirm.is_some() || state.editing.is_some());
@@ -152,10 +159,10 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let ctl = Rect::new(r.right() - 20.0 * s - control_w, r.y, control_w, r.h);
         let locked = crate::overrides::item_lock(it).is_some();
         let alpha = if locked { 0.45 } else { 1.0 } * fade;
+        let left = control(ui, pen, app, &state, it, i, is_sel, ctl, ink, alpha);
         if locked {
-            pen.icon(Icon::LOCK, ctl.x - 6.0 * s, r.y + r.h / 2.0, 14.0, ink.t(0.5 * fade));
+            pen.icon(Icon::LOCK, left - 18.0 * s, r.y + r.h / 2.0, 14.0, ink.t(0.5 * fade));
         }
-        control(ui, pen, app, &state, it, i, is_sel, ctl, ink, alpha);
     }
     pen.clip = NO_CLIP;
     if total > list.h {
@@ -177,7 +184,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let fy = f.inner.bottom() - footer_h / 2.0 - 4.0 * s;
     for (cap, label) in hints {
         x += keycap(pen, x, fy, cap, ink, fade) + 7.0 * s;
-        x += pen.label(label, x, fy - 9.0 * s, 12.5, 500, ink.t(0.5 * fade)) + 18.0 * s;
+        x += pen.label_mid(label, x, fy, 12.5, 500, ink.t(0.5 * fade)) + 18.0 * s;
     }
     false
 }
@@ -214,8 +221,7 @@ fn keycap(pen: &mut Pen, x: f32, cy: f32, cap: Cap, ink: &Ink, fade: f32) -> f32
     });
     match cap {
         Cap::Text(t) => {
-            let tw = pen.measure(t, 11.5, 600);
-            pen.label(t, r.x + (r.w - tw) / 2.0, r.y + 4.0 * s, 11.5, 600, ink.t(0.8 * fade));
+            pen.label_mid_center(t, r.x + r.w / 2.0, r.y + r.h / 2.0, 11.5, 600, ink.t(0.8 * fade));
         }
         Cap::Icon(icon) => pen.icon(icon, r.x + r.w / 2.0, r.y + r.h / 2.0, 14.0, ink.t(0.8 * fade)),
     }
@@ -223,7 +229,7 @@ fn keycap(pen: &mut Pen, x: f32, cy: f32, cap: Cap, ink: &Ink, fade: f32) -> f32
 }
 
 #[allow(clippy::too_many_arguments)]
-fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsState, it: &Item, i: usize, is_sel: bool, ctl: Rect, ink: &Ink, alpha: f32) {
+fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsState, it: &Item, i: usize, is_sel: bool, ctl: Rect, ink: &Ink, alpha: f32) -> f32 {
     let s = pen.scale;
     let cy = ctl.y + ctl.h / 2.0;
     let cfg = &app.cfg;
@@ -233,6 +239,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let r = Rect::new(ctl.right() - 44.0 * s, cy - 13.0 * s, 44.0 * s, 26.0 * s);
             switch(ui, pen, r, on, motion::key(&it.label, 7), ink, alpha);
             ui.hits.push((r, Hit::Set(i, Direct::Choose(if on { 0 } else { 1 }))));
+            r.x
         }
         Kind::Choice { options, get, .. } => {
             let cur = get(cfg);
@@ -240,9 +247,10 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let total: f32 = widths.iter().sum::<f32>() + 8.0 * s;
             if options.len() <= 4 && total <= ctl.w {
                 segmented(ui, pen, ctl, cy, options, &widths, total, cur, i, &it.label, ink, alpha);
+                ctl.right() - total
             } else {
                 let n = options.len();
-                stepper(ui, pen, ctl, cy, options[cur.min(n - 1)], i, ((cur + n - 1) % n, (cur + 1) % n), ink, alpha);
+                stepper(ui, pen, ctl, cy, options[cur.min(n - 1)], i, ((cur + n - 1) % n, (cur + 1) % n), ink, alpha)
             }
         }
         Kind::Number { min, max, get, .. } => {
@@ -250,7 +258,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let frac = if max > min { ((v - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
             let text = settings::value_text(cfg, &it.kind);
             let value_w = 74.0 * s;
-            pen.label_right(&text, ctl.right(), cy - 9.0 * s, 13.0, 600, if is_sel { ink.a(alpha) } else { ink.t(0.75 * alpha) });
+            pen.label_mid_right(&text, ctl.right(), cy, 13.0, 600, if is_sel { ink.a(alpha) } else { ink.t(0.75 * alpha) });
             let track = Rect::new(ctl.right() - value_w - 190.0 * s, cy - 2.0 * s, 190.0 * s, 4.0 * s);
             let zone = Rect::new(track.x - 10.0 * s, cy - 14.0 * s, track.w + 20.0 * s, 28.0 * s);
             let hot = ui.hover("slider", i, zone);
@@ -266,6 +274,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
                 ..Panel::flat(with_alpha([1.0, 1.0, 1.0, 1.0], alpha), k / 2.0)
             });
             ui.hits.push((zone, Hit::Slider(i, track)));
+            track.x - k / 2.0
         }
         Kind::Text { get, placeholder, .. } => {
             let r = Rect::new(ctl.right() - ctl.w.min(260.0 * s), cy - 17.0 * s, ctl.w.min(260.0 * s), 34.0 * s);
@@ -288,11 +297,12 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let tx = r.x + 12.0 * s;
             let max = r.w - 24.0 * s;
             let shown = pen.fit(&text, 13.5, 500, max);
-            let w = pen.label(&shown, tx, cy - 10.0 * s, 13.5, 500, if dim { ink.t(0.38 * alpha) } else { ink.t(0.92 * alpha) });
+            let w = pen.label_mid(&shown, tx, cy, 13.5, 500, if dim { ink.t(0.38 * alpha) } else { ink.t(0.92 * alpha) });
             if editing {
                 pen.fill(Rect::new(tx + w + 2.0 * s, cy - 9.0 * s, 2.0 * s, 18.0 * s), ink.a(alpha), 1.0 * s);
             }
             ui.hits.push((r, Hit::Key(i, KeyCode::Enter)));
+            r.x
         }
         Kind::Provider(id) => {
             let on = cfg.providers.is_enabled(id);
@@ -306,11 +316,12 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let bw = pen.measure(&badge, 12.0, 700) + 16.0 * s;
             let b = Rect::new(sw.x - 14.0 * s - bw, cy - 11.0 * s, bw, 22.0 * s);
             pen.fill(b, ink.t(0.08 * alpha), 11.0 * s);
-            pen.label(&badge, b.x + 8.0 * s, b.y + 3.0 * s, 12.0, 700, ink.t(0.75 * alpha));
+            pen.label_mid_center(&badge, b.x + b.w / 2.0, cy, 12.0, 700, ink.t(0.75 * alpha));
+            b.x
         }
         Kind::Preset { .. } => {
             let text = settings::value_text(cfg, &it.kind);
-            stepper_text(pen, ctl, cy, &text, ink, alpha);
+            stepper_text(pen, ctl, cy, &text, ink, alpha).x
         }
         Kind::Action(a) => {
             let label = match a {
@@ -329,10 +340,11 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let fill = if danger { ink.a((0.16 + 0.12 * hot) * alpha) } else { ink.t((0.09 + 0.07 * hot) * alpha) };
             pen.fill(r, fill, r.h / 2.0);
             let shown = pen.fit(&label, 13.0, 600, ctl.w - 30.0 * s);
-            pen.label(&shown, r.x + 15.0 * s, r.y + 6.0 * s, 13.0, 600, ink.t(0.95 * alpha));
+            pen.label_mid_center(&shown, r.x + r.w / 2.0, r.y + r.h / 2.0, 13.0, 600, ink.t(0.95 * alpha));
             ui.hits.push((r, Hit::Key(i, KeyCode::Enter)));
+            r.x
         }
-        Kind::Info => {}
+        Kind::Info => ctl.right(),
     }
 }
 
@@ -384,14 +396,13 @@ fn segmented(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, options: &[&str], w
         let hot = ui.hover(label, 100 + j, seg);
         let on = j == cur;
         let color = if on { [0.05, 0.05, 0.07, alpha] } else { ink.t((0.65 + 0.3 * hot) * alpha) };
-        let tw = pen.measure(o, 13.0, 600);
-        pen.label(o, x + (w - tw) / 2.0, cy - 9.0 * s, 13.0, 600, color);
+        pen.label_mid_center(o, x + w / 2.0, cy, 13.0, 600, color);
         ui.hits.push((seg, Hit::Set(row, Direct::Choose(j))));
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stepper(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, value: &str, row: usize, (prev, next): (usize, usize), ink: &Ink, alpha: f32) {
+fn stepper(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, value: &str, row: usize, (prev, next): (usize, usize), ink: &Ink, alpha: f32) -> f32 {
     let s = pen.scale;
     let r = stepper_text(pen, ctl, cy, value, ink, alpha);
     let left = Rect::new(r.x, r.y, 32.0 * s, r.h);
@@ -404,6 +415,7 @@ fn stepper(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, value: &str, row: usi
         pen.icon(icon, b.x + b.w / 2.0, cy, 16.0, ink.a(alpha));
         ui.hits.push((b, Hit::Set(row, Direct::Choose(target))));
     }
+    r.x
 }
 
 fn stepper_text(pen: &mut Pen, ctl: Rect, cy: f32, value: &str, ink: &Ink, alpha: f32) -> Rect {
@@ -412,7 +424,6 @@ fn stepper_text(pen: &mut Pen, ctl: Rect, cy: f32, value: &str, ink: &Ink, alpha
     let r = Rect::new(ctl.right() - w, cy - 17.0 * s, w, 34.0 * s);
     pen.fill(r, ink.t(0.07 * alpha), 10.0 * s);
     let shown = pen.fit(value, 13.0, 600, w - 72.0 * s);
-    let tw = pen.measure(&shown, 13.0, 600);
-    pen.label(&shown, r.x + (r.w - tw) / 2.0, cy - 9.0 * s, 13.0, 600, ink.t(0.92 * alpha));
+    pen.label_mid_center(&shown, r.x + r.w / 2.0, cy, 13.0, 600, ink.t(0.92 * alpha));
     r
 }

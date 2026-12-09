@@ -33,8 +33,8 @@ pub fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: 
     ui.modal_rect = Some(r);
     ui.hits.push((r, Hit::Modal));
     let pad = 28.0 * s;
-    pen.label(title, r.x + pad, r.y + 22.0 * s, 20.0, 700, ink.t(0.96 * fade));
     let close = Rect::new(r.right() - 22.0 * s - 32.0 * s, r.y + 18.0 * s, 32.0 * s, 32.0 * s);
+    pen.label_mid(title, r.x + pad, close.y + close.h / 2.0, 20.0, 700, ink.t(0.96 * fade));
     let hot = ui.hover("close", 0, close);
     let down = ui.press("close", 0, close);
     if hot > 0.0 {
