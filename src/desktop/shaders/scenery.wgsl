@@ -25,11 +25,6 @@ fn vs(@builtin(vertex_index) vi: u32) -> Out {
     return o;
 }
 
-fn hash(p: vec2<f32>) -> f32 {
-    let h = dot(p, vec2<f32>(41.37, 289.13));
-    return fract(sin(h) * 24634.6345);
-}
-
 fn lattice(cell: vec2<i32>) -> f32 {
     let i = cell & vec2<i32>(255);
     var h = bitcast<u32>(i.x) * 0x8da6b343u + bitcast<u32>(i.y) * 0xd8163841u;
@@ -87,7 +82,6 @@ fn grade(c: vec3<f32>, vibrance: f32) -> vec3<f32> {
 @fragment
 fn fs(o: Out) -> @location(0) vec4<f32> {
     let aspect = s.frame.x / max(s.frame.y, 1.0);
-    let t = s.frame.z;
     let blend = clamp(s.frame.w, 0.0, 1.0);
     let mode = s.mode.x;
     let p = vec2<f32>((o.uv.x - 0.5) * max(aspect, 1.0) + 0.5, (o.uv.y - 0.5) / min(aspect, 1.0) + 0.5);
@@ -111,8 +105,6 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let v = o.uv - vec2<f32>(0.5);
     let vignette = 1.0 - smoothstep(0.4, 1.0, length(v * vec2<f32>(1.0, 1.2))) * 0.4;
     c = c * shade * vignette * (1.0 + s.look.w * 0.08);
-    let grain = (hash(o.pos.xy + vec2<f32>(fract(t * 13.0) * 97.0)) - 0.5) / 255.0;
-    c = c + vec3<f32>(grain);
     let alpha = s.look.z;
     return vec4<f32>(c * alpha, alpha);
 }

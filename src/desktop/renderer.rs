@@ -247,7 +247,7 @@ impl Renderer {
         let pipes = Pipelines {
             scenery: make("scenery", &scenery, &scenery_layout, &[], SCENE_FORMAT, None, "fs"),
             copy_scene: make("copy-scene", &post, &post_layout, &[], SCENE_FORMAT, None, "fs_copy"),
-            copy_surface: make("copy-surface", &post, &post_layout, &[], surface_format, None, "fs_copy"),
+            copy_surface: make("copy-surface", &post, &post_layout, &[], surface_format, None, "fs_final"),
             down: make("down", &post, &post_layout, &[], SCENE_FORMAT, None, "fs_down"),
             up: make("up", &post, &post_layout, &[], SCENE_FORMAT, None, "fs_up"),
             quad_scene: make("quad-scene", &quad, &quad_layout, &quad_attrs, SCENE_FORMAT, gpu::premultiplied(), "fs"),

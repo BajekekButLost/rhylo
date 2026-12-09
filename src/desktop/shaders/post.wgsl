@@ -29,6 +29,18 @@ fn fs_copy(o: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(c.rgb * u.dim, c.a);
 }
 
+fn gradient_noise(p: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+@fragment
+fn fs_final(o: Out) -> @location(0) vec4<f32> {
+    let c = textureSample(src, samp, o.uv);
+    let n = gradient_noise(o.pos.xy) + gradient_noise(o.pos.xy + vec2<f32>(37.0, 17.0)) - 1.0;
+    let rgb = clamp(c.rgb * u.dim + vec3<f32>(n * c.a / 255.0), vec3<f32>(0.0), vec3<f32>(c.a));
+    return vec4<f32>(rgb, c.a);
+}
+
 @fragment
 fn fs_down(o: Out) -> @location(0) vec4<f32> {
     let h = u.texel * (0.5 + u.spread);

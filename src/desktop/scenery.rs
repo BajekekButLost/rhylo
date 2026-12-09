@@ -145,7 +145,7 @@ impl Scenery {
             Mode::Solid => 2.0,
         };
         SceneryUniform {
-            frame: [size.0 as f32, size.1 as f32, self.time.rem_euclid(LATTICE) as f32, ease(self.blend) as f32],
+            frame: [size.0 as f32, size.1 as f32, 0.0, ease(self.blend) as f32],
             look: [cfg.scenery_vibrance.clamp(0.0, 1.0), cfg.scenery_dim.clamp(0.0, 0.9), opacity, (self.pulse * self.pulse) as f32],
             mode: [mode, 0.0, 0.0, 0.0],
             seeds: seeds(self.time),
