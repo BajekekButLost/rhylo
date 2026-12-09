@@ -1927,7 +1927,7 @@ impl App {
             self.state.save();
         }
         self.toast = None;
-        let mut guide = Onboarding::new(self.pixel_supported());
+        let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop());
         if !self.cfg.providers.local_library.default_dir.trim().is_empty() {
             guide.stores_syncs = Some(true);
         }

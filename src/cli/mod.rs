@@ -13,8 +13,8 @@ use crate::config::Config;
 #[command(
     name = "rhylo",
     version,
-    about = "Synced lyrics in your terminal",
-    after_help = "Without a command, Rhylo starts and shows the lyrics of the playing song.\nEverything else is configured inside the app (press Esc)."
+    about = "Synced lyrics for whatever is playing, in a window or in your terminal",
+    after_help = "Without a command, Rhylo opens a window with the lyrics of the playing song; rhylo tui shows them in this terminal.\nEverything else is configured inside the app (press Esc)."
 )]
 pub struct Cli {
     #[command(flatten)]

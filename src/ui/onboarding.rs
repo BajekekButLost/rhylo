@@ -191,6 +191,18 @@ impl Onboarding {
                 rows.extend([Row::Next, Row::Back, Row::Skip]);
             }
             Step::Song => rows.extend([Row::Next, Row::Back, Row::Skip]),
+            Step::Customize if crate::front::desktop() => {
+                rows.extend(setting("Scenery", "Background"));
+                rows.extend(setting("Appearance", "Album art theming"));
+                rows.extend(setting("Appearance", "Alignment"));
+                rows.extend(setting("Window", "Lyrics size"));
+                rows.extend(setting("Window", "Depth of field"));
+                rows.extend(setting("Appearance", "Glow"));
+                rows.extend(setting("Appearance", "Fade sung lines"));
+                rows.extend(setting("Scrolling", "Animation"));
+                rows.extend(lyric_extras(app, &setting));
+                rows.extend([Row::Next, Row::Back]);
+            }
             Step::Customize if !self.pixel => {
                 for label in [
                     "Preset",
@@ -290,7 +302,7 @@ fn player_name(app: &App) -> String {
     }
 }
 
-fn row_label(row: &Row, step: Step, app: &App) -> String {
+pub fn row_label(row: &Row, step: Step, app: &App) -> String {
     match row {
         Row::Auto => "Auto · whichever is playing".into(),
         Row::Player(i) => app
@@ -314,7 +326,7 @@ fn row_label(row: &Row, step: Step, app: &App) -> String {
     }
 }
 
-fn row_value(row: &Row, app: &App, editing: Option<&str>) -> String {
+pub fn row_value(row: &Row, app: &App, editing: Option<&str>) -> String {
     match row {
         Row::Auto => if app.cfg.player.mode == PlayerMode::Auto { "✓" } else { "" }.into(),
         Row::Player(i) => {
@@ -338,7 +350,7 @@ fn row_value(row: &Row, app: &App, editing: Option<&str>) -> String {
     }
 }
 
-fn row_desc(row: &Row, step: Step, app: &App) -> String {
+pub fn row_desc(row: &Row, step: Step, app: &App) -> String {
     let cfg = &app.cfg;
     match row {
         Row::Auto => format!(
@@ -388,7 +400,7 @@ fn row_desc(row: &Row, step: Step, app: &App) -> String {
     }
 }
 
-enum Tone {
+pub enum Tone {
     Good,
     Wait,
     Bad,
@@ -399,7 +411,7 @@ fn truecolor() -> bool {
     std::env::var("COLORTERM").is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "truecolor" | "24bit"))
 }
 
-fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String)> {
+pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String)> {
     let cfg = &app.cfg;
     let mut out = Vec::new();
     let spin = spinner(app);
@@ -493,6 +505,8 @@ fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String
         Step::Customize => {
             if !lyrics_ready(app) {
                 out.push((Tone::Bad, "Play a song with lyrics to see the changes.".into()));
+            } else if crate::front::desktop() {
+                out.push((Tone::Note, "Tip: Esc → Scenery and Window hold more looks, such as glass blur, window opacity and fonts.".into()));
             } else if Preset::detect(cfg, app.pixel_supported()) != Some(Preset::SpicyLyrics) {
                 out.push((
                     Tone::Note,
@@ -510,7 +524,7 @@ fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String
     out
 }
 
-fn intro(step: Step, app: &App, side: bool) -> String {
+pub fn intro(step: Step, app: &App, side: bool) -> String {
     let place = if side { "on the right" } else { "below" };
     let pixel = app.pixel_supported();
     match step {
@@ -547,6 +561,27 @@ const CELL_DONE_KEYS: [(&str, &str); 8] = [
     ("p", "choose the player"),
     ("[ ]", "nudge the timing"),
 ];
+
+const DESKTOP_DONE_KEYS: [(&str, &str); 8] = [
+    ("Esc", "every setting"),
+    ("?", "all the keys"),
+    ("s", "choose another sync"),
+    ("L", "add your own lyrics"),
+    ("F11", "fullscreen"),
+    ("Space", "play or pause"),
+    ("p", "choose the player"),
+    ("[ ]", "nudge the timing"),
+];
+
+pub fn done_keys(pixel: bool) -> [(&'static str, &'static str); 8] {
+    if crate::front::desktop() {
+        DESKTOP_DONE_KEYS
+    } else if pixel {
+        DONE_KEYS
+    } else {
+        CELL_DONE_KEYS
+    }
+}
 
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
@@ -690,7 +725,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect, hits: &mut UiHits) {
     }
     if guide.step == Step::Done {
         display.push((None, Line::default()));
-        for (k, d) in if guide.pixel { DONE_KEYS } else { CELL_DONE_KEYS } {
+        for (k, d) in done_keys(guide.pixel) {
             display.push((
                 None,
                 Line::from(vec![

@@ -656,20 +656,8 @@ fn draw_settings(f: &mut Frame, app: &App, hits: &mut UiHits) {
     for (i, it) in items.iter().enumerate().skip(scroll).take(visible) {
         let is_sel = i == selected;
         let row_bg = if is_sel { sel_bg } else { bg };
-        let value = if is_sel && state.editing.is_some() {
-            let buf = state.editing.as_deref().unwrap_or("");
-            let shown = match &it.kind {
-                Kind::Text { secret: true, .. } => "•".repeat(buf.chars().count()),
-                _ => buf.to_string(),
-            };
-            format!("{shown}▏")
-        } else if matches!(it.kind, Kind::Action(settings::SettingsAction::Update)) {
-            app.update.value()
-        } else if is_sel && matches!(it.kind, Kind::Choice { .. } | Kind::Number { .. } | Kind::Preset { .. }) {
-            format!("‹ {} ›", settings::value_text(&app.cfg, &it.kind))
-        } else {
-            settings::value_text(&app.cfg, &it.kind)
-        };
+        let (value, arrows) = settings_value(app, state, it, is_sel);
+        let value = if arrows { format!("‹ {value} ›") } else { value };
         let value = if crate::overrides::item_lock(it).is_some() { format!("🔒 {value}") } else { value };
         let label_style = if matches!(it.kind, Kind::Info) {
             panel_ink(theme, row_bg, 0.85).add_modifier(Modifier::BOLD)
@@ -702,7 +690,34 @@ fn draw_settings(f: &mut Frame, app: &App, hits: &mut UiHits) {
         ]));
     }
     f.render_widget(Paragraph::new(lines), list);
-    let desc_text = if let Some(a) = state.confirm {
+    let desc_text = settings_desc(app, state, &items, selected);
+    f.render_widget(
+        Paragraph::new(desc_text)
+            .style(panel_ink(theme, bg, 0.65))
+            .wrap(Wrap { trim: true }),
+        desc,
+    );
+    f.render_widget(Paragraph::new(settings_hint(state, section)).style(panel_ink(theme, bg, 0.4)), footer);
+}
+
+pub fn settings_value(app: &App, state: &settings::SettingsState, it: &settings::Item, is_sel: bool) -> (String, bool) {
+    if is_sel && state.editing.is_some() {
+        let buf = state.editing.as_deref().unwrap_or("");
+        let shown = match &it.kind {
+            Kind::Text { secret: true, .. } => "•".repeat(buf.chars().count()),
+            _ => buf.to_string(),
+        };
+        (format!("{shown}▏"), false)
+    } else if matches!(it.kind, Kind::Action(settings::SettingsAction::Update)) {
+        (app.update.value(), false)
+    } else {
+        let arrows = is_sel && matches!(it.kind, Kind::Choice { .. } | Kind::Number { .. } | Kind::Preset { .. });
+        (settings::value_text(&app.cfg, &it.kind), arrows)
+    }
+}
+
+pub fn settings_desc(app: &App, state: &settings::SettingsState, items: &[settings::Item], selected: usize) -> String {
+    if let Some(a) = state.confirm {
         let what = match a {
             settings::SettingsAction::ClearCache => "clear the lyrics cache",
             settings::SettingsAction::ResetDefaults => "reset every setting and API key",
@@ -725,59 +740,168 @@ fn draw_settings(f: &mut Frame, app: &App, hits: &mut UiHits) {
                 None => i.desc.clone(),
             })
             .unwrap_or_default()
-    };
-    f.render_widget(
-        Paragraph::new(desc_text)
-            .style(panel_ink(theme, bg, 0.65))
-            .wrap(Wrap { trim: true }),
-        desc,
-    );
-    let hint = if state.page.is_some() {
+    }
+}
+
+pub fn settings_hint(state: &settings::SettingsState, section: usize) -> &'static str {
+    if state.page.is_some() {
         "↑↓ move · ←→ change · ↵ edit · r reset · Esc back"
     } else if section == 0 {
         "↵ configure · Space on/off · K/J reorder · r reset · Tab section · Esc close"
     } else {
         "Tab section · ↑↓ move · ←→ change · ↵ edit · r reset · Esc close"
+    }
+}
+
+pub struct PlayerRow {
+    pub name: String,
+    pub detail: String,
+    pub chosen: bool,
+    pub following: bool,
+}
+
+pub fn player_rows(app: &App) -> Vec<PlayerRow> {
+    let current = app.snapshot.as_ref().map(|s| s.player.bus.clone());
+    let auto = PlayerRow {
+        name: format!("Auto · follow the active player (prefers {})", app.cfg.player.preferred.join(", ")),
+        detail: String::new(),
+        chosen: app.cfg.player.mode == PlayerMode::Auto,
+        following: false,
     };
-    f.render_widget(Paragraph::new(hint).style(panel_ink(theme, bg, 0.4)), footer);
+    std::iter::once(auto)
+        .chain(app.players.iter().map(|p| {
+            let mut detail = format!("{} {}", p.status.icon(), p.process.clone().unwrap_or_else(|| p.short_bus().to_string()));
+            if let Some(pid) = p.pid {
+                detail.push_str(&format!(" · pid {pid}"));
+            }
+            if let Some(np) = &p.now_playing {
+                detail.push_str(&format!(" · {np}"));
+            }
+            let following = current.as_deref() == Some(p.bus.as_str());
+            let fixed_here = app.cfg.player.mode == PlayerMode::Fixed && p.matches(&app.cfg.player.target);
+            PlayerRow {
+                name: p.display_name(),
+                detail,
+                chosen: fixed_here || (following && app.cfg.player.mode == PlayerMode::Fixed),
+                following,
+            }
+        }))
+        .collect()
+}
+
+pub fn candidate_text(c: &crate::providers::Candidate, track_len: Option<f64>) -> (String, String) {
+    let mut meta = Vec::new();
+    if let Some(d) = c.duration {
+        let mut s = fmt_time(d);
+        if let Some(l) = track_len {
+            let diff = d - l;
+            if diff.abs() >= 1.0 {
+                s.push_str(&format!(" ({diff:+.0}s)"));
+            }
+        }
+        meta.push(s);
+    }
+    if let Some(t) = c.tier {
+        meta.push(t.label().to_string());
+    }
+    if let Some(k) = c.kind_hint {
+        meta.push(k.label().to_string());
+    }
+    if let Some(n) = &c.note {
+        meta.push(n.clone());
+    }
+    let main = format!(
+        "{} — {}{}",
+        c.title,
+        c.artists.join(", "),
+        c.album.as_ref().map(|a| format!(" · {a}")).unwrap_or_default()
+    );
+    (main, meta.join(" · "))
+}
+
+pub fn sync_status(app: &App, picker: &crate::app::SyncPicker) -> String {
+    if let Some(c) = &picker.applying {
+        format!("{} loading {} from {}…", spinner(app), c.title, provider_name(&c.provider))
+    } else if let Some(e) = &picker.error {
+        format!("Could not load that sync: {e}")
+    } else if !picker.pending.is_empty() {
+        format!("{} searching {}", spinner(app), picker.pending.iter().map(|p| provider_name(p)).collect::<Vec<_>>().join(", "))
+    } else {
+        String::new()
+    }
+}
+
+pub fn library_head(app: &App, d: &LibraryDialog) -> (String, String) {
+    match &d.track {
+        Some((q, identity)) => {
+            let mut s = format!("{} — {}", q.title, q.artist_line());
+            if let Some(a) = &q.album {
+                s.push_str(&format!(" · {a}"));
+            }
+            let temp = app.temporary.as_ref().is_some_and(|(id, _)| id == identity);
+            let state = if temp {
+                "Temporary lyrics are loaded for this song".to_string()
+            } else if let Some(e) = d.track_entry() {
+                format!("Saved for this song: {}", e.summary())
+            } else {
+                "Nothing saved for this song yet".to_string()
+            };
+            (s, state)
+        }
+        None => ("Nothing is playing".into(), "Saved lyrics can still be removed below.".into()),
+    }
+}
+
+pub fn library_form_row(app: &App, d: &LibraryDialog, row: LibRow, is_sel: bool) -> Option<(&'static str, String, bool)> {
+    let yes_no = |v: bool| if v { "yes" } else { "no" }.to_string();
+    Some(match row {
+        LibRow::Temporary => ("Temporary", yes_no(d.form.temporary), true),
+        LibRow::Source => ("Source", d.form.source.label().to_string(), true),
+        LibRow::Location => {
+            let url = d.form.source == SourceKind::Url;
+            let value = match (&d.editing, d.location()) {
+                (Some(buf), _) if is_sel => format!("{buf}▏"),
+                (_, "") if url => "(https://example.com/song.ttml)".to_string(),
+                (_, "") => "(~/Music/lyrics/song.lrc)".to_string(),
+                (_, loc) => loc.to_string(),
+            };
+            (if url { "URL" } else { "Path" }, value, false)
+        }
+        LibRow::Watch => ("Check for changes", yes_no(d.form.watch), true),
+        LibRow::Format => ("Format", d.form.format.map(|f| f.label().to_string()).unwrap_or_else(|| "auto".into()), true),
+        LibRow::Import => {
+            let value = if let Some(b) = &d.busy {
+                format!("{} {b}…", spinner(app))
+            } else {
+                match (&d.pasted, d.form.source) {
+                    (Some(p), SourceKind::Clipboard) => format!("↵ uses the pasted text ({} lines)", p.trim().lines().count()),
+                    (_, SourceKind::Clipboard) => "↵ reads the clipboard".into(),
+                    _ => "↵".into(),
+                }
+            };
+            ("Import", value, false)
+        }
+        LibRow::Add | LibRow::Entry(_) => return None,
+    })
 }
 
 fn draw_players(f: &mut Frame, app: &App, hits: &mut UiHits) {
     let Overlay::Players { selected } = &app.overlay else { return };
     let theme = &app.theme;
     let (inner, bg) = modal(f, theme, "Players", 90, app.players.len() as u16 + 7, hits);
-    let current = app.snapshot.as_ref().map(|s| s.player.bus.clone());
     let sel_bg = bg.mix(theme.accent, 0.18);
     let mut lines = Vec::new();
-    let auto_label = format!("Auto · follow the active player (prefers {})", app.cfg.player.preferred.join(", "));
-    let rows: Vec<(String, String, bool)> = std::iter::once((
-        auto_label,
-        String::new(),
-        app.cfg.player.mode == PlayerMode::Auto,
-    ))
-    .chain(app.players.iter().map(|p| {
-        let mut detail = format!("{} {}", p.status.icon(), p.process.clone().unwrap_or_else(|| p.short_bus().to_string()));
-        if let Some(pid) = p.pid {
-            detail.push_str(&format!(" · pid {pid}"));
-        }
-        if let Some(np) = &p.now_playing {
-            detail.push_str(&format!(" · {np}"));
-        }
-        let fixed_here = app.cfg.player.mode == PlayerMode::Fixed && p.matches(&app.cfg.player.target);
-        (p.display_name(), detail, fixed_here || (current.as_deref() == Some(p.bus.as_str()) && app.cfg.player.mode == PlayerMode::Fixed))
-    }))
-    .collect();
+    let rows = player_rows(app);
     let width = inner.width as usize;
-    for (i, (name, detail, chosen)) in rows.iter().enumerate() {
+    for (i, row) in rows.iter().enumerate() {
         let row_bg = if i == *selected { sel_bg } else { bg };
-        let mark = if *chosen { "✓ " } else { "  " };
-        let following = i > 0 && current.as_deref() == Some(app.players[i - 1].bus.as_str());
-        let text = format!("{mark}{name}{}", if following { "  (following)" } else { "" });
-        let detail = truncate(detail, width.saturating_sub(UnicodeWidthStr::width(text.as_str()) + 3));
+        let mark = if row.chosen { "✓ " } else { "  " };
+        let text = format!("{mark}{}{}", row.name, if row.following { "  (following)" } else { "" });
+        let detail = truncate(&row.detail, width.saturating_sub(UnicodeWidthStr::width(text.as_str()) + 3));
         let fill = width.saturating_sub(UnicodeWidthStr::width(text.as_str()) + UnicodeWidthStr::width(detail.as_str()) + 2);
         hits.push(row_rect(inner.x, inner.y + i as u16, inner.width), Target::Row(i), inner);
         lines.push(Line::from(vec![
-            Span::styled(text, panel_ink(theme, row_bg, 0.95).add_modifier(if *chosen { Modifier::BOLD } else { Modifier::empty() })),
+            Span::styled(text, panel_ink(theme, row_bg, 0.95).add_modifier(if row.chosen { Modifier::BOLD } else { Modifier::empty() })),
             Span::styled("  ", panel_ink(theme, row_bg, 0.5)),
             Span::styled(detail, panel_ink(theme, row_bg, 0.55)),
             Span::styled(" ".repeat(fill), panel_ink(theme, row_bg, 0.5)),
@@ -838,33 +962,7 @@ fn draw_syncs(f: &mut Frame, app: &App, hits: &mut UiHits) {
             }
             SyncRow::Candidate(c) => {
                 let chosen = current.as_ref().is_some_and(|(p, id, _)| *p == c.provider && *id == c.id);
-                let mut meta = Vec::new();
-                if let Some(d) = c.duration {
-                    let mut s = fmt_time(d);
-                    if let Some(l) = track_len {
-                        let diff = d - l;
-                        if diff.abs() >= 1.0 {
-                            s.push_str(&format!(" ({diff:+.0}s)"));
-                        }
-                    }
-                    meta.push(s);
-                }
-                if let Some(t) = c.tier {
-                    meta.push(t.label().to_string());
-                }
-                if let Some(k) = c.kind_hint {
-                    meta.push(k.label().to_string());
-                }
-                if let Some(n) = &c.note {
-                    meta.push(n.clone());
-                }
-                let meta = meta.join(" · ");
-                let main = format!(
-                    "{} — {}{}",
-                    c.title,
-                    c.artists.join(", "),
-                    c.album.as_ref().map(|a| format!(" · {a}")).unwrap_or_default()
-                );
+                let (main, meta) = candidate_text(c, track_len);
                 let main = truncate(&main, width.saturating_sub(meta.len() + 6));
                 let fill = width.saturating_sub(4 + UnicodeWidthStr::width(main.as_str()) + UnicodeWidthStr::width(meta.as_str()));
                 Line::from(vec![
@@ -878,15 +976,7 @@ fn draw_syncs(f: &mut Frame, app: &App, hits: &mut UiHits) {
         lines.push(line);
     }
     f.render_widget(Paragraph::new(lines), list);
-    let status = if let Some(c) = &picker.applying {
-        format!("{} loading {} from {}…", spinner(app), c.title, provider_name(&c.provider))
-    } else if let Some(e) = &picker.error {
-        format!("Could not load that sync: {e}")
-    } else if !picker.pending.is_empty() {
-        format!("{} searching {}", spinner(app), picker.pending.iter().map(|p| provider_name(p)).collect::<Vec<_>>().join(", "))
-    } else {
-        String::new()
-    };
+    let status = sync_status(app, picker);
     f.render_widget(
         Paragraph::new(vec![
             Line::from(Span::styled(status, panel_ink(theme, bg, 0.7))),
@@ -896,7 +986,7 @@ fn draw_syncs(f: &mut Frame, app: &App, hits: &mut UiHits) {
     );
 }
 
-fn library_desc(app: &App, d: &LibraryDialog, row: Option<LibRow>) -> String {
+pub fn library_desc(app: &App, d: &LibraryDialog, row: Option<LibRow>) -> String {
     if let Some(id) = &d.confirm_remove {
         let title = d.entries.iter().find(|e| &e.id == id).map(|e| e.track.title.clone()).unwrap_or_default();
         return format!("Press y or click it again to remove “{title}” from the library, any other key to cancel.");
@@ -956,31 +1046,16 @@ fn draw_library(f: &mut Frame, app: &App, hits: &mut UiHits) {
     let width = inner.width as usize;
 
     let mut head_lines = Vec::new();
-    match &d.track {
-        Some((q, identity)) => {
-            let mut s = format!("{} — {}", q.title, q.artist_line());
-            if let Some(a) = &q.album {
-                s.push_str(&format!(" · {a}"));
-            }
-            head_lines.push(Line::from(vec![
-                Span::styled("For  ", panel_ink(theme, bg, 0.5)),
-                Span::styled(truncate(&s, width.saturating_sub(5)), panel_ink(theme, bg, 0.95).add_modifier(Modifier::BOLD)),
-            ]));
-            let temp = app.temporary.as_ref().is_some_and(|(id, _)| id == identity);
-            let state = if temp {
-                "Temporary lyrics are loaded for this song".to_string()
-            } else if let Some(e) = d.track_entry() {
-                format!("Saved for this song: {}", e.summary())
-            } else {
-                "Nothing saved for this song yet".to_string()
-            };
-            head_lines.push(Line::from(Span::styled(truncate(&state, width), panel_ink(theme, bg, 0.6))));
-        }
-        None => {
-            head_lines.push(Line::from(Span::styled("Nothing is playing", panel_ink(theme, bg, 0.95).add_modifier(Modifier::BOLD))));
-            head_lines.push(Line::from(Span::styled("Saved lyrics can still be removed below.", panel_ink(theme, bg, 0.6))));
-        }
+    let (head_title, head_state) = library_head(app, d);
+    if d.track.is_some() {
+        head_lines.push(Line::from(vec![
+            Span::styled("For  ", panel_ink(theme, bg, 0.5)),
+            Span::styled(truncate(&head_title, width.saturating_sub(5)), panel_ink(theme, bg, 0.95).add_modifier(Modifier::BOLD)),
+        ]));
+    } else {
+        head_lines.push(Line::from(Span::styled(head_title, panel_ink(theme, bg, 0.95).add_modifier(Modifier::BOLD))));
     }
+    head_lines.push(Line::from(Span::styled(truncate(&head_state, width), panel_ink(theme, bg, 0.6))));
     f.render_widget(Paragraph::new(head_lines), head);
 
     match d.view {
@@ -1154,36 +1229,7 @@ fn draw_library_form(f: &mut Frame, app: &App, d: &LibraryDialog, list: Rect, bg
     for (i, row) in rows.iter().enumerate() {
         let is_sel = i == selected;
         let row_bg = if is_sel { sel_bg } else { bg };
-        let yes_no = |v: bool| if v { "yes" } else { "no" }.to_string();
-        let (label, value, choice) = match row {
-            LibRow::Temporary => ("Temporary", yes_no(d.form.temporary), true),
-            LibRow::Source => ("Source", d.form.source.label().to_string(), true),
-            LibRow::Location => {
-                let url = d.form.source == SourceKind::Url;
-                let value = match (&d.editing, d.location()) {
-                    (Some(buf), _) if is_sel => format!("{buf}▏"),
-                    (_, "") if url => "(https://example.com/song.ttml)".to_string(),
-                    (_, "") => "(~/Music/lyrics/song.lrc)".to_string(),
-                    (_, loc) => loc.to_string(),
-                };
-                (if url { "URL" } else { "Path" }, value, false)
-            }
-            LibRow::Watch => ("Check for changes", yes_no(d.form.watch), true),
-            LibRow::Format => ("Format", d.form.format.map(|f| f.label().to_string()).unwrap_or_else(|| "auto".into()), true),
-            LibRow::Import => {
-                let value = if let Some(b) = &d.busy {
-                    format!("{} {b}…", spinner(app))
-                } else {
-                    match (&d.pasted, d.form.source) {
-                        (Some(p), SourceKind::Clipboard) => format!("↵ uses the pasted text ({} lines)", p.trim().lines().count()),
-                        (_, SourceKind::Clipboard) => "↵ reads the clipboard".into(),
-                        _ => "↵".into(),
-                    }
-                };
-                ("Import", value, false)
-            }
-            LibRow::Add | LibRow::Entry(_) => continue,
-        };
+        let Some((label, value, choice)) = library_form_row(app, d, *row, is_sel) else { continue };
         let value = if is_sel && choice { format!("‹ {value} ›") } else { value };
         let value = if value.ends_with('▏') {
             let keep = width.saturating_sub(label_w + 3);

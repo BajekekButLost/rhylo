@@ -46,10 +46,6 @@ impl Rect {
         Rect::new(self.x + d, self.y + d, (self.w - d * 2.0).max(0.0), (self.h - d * 2.0).max(0.0))
     }
 
-    pub fn pad(&self, x: f32, y: f32) -> Rect {
-        Rect::new(self.x + x, self.y + y, (self.w - x * 2.0).max(0.0), (self.h - y * 2.0).max(0.0))
-    }
-
     pub fn centered(&self, w: f32, h: f32) -> Rect {
         Rect::new(self.x + (self.w - w) / 2.0, self.y + (self.h - h) / 2.0, w, h)
     }

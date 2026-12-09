@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, ClickSeek, Config, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEY_ENV, ScrollAnimation,
-    SyllableSpacing, VisualStyle,
+    Alignment, Background, ClickSeek, Config, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEY_ENV, Scenery, ScrollAnimation,
+    SyllableSpacing, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
@@ -367,8 +367,271 @@ pub fn provider_page(id: &str) -> Vec<Item> {
     }
 }
 
+const TERMINAL_ONLY: [&str; 13] = [
+    "Preset",
+    "Renderer",
+    "Style",
+    "Background",
+    "Line gap",
+    "Depth dimming",
+    "Frame rate",
+    "Pixel frame rate",
+    "Pixel font",
+    "Pixel font weight",
+    "Pixel font size",
+    "Syllable spacing",
+    "Mouse",
+];
+
+fn desktop_sections() -> Vec<Section> {
+    vec![
+        Section {
+            title: "Scenery",
+            items: vec![
+                setting(
+                    "desktop.scenery",
+                    "Background",
+                    "Flow lets the album's colours drift slowly behind the lyrics. Still is a calm gradient of the same colours. Solid uses one colour.",
+                    Kind::Choice {
+                        options: &["flow", "still", "solid"],
+                        get: |c| match c.desktop.scenery {
+                            Scenery::Flow => 0,
+                            Scenery::Still => 1,
+                            Scenery::Solid => 2,
+                        },
+                        set: |c, i| {
+                            c.desktop.scenery = match i {
+                                0 => Scenery::Flow,
+                                1 => Scenery::Still,
+                                _ => Scenery::Solid,
+                            }
+                        },
+                    },
+                ),
+                setting(
+                    "desktop.sceneryMotion",
+                    "Motion",
+                    "How fast the colours drift in Flow. 0 holds them still. The drift rests while the music is paused.",
+                    Kind::Number {
+                        min: 0.0,
+                        max: 3.0,
+                        step: 0.1,
+                        decimals: 1,
+                        unit: "×",
+                        get: |c| c.desktop.scenery_motion as f64,
+                        set: |c, v| c.desktop.scenery_motion = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.sceneryVibrance",
+                    "Vibrance",
+                    "How saturated the album colours are. 0 turns them grey.",
+                    Kind::Number {
+                        min: 0.0,
+                        max: 1.0,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "",
+                        get: |c| c.desktop.scenery_vibrance as f64,
+                        set: |c, v| c.desktop.scenery_vibrance = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.sceneryDim",
+                    "Dim",
+                    "Darkens the background so the lyrics stand out.",
+                    Kind::Number {
+                        min: 0.0,
+                        max: 0.9,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "",
+                        get: |c| c.desktop.scenery_dim as f64,
+                        set: |c, v| c.desktop.scenery_dim = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.glassBlur",
+                    "Glass blur",
+                    "How strongly the frosted panels (settings, dialogs, the tour) blur what is behind them.",
+                    Kind::Number {
+                        min: 0.0,
+                        max: 1.0,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "",
+                        get: |c| c.desktop.glass_blur as f64,
+                        set: |c, v| c.desktop.glass_blur = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.windowOpacity",
+                    "Window opacity",
+                    "Below 1 the window turns see-through, and compositors such as Hyprland blur whatever is behind it.",
+                    Kind::Number {
+                        min: 0.2,
+                        max: 1.0,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "",
+                        get: |c| c.desktop.window_opacity as f64,
+                        set: |c, v| c.desktop.window_opacity = v as f32,
+                    },
+                ),
+            ],
+        },
+        Section {
+            title: "Window",
+            items: vec![
+                setting(
+                    "desktop.layout",
+                    "Layout",
+                    "Auto puts the cover beside the lyrics in wide windows and above them in narrow ones. Side by side and stacked keep one layout.",
+                    Kind::Choice {
+                        options: &["auto", "side by side", "stacked"],
+                        get: |c| match c.desktop.layout {
+                            WindowLayout::Auto => 0,
+                            WindowLayout::Side => 1,
+                            WindowLayout::Stacked => 2,
+                        },
+                        set: |c, i| {
+                            c.desktop.layout = match i {
+                                1 => WindowLayout::Side,
+                                2 => WindowLayout::Stacked,
+                                _ => WindowLayout::Auto,
+                            }
+                        },
+                    },
+                ),
+                setting(
+                    "desktop.textSize",
+                    "Lyrics size",
+                    "Size of the lyrics in points. The interface follows your display scale.",
+                    Kind::Number {
+                        min: 18.0,
+                        max: 96.0,
+                        step: 1.0,
+                        decimals: 0,
+                        unit: "pt",
+                        get: |c| c.desktop.text_size as f64,
+                        set: |c, v| c.desktop.text_size = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.fontFamily",
+                    "Font",
+                    "Font family for the lyrics and the interface. Empty picks a clean sans-serif font that is installed.",
+                    Kind::Text {
+                        get: |c| c.desktop.font_family.clone(),
+                        set: |c, v| c.desktop.font_family = v.trim().to_string(),
+                        secret: false,
+                        placeholder: "Inter",
+                        folder: false,
+                    },
+                ),
+                setting(
+                    "desktop.fontWeight",
+                    "Font weight",
+                    "Weight of the lyrics: 100 is thin, 400 regular, 700 bold, 900 black.",
+                    Kind::Number {
+                        min: 100.0,
+                        max: 900.0,
+                        step: 100.0,
+                        decimals: 0,
+                        unit: "",
+                        get: |c| c.desktop.font_weight as f64,
+                        set: |c, v| c.desktop.font_weight = v as u16,
+                    },
+                ),
+                setting(
+                    "desktop.depthBlur",
+                    "Depth of field",
+                    "Lines further from the one being sung drift slightly out of focus.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.depth_blur,
+                        set: |c, v| c.desktop.depth_blur = v,
+                    },
+                ),
+                setting(
+                    "desktop.animationSpeed",
+                    "Animation speed",
+                    "Speed of every transition: scrolling lines, words, panels and the background fade. Higher is faster.",
+                    Kind::Number {
+                        min: 0.25,
+                        max: 3.0,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "×",
+                        get: |c| c.desktop.animation_speed as f64,
+                        set: |c, v| c.desktop.animation_speed = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.startFullscreen",
+                    "Start in fullscreen",
+                    "Open the window in fullscreen. F11 switches at any time.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.start_fullscreen,
+                        set: |c, v| c.desktop.start_fullscreen = v,
+                    },
+                ),
+                setting(
+                    "desktop.hideCursor",
+                    "Hide idle controls",
+                    "In fullscreen, fade out the pointer, the controls and the status bar after a few seconds without moving the mouse.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.hide_cursor,
+                        set: |c, v| c.desktop.hide_cursor = v,
+                    },
+                ),
+                setting(
+                    "desktop.maxFps",
+                    "Frame rate limit",
+                    "Display follows the screen's refresh rate. A lower cap saves power on fast screens.",
+                    Kind::Choice {
+                        options: &["display", "30 fps", "60 fps", "120 fps"],
+                        get: |c| match c.desktop.max_fps {
+                            0 => 0,
+                            1..=30 => 1,
+                            31..=60 => 2,
+                            _ => 3,
+                        },
+                        set: |c, i| c.desktop.max_fps = [0, 30, 60, 120][i.min(3)],
+                    },
+                ),
+            ],
+        },
+    ]
+}
+
 pub fn sections(cfg: &Config, pixel: bool) -> Vec<Section> {
+    sections_for(cfg, pixel, crate::front::desktop())
+}
+
+pub fn sections_for(cfg: &Config, pixel: bool, desktop: bool) -> Vec<Section> {
     let mut secs = all_sections(cfg, pixel);
+    if desktop {
+        for s in &mut secs {
+            s.items.retain(|i| !TERMINAL_ONLY.contains(&i.label.as_str()));
+            for i in &mut s.items {
+                match i.label.as_str() {
+                    "Cover art" => i.desc = "Show the album cover next to the lyrics.".into(),
+                    "Track header" => i.desc = "Cover, title, artist, album and the sync source beside or above the lyrics.".into(),
+                    "Progress bar" => i.desc = "Song position with a bar you can click and drag to seek.".into(),
+                    "Status bar" => i.desc = "Player, offset and shortcuts along the bottom of the window.".into(),
+                    "Album art theming" => i.desc = "Colour the background and accents from the album cover. Off uses Rhylo's own colours.".into(),
+                    "Glow" => i.desc = "Words light up with a soft glow in the album's accent colour as they are sung.".into(),
+                    "Contrast" => i.desc = "Multiplies how bright the lines that are not being sung are.".into(),
+                    "Fade sung lines" => i.desc = "Lines fade away once they are sung.".into(),
+                    "Emphasis on held words" => i.desc = "Words held for a second or more send a wave through their letters and glow.".into(),
+                    _ => {}
+                }
+            }
+        }
+        let at = secs.iter().position(|s| s.title == "Appearance").map(|i| i + 1).unwrap_or(secs.len());
+        secs.splice(at..at, desktop_sections());
+        return secs;
+    }
     if !pixel {
         for s in &mut secs {
             s.items.retain(|i| !PIXEL_ONLY.contains(&i.label.as_str()));
@@ -1044,7 +1307,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
             items: vec![
                 item(
                     &format!("Rhylo v{}", env!("CARGO_PKG_VERSION")),
-                    "A terminal lyrics viewer.",
+                    "Synced lyrics for whatever is playing, in a window (rhylo) or in the terminal (rhylo tui).",
                     Kind::Info,
                 ),
                 item(
@@ -1085,7 +1348,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
 pub fn keyed_items() -> Vec<(String, Item)> {
     let cfg = Config::default();
     let mut out = Vec::new();
-    for s in all_sections(&cfg, true) {
+    for s in all_sections(&cfg, true).into_iter().chain(desktop_sections()) {
         out.extend(s.items.into_iter().filter(|i| !i.key.is_empty()).map(|i| (s.title.to_string(), i)));
     }
     for p in crate::providers::KNOWN_PROVIDERS {
