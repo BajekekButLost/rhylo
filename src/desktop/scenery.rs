@@ -22,7 +22,6 @@ pub struct Scenery {
     blend: f64,
     time: f64,
     flow: f64,
-    pulse: f64,
     pub url: Option<String>,
 }
 
@@ -35,7 +34,6 @@ impl Default for Scenery {
             blend: 1.0,
             time: 17.0,
             flow: 0.0,
-            pulse: 0.0,
             url: None,
         }
     }
@@ -121,10 +119,6 @@ impl Scenery {
         out
     }
 
-    pub fn kick(&mut self) {
-        self.pulse = 1.0;
-    }
-
     pub fn update(&mut self, dt: f64, playing: bool, cfg: &DesktopConfig) -> bool {
         let moving = cfg.scenery == Mode::Drift && cfg.scenery_motion > 0.0;
         let want = if playing && moving { 1.0 } else { 0.0 };
@@ -135,8 +129,7 @@ impl Scenery {
         }
         self.time += dt.min(MAX_STEP) * self.flow * cfg.scenery_motion.clamp(0.0, 3.0) as f64;
         self.blend = (self.blend + dt / FADE_SECS).min(1.0);
-        self.pulse = (self.pulse - dt * 1.8).max(0.0);
-        self.flow > 0.0 || self.blend < 1.0 || self.pulse > 0.0
+        self.flow > 0.0 || self.blend < 1.0
     }
 
     pub fn uniform(&self, size: (u32, u32), cfg: &DesktopConfig, opacity: f32) -> SceneryUniform {
@@ -147,7 +140,7 @@ impl Scenery {
         };
         SceneryUniform {
             frame: [size.0 as f32, size.1 as f32, 0.0, ease(self.blend) as f32],
-            look: [cfg.scenery_vibrance.clamp(0.0, 1.0), cfg.scenery_dim.clamp(0.0, 0.9), opacity, (self.pulse * self.pulse) as f32],
+            look: [cfg.scenery_vibrance.clamp(0.0, 1.0), cfg.scenery_dim.clamp(0.0, 0.9), opacity, 0.0],
             mode: [mode, 0.0, 0.0, 0.0],
             seeds: seeds(self.time),
             drift: drift(self.time),

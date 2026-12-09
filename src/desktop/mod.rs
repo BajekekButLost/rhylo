@@ -244,9 +244,6 @@ impl Shell {
         };
         let moving = self.scenery.update(dt, playing, &app.cfg.desktop);
         let built = self.ui.build(app, text, &mut self.frame, &ctx);
-        if built.line_changed {
-            self.scenery.kick();
-        }
         let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
         self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
         self.animating = built.animating || moving || self.chrome != goal || app.needs_animation();

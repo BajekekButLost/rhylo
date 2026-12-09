@@ -160,7 +160,6 @@ impl Default for Ui {
 
 pub struct Built {
     pub animating: bool,
-    pub line_changed: bool,
 }
 
 impl Ui {
@@ -285,7 +284,6 @@ impl Ui {
         let s = ctx.scale;
         let (w, h) = ctx.size;
         let mut animating = false;
-        let mut line_changed = false;
 
         self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
         self.scroll.begin(ctx.dt);
@@ -393,10 +391,7 @@ impl Ui {
                 out
             };
             let item = prepared.scroll_target(t + app.cfg.scroll.lead_ms as f64 / 1000.0);
-            if self.last_item != Some(item) {
-                line_changed = self.last_item.is_some();
-                self.last_item = Some(item);
-            }
+            self.last_item = Some(item);
             app.frame.base = out.base;
             app.frame.total = out.total;
             app.frame.viewport = out.viewport;
@@ -476,7 +471,7 @@ impl Ui {
             animating |= self.draw_tip(&mut pen, &ink, ctx);
         }
         animating |= self.motion.busy || self.scroll.busy;
-        Built { animating, line_changed }
+        Built { animating }
     }
 
     fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) {

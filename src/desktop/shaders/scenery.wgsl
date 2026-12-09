@@ -104,7 +104,7 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let shade = 1.0 - s.look.y;
     let v = o.uv - vec2<f32>(0.5);
     let vignette = 1.0 - smoothstep(0.4, 1.0, length(v * vec2<f32>(1.0, 1.2))) * 0.4;
-    c = c * shade * vignette * (1.0 + s.look.w * 0.08);
+    c = c * shade * vignette;
     let alpha = s.look.z;
     return vec4<f32>(c * alpha, alpha);
 }
