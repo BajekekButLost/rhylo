@@ -15,6 +15,15 @@ use crate::ui::keys::Action;
 
 pub const BRAND: Rgb = Rgb::new(0.97, 0.45, 0.52);
 
+const STATUS_H: f32 = 50.0;
+const STATUS_PILL: f32 = 30.0;
+const STATUS_MARGIN: f32 = 12.0;
+const STATUS_PAD: f32 = 12.0;
+const STATUS_ICON_GAP: f32 = 7.0;
+const STATUS_GAP: f32 = 4.0;
+const STATUS_ICON: f32 = 14.0;
+const STATUS_TEXT: f32 = 12.5;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Hit {
     Action(Action),
@@ -178,7 +187,7 @@ impl Ui {
         };
         let guide_w = if app.guide.is_some() { (w * 0.36).clamp(340.0 * s, 460.0 * s) } else { 0.0 };
         let content = Rect::new(guide_w, 0.0, w - guide_w, h);
-        let status_h = if app.cfg.appearance.show_status { 34.0 * s * ctx.chrome } else { 0.0 };
+        let status_h = if app.cfg.appearance.show_status { STATUS_H * s * ctx.chrome } else { 0.0 };
         let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
 
         let ready = matches!(app.lyrics, LyricsState::Ready { .. });
@@ -536,7 +545,9 @@ impl Ui {
     fn draw_status(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
         let a = ctx.chrome;
-        let y = r.y + (r.h - 16.0 * s) / 2.0 - 2.0 * s;
+        let pill_h = STATUS_PILL * s;
+        let margin = STATUS_MARGIN * s;
+        let cy = r.y + STATUS_H * s - margin - pill_h / 2.0;
         let left = match &app.snapshot {
             Some(snap) => {
                 let mode = if app.cfg.player.mode == crate::config::PlayerMode::Auto { "auto" } else { "fixed" };
@@ -551,15 +562,18 @@ impl Ui {
             Some(Status::Paused) => Icon::PAUSE,
             _ => Icon::PLAYER,
         };
-        let ix = r.x + 22.0 * s;
-        pen.icon(icon, ix + 7.0 * s, y + 8.5 * s, 14.0, player_color);
-        let lw = pen.label(&left, ix + 22.0 * s, y, 12.5, 600, player_color) + 22.0 * s;
-        let chip = Rect::new(ix - 10.0 * s, r.y + 5.0 * s, lw + 20.0 * s, r.h - 10.0 * s);
-        let hot = self.hover("status-player", 0, chip);
+        let chip_w = |pen: &mut Pen, label: &str, icon: bool| {
+            let iw = if icon { (STATUS_ICON + STATUS_ICON_GAP) * s } else { 0.0 };
+            STATUS_PAD * s * 2.0 + iw + pen.measure(label, STATUS_TEXT, 600)
+        };
+        let player_chip = Rect::new(r.x + margin, cy - pill_h / 2.0, chip_w(pen, &left, true), pill_h);
+        let hot = self.hover("status-player", 0, player_chip);
+        let down = self.press("status-player", 0, player_chip);
         if hot > 0.0 {
-            pen.fill(chip, ink.t(0.1 * hot * a), chip.h / 2.0);
+            pen.fill(player_chip.scale_about_center(1.0 - 0.03 * down), ink.t(0.1 * hot * a), pill_h / 2.0);
         }
-        self.hits.push((chip, Hit::Action(Action::Players)));
+        self.status_content(pen, player_chip, Some(icon), &left, player_color);
+        self.hits.push((player_chip, Hit::Action(Action::Players)));
         let mut parts: Vec<(String, Option<Icon>, Option<Action>)> = Vec::new();
         let offset = app.cfg.sync.offset_ms + app.track_offset_ms();
         if offset != 0 {
@@ -575,30 +589,37 @@ impl Ui {
         parts.push(("Library".into(), Some(Icon::LIBRARY), Some(Action::Library)));
         parts.push(("Settings".into(), Some(Icon::SETTINGS), Some(Action::Settings)));
         parts.push(("Keys".into(), Some(Icon::KEYBOARD), Some(Action::Help)));
-        let mut x = r.right() - 22.0 * s;
+        let mut x = r.right() - margin;
         for (n, (label, icon, action)) in parts.iter().rev().enumerate() {
-            let tw = pen.measure(label, 12.5, 600);
-            let iw = if icon.is_some() { 20.0 * s } else { 0.0 };
-            x -= tw + iw;
-            let chip = Rect::new(x - 10.0 * s, r.y + 5.0 * s, tw + iw + 20.0 * s, r.h - 10.0 * s);
+            let w = chip_w(pen, label, icon.is_some());
+            if x - w < player_chip.right() + margin * 2.0 {
+                break;
+            }
+            x -= w;
+            let chip = Rect::new(x, cy - pill_h / 2.0, w, pill_h);
             let hot = if action.is_some() { self.hover("status", n, chip) } else { 0.0 };
             let down = if action.is_some() { self.press("status", n, chip) } else { 0.0 };
             if hot > 0.0 {
-                pen.fill(chip.scale_about_center(1.0 - 0.03 * down), ink.t(0.1 * hot * a), chip.h / 2.0);
+                pen.fill(chip.scale_about_center(1.0 - 0.03 * down), ink.t(0.1 * hot * a), pill_h / 2.0);
             }
             let alpha = if action.is_some() { 0.55 + 0.4 * hot } else { 0.75 };
-            if let Some(i) = icon {
-                pen.icon(*i, x + 7.0 * s, y + 8.5 * s, 14.0, ink.t(alpha * a));
-            }
-            pen.label(label, x + iw, y, 12.5, 600, ink.t(alpha * a));
+            self.status_content(pen, chip, *icon, label, ink.t(alpha * a));
             if let Some(act) = action {
                 self.hits.push((chip, Hit::Action(*act)));
             }
-            x -= 22.0 * s;
-            if x < r.x + lw + 60.0 * s {
-                break;
-            }
+            x -= STATUS_GAP * s;
         }
+    }
+
+    fn status_content(&self, pen: &mut Pen, chip: Rect, icon: Option<Icon>, label: &str, color: Color) {
+        let s = pen.scale;
+        let cy = chip.y + chip.h / 2.0;
+        let mut x = chip.x + STATUS_PAD * s;
+        if let Some(i) = icon {
+            pen.icon(i, x + STATUS_ICON * s / 2.0, cy, STATUS_ICON, color);
+            x += (STATUS_ICON + STATUS_ICON_GAP) * s;
+        }
+        pen.label_mid(label, x, cy, STATUS_TEXT, 600, color);
     }
 
     fn draw_toast(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) -> bool {

@@ -63,9 +63,17 @@ pub struct Shaped {
     pub height: f32,
     pub lines: usize,
     pub line_height: f32,
+    pub cap: f32,
 }
 
 impl Shaped {
+    pub fn top_for_middle(&self, cy: f32) -> f32 {
+        match self.glyphs.first() {
+            Some(g) => cy + self.cap / 2.0 - g.baseline,
+            None => cy - self.line_height / 2.0,
+        }
+    }
+
     pub fn glyphs_in(&self, range: Range<usize>) -> impl Iterator<Item = &Glyph> {
         self.glyphs.iter().filter(move |g| g.start >= range.start && g.start < range.end)
     }
@@ -293,11 +301,13 @@ fn shape(system: &mut FontSystem, text: &str, style: &Style) -> Shaped {
         line_height,
         ..Default::default()
     };
+    let mut first = None;
     for (line, run) in buffer.layout_runs().enumerate() {
         out.height = out.height.max(run.line_top + run.line_height);
         out.width = out.width.max(run.line_w);
         out.lines = line + 1;
         for g in run.glyphs {
+            first.get_or_insert((g.font_id, g.font_weight, g.font_size));
             let (key, _, _) = CacheKey::new(
                 g.font_id,
                 g.glyph_id,
@@ -318,6 +328,10 @@ fn shape(system: &mut FontSystem, text: &str, style: &Style) -> Shaped {
     if out.lines == 0 {
         out.height = line_height;
     }
+    out.cap = first
+        .and_then(|(id, weight, size)| system.get_font(id, weight).map(|f| f.as_swash().metrics(&[]).scale(size).cap_height))
+        .filter(|c| *c > 0.0)
+        .unwrap_or(style.size * 0.7);
     if style.width.is_some() && style.align != Align::Left {
         out.width = style.width.unwrap_or(out.width);
     }
