@@ -24,6 +24,8 @@ pub struct State {
     pub onboarding: OnboardingStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<[u32; 2]>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub maximized: bool,
 }
 
 impl State {

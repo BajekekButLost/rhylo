@@ -159,9 +159,11 @@ impl Shell {
 
     fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let size = self.core.as_ref().and_then(|c| c.app.state.window).unwrap_or([1180, 760]);
+        let maximized = self.core.as_ref().is_some_and(|c| c.app.state.maximized);
         let mut attrs = Window::default_attributes()
             .with_title("Rhylo")
             .with_transparent(true)
+            .with_maximized(maximized)
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
             .with_inner_size(LogicalSize::new(size[0].max(420) as f64, size[1].max(320) as f64));
         #[cfg(target_os = "linux")]
@@ -565,9 +567,13 @@ impl ApplicationHandler<UserEvent> for Shell {
                     gpu.resize(size.width, size.height);
                 }
                 if !self.fullscreen {
+                    let maximized = self.window.as_ref().is_some_and(|w| w.is_maximized());
                     let scale = self.scale() as f64;
                     let logical = size.to_logical::<f64>(scale);
-                    self.app().state.window = Some([logical.width.round() as u32, logical.height.round() as u32]);
+                    self.app().state.maximized = maximized;
+                    if !maximized {
+                        self.app().state.window = Some([logical.width.round() as u32, logical.height.round() as u32]);
+                    }
                 }
                 self.app().dirty = true;
             }
