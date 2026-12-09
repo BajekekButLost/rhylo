@@ -1072,6 +1072,29 @@ impl App {
         self.overlay_click(target, inside);
     }
 
+    pub fn settings_direct(&mut self, row: usize, value: settings::Direct) {
+        self.dirty = true;
+        let Overlay::Settings(state) = &mut self.overlay else { return };
+        let old = self.cfg.clone();
+        match settings::set_direct(state, &mut self.cfg, row, value) {
+            SettingsOutcome::Changed => self.apply_config(&old),
+            SettingsOutcome::Locked(m) => self.notify(m),
+            _ => {}
+        }
+    }
+
+    pub fn settings_key(&mut self, row: usize, code: KeyCode) {
+        self.dirty = true;
+        if let Overlay::Settings(state) = &mut self.overlay {
+            if state.editing.is_some() && state.item == row {
+                return;
+            }
+            state.editing = None;
+            state.item = row;
+        }
+        self.press(code);
+    }
+
     pub fn overlay_click(&mut self, target: Option<Target>, inside: bool) {
         self.dirty = true;
         if !inside {

@@ -7,6 +7,7 @@ mod motion;
 mod paint;
 mod renderer;
 mod scenery;
+mod settings_view;
 mod text;
 mod ui;
 
@@ -273,6 +274,13 @@ impl Shell {
                 Some(Hit::Target(t)) => self.app().overlay_click(Some(t), true),
                 Some(Hit::Modal) => self.app().overlay_click(None, true),
                 Some(Hit::Close) => self.app().overlay_click(None, false),
+                Some(Hit::Key(row, code)) => self.app().settings_key(row, code),
+                Some(Hit::Set(row, value)) => self.app().settings_direct(row, value),
+                Some(Hit::Slider(row, track)) => {
+                    self.ui.dragging = Some((row, track));
+                    let f = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;
+                    self.app().settings_direct(row, crate::ui::settings::Direct::Fraction(f));
+                }
                 _ => self.app().overlay_click(None, false),
             }
             return;
@@ -401,6 +409,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.ui.scrub = Some(((p.0 - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);
                     self.app().dirty = true;
                 }
+                if let Some((row, track)) = self.ui.dragging {
+                    let f = ((p.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;
+                    self.app().settings_direct(row, crate::ui::settings::Direct::Fraction(f));
+                }
                 let hover = self.ui.hit_at(p.0, p.1);
                 if hover != self.ui.hover {
                     self.ui.hover = hover;
@@ -429,6 +441,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 }
                 ElementState::Released => {
                     self.ui.pressed = None;
+                    self.ui.dragging = None;
                     self.app().dirty = true;
                     if let Some(frac) = self.ui.scrub.take() {
                         self.app().seek_fraction(frac);

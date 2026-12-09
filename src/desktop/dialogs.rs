@@ -10,12 +10,12 @@ use crate::ui::onboarding::{self, Tone};
 
 const ROW: f32 = 40.0;
 
-struct Frame {
-    inner: Rect,
-    fade: f32,
+pub struct Frame {
+    pub inner: Rect,
+    pub fade: f32,
 }
 
-fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: &str, ink: &Ink, open: f32) -> Frame {
+pub fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: &str, ink: &Ink, open: f32) -> Frame {
     let s = pen.scale;
     let w = w.min(full.w - 32.0 * s);
     let h = h.min(full.h - 32.0 * s);
@@ -124,7 +124,7 @@ pub fn overlay(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink,
             false
         }
         Overlay::Help => help(ui, pen, full, ink, open),
-        Overlay::Settings(_) => settings_dialog(ui, pen, app, full, ink, open),
+        Overlay::Settings(_) => super::settings_view::draw(ui, pen, app, full, ink, open),
         Overlay::Players { .. } => players(ui, pen, app, full, ink, open),
         Overlay::Syncs(_) => syncs(ui, pen, app, full, ink, open),
         Overlay::Library(_) => library(ui, pen, app, full, ink, open),
@@ -175,86 +175,6 @@ fn help(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink, open: f32) -> bool {
         "Rhylo is unofficial and not affiliated with Spicy Lyrics, lrc.red, Better Lyrics, lrcmux or LRCLIB. Any key closes this.",
         ink,
     );
-    false
-}
-
-fn settings_dialog(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
-    let s = pen.scale;
-    let Overlay::Settings(state) = &app.overlay else { return false };
-    let f = modal(ui, pen, full, (980.0 * s, 700.0 * s), "Settings", ink, open);
-    let secs = state.sections(&app.cfg);
-    let section = state.section.min(secs.len() - 1);
-    let items = state.items(&app.cfg);
-    let selected = state.item.min(items.len().saturating_sub(1));
-    let nav_w = 178.0 * s;
-    let nav_row = 34.0 * s;
-    for (i, sec) in secs.iter().enumerate() {
-        let r = Rect::new(f.inner.x - 8.0 * s, f.inner.y + i as f32 * nav_row, nav_w, nav_row - 4.0 * s);
-        let hot = ui.hover("nav", i, r);
-        if hot > 0.0 && i != section {
-            pen.fill(r, ink.t(0.06 * hot * f.fade), 9.0 * s);
-        }
-        if i == 0 {
-            let y = ui.motion.slide(super::motion::key("nav-sel", 0), f.inner.y + section as f32 * nav_row, super::motion::SLIDE);
-            pen.fill(Rect::new(r.x, y, r.w, r.h), ink.a(0.22 * f.fade), 9.0 * s);
-        }
-        let color = if i == section { ink.t(f.fade) } else { ink.t(0.62 * f.fade) };
-        pen.icon(Icon::section(sec.title), r.x + 22.0 * s, r.y + r.h / 2.0, 16.0, if i == section { ink.a(f.fade) } else { color });
-        pen.label(sec.title, r.x + 40.0 * s, r.y + (r.h - 17.0 * s) / 2.0, 14.0, if i == section { 700 } else { 500 }, color);
-        ui.hits.push((r, Hit::Target(Target::Section(i))));
-    }
-    let body = Rect::new(f.inner.x + nav_w + 18.0 * s, f.inner.y, f.inner.w - nav_w - 18.0 * s, f.inner.h);
-    let mut list_top = body.y;
-    if let Some(id) = &state.page {
-        let crumb = format!("Providers / {}", provider_name(id));
-        pen.icon(Icon::CHEVRON_LEFT, body.x + 10.0 * s, body.y + 13.0 * s, 16.0, ink.a(f.fade));
-        let w = pen.label(&crumb, body.x + 22.0 * s, body.y + 4.0 * s, 14.0, 700, ink.a(f.fade)) + 22.0 * s;
-        ui.hits.push((Rect::new(body.x, body.y, w + 12.0 * s, 28.0 * s), Hit::Target(Target::Back)));
-        list_top += 38.0 * s;
-    }
-    let desc_text = draw::settings_desc(app, state, &items, selected);
-    let desc_h = pen.shape(&desc_text, 13.5, 500, Some(body.w), TextAlign::Left).height.max(54.0 * s);
-    let list = Rect::new(body.x, list_top, body.w, body.bottom() - list_top - desc_h - 46.0 * s);
-    let row_h = ROW * s;
-    let visible = ((list.h / row_h).floor() as usize).max(1);
-    let first = window(selected, items.len(), visible);
-    for (i, it) in items.iter().enumerate().skip(first).take(visible) {
-        let r = Rect::new(list.x, list.y + (i - first) as f32 * row_h, list.w, row_h - 4.0 * s);
-        let (value, arrows) = draw::settings_value(app, state, it, i == selected);
-        let locked = crate::overrides::item_lock(it).is_some();
-        if locked {
-            let vw = pen.measure(&value, 14.0, 600);
-            let lx = r.right() - 14.0 * s - vw - 18.0 * s - if arrows { 26.0 * s } else { 0.0 };
-            pen.icon(Icon::LOCK, lx, r.y + r.h / 2.0, 14.0, ink.t(0.5 * f.fade));
-        }
-        row(
-            ui,
-            pen,
-            r,
-            RowLook {
-                label: &it.label,
-                value: &value,
-                selected: i == selected,
-                arrows,
-                strong: false,
-                check: false,
-                dim_label: false,
-                fade: f.fade,
-            },
-            ink,
-            Hit::Target(Target::Row(i)),
-        );
-    }
-    if items.len() > visible {
-        let track = Rect::new(list.right() + 6.0 * s, list.y, 3.0 * s, list.h);
-        pen.fill(track, ink.t(0.08 * f.fade), 2.0 * s);
-        let frac = visible as f32 / items.len() as f32;
-        let top = first as f32 / items.len() as f32;
-        pen.fill(Rect::new(track.x, track.y + track.h * top, track.w, track.h * frac), ink.t(0.4 * f.fade), 2.0 * s);
-    }
-    let desc_rect = Rect::new(body.x + 4.0 * s, list.bottom() + 12.0 * s, body.w - 8.0 * s, desc_h);
-    pen.paragraph(&desc_text, desc_rect, 13.5, 500, ink.t(0.68 * f.fade), TextAlign::Left);
-    footer(pen, &f, draw::settings_hint(state, section), ink);
     false
 }
 

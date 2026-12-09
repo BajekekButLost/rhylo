@@ -26,6 +26,9 @@ pub enum Hit {
     Drag,
     Modal,
     Close,
+    Key(usize, crossterm::event::KeyCode),
+    Set(usize, crate::ui::settings::Direct),
+    Slider(usize, Rect),
     GuideArea,
 }
 
@@ -91,6 +94,7 @@ pub struct Ui {
     toast_text: String,
     pub motion: Motion,
     pub pressed: Option<(f32, f32)>,
+    pub dragging: Option<(usize, Rect)>,
     reveal: Spring,
     last_lyrics: usize,
     pub bar: Option<Rect>,
@@ -110,6 +114,7 @@ impl Default for Ui {
             toast_text: String::new(),
             motion: Motion::default(),
             pressed: None,
+            dragging: None,
             reveal: Spring::new(0.0, 1.4, 1.0),
             last_lyrics: 0,
             bar: None,

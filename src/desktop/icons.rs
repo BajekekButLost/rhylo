@@ -33,6 +33,9 @@ impl Icon {
     pub const LAYERS: Icon = Icon('\u{e52a}');
     pub const LOCK: Icon = Icon('\u{e10b}');
     pub const PLAYER: Icon = Icon('\u{e0f1}');
+    pub const ARROW_UP_DOWN: Icon = Icon('\u{e37d}');
+    pub const ARROW_LEFT_RIGHT: Icon = Icon('\u{e24a}');
+    pub const ENTER: Icon = Icon('\u{e0a1}');
 
     pub fn section(title: &str) -> Icon {
         match title {

@@ -1575,6 +1575,47 @@ fn reset_item(state: &mut SettingsState, cfg: &mut Config, kind: &Kind) -> bool 
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Direct {
+    Choose(usize),
+    Fraction(f64),
+}
+
+pub fn set_direct(state: &mut SettingsState, cfg: &mut Config, row: usize, value: Direct) -> SettingsOutcome {
+    let items = state.items(cfg);
+    let Some(current) = items.get(row) else { return SettingsOutcome::None };
+    state.item = row;
+    state.editing = None;
+    state.confirm = None;
+    if let Some(out) = locked(crate::overrides::item_lock(current)) {
+        return out;
+    }
+    match (&current.kind, value) {
+        (Kind::Choice { options, get, set }, Direct::Choose(i)) if i < options.len() => {
+            if get(cfg) == i {
+                return SettingsOutcome::None;
+            }
+            set(cfg, i);
+        }
+        (Kind::Toggle { get, set }, Direct::Choose(i)) => {
+            if get(cfg) == (i == 1) {
+                return SettingsOutcome::None;
+            }
+            set(cfg, i == 1);
+        }
+        (Kind::Number { min, max, step, get, set, .. }, Direct::Fraction(f)) => {
+            let raw = min + (max - min) * f.clamp(0.0, 1.0);
+            let v = (min + ((raw - min) / step).round() * step).clamp(*min, *max);
+            if (get(cfg) - v).abs() < step / 2.0 {
+                return SettingsOutcome::None;
+            }
+            set(cfg, v);
+        }
+        _ => return SettingsOutcome::None,
+    }
+    SettingsOutcome::Changed
+}
+
 pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) -> SettingsOutcome {
     let secs = state.sections(cfg);
     state.section = state.section.min(secs.len() - 1);

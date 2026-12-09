@@ -1,0 +1,418 @@
+use crossterm::event::KeyCode;
+
+use super::dialogs::modal;
+use super::icons::Icon;
+use super::motion::{self, EASE_OUT};
+use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, with_alpha};
+use super::ui::{Hit, Ink, Ui};
+use crate::app::{App, Overlay};
+use crate::providers::provider_name;
+use crate::ui::draw::{self, Target};
+use crate::ui::settings::{self, Direct, Item, Kind, SettingsAction};
+
+const SIDEBAR: f32 = 212.0;
+const NAV_ROW: f32 = 38.0;
+const CONTROL_W: f32 = 300.0;
+
+enum Cap {
+    Text(&'static str),
+    Icon(Icon),
+}
+
+struct RowBox {
+    y: f32,
+    h: f32,
+    desc_h: f32,
+}
+
+pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
+    let s = pen.scale;
+    let Overlay::Settings(state) = &app.overlay else { return false };
+    let state = state.clone();
+    let size = ((full.w - 48.0 * s).min(1100.0 * s), (full.h - 48.0 * s).min(780.0 * s));
+    let f = modal(ui, pen, full, size, "Settings", ink, open);
+    let fade = f.fade;
+    let secs = state.sections(&app.cfg);
+    let section = state.section.min(secs.len() - 1);
+    let items = state.items(&app.cfg);
+    let selected = state.item.min(items.len().saturating_sub(1));
+
+    let nav = Rect::new(f.inner.x - 10.0 * s, f.inner.y, SIDEBAR * s, f.inner.h);
+    for i in 0..secs.len() {
+        let r = Rect::new(nav.x, nav.y + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
+        let hot = ui.hover("nav", i, r);
+        if hot > 0.0 && i != section {
+            pen.fill(r, ink.t(0.06 * hot * fade), 10.0 * s);
+        }
+        ui.hits.push((r, Hit::Target(Target::Section(i))));
+    }
+    let pill_y = ui.motion.slide(motion::key("nav-pill", 0), nav.y + section as f32 * NAV_ROW * s, motion::SLIDE);
+    let pill = Rect::new(nav.x, pill_y, nav.w, (NAV_ROW - 4.0) * s);
+    pen.fill(pill, ink.a(0.2 * fade), 10.0 * s);
+    pen.fill(Rect::new(pill.x + 4.0 * s, pill.y + 9.0 * s, 3.0 * s, pill.h - 18.0 * s), ink.a(0.9 * fade), 2.0 * s);
+    for (i, sec) in secs.iter().enumerate() {
+        let r = Rect::new(nav.x, nav.y + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
+        let on = i == section;
+        let color = if on { ink.t(fade) } else { ink.t(0.62 * fade) };
+        pen.icon(Icon::section(sec.title), r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, if on { ink.a(fade) } else { color });
+        pen.label(sec.title, r.x + 44.0 * s, r.y + (r.h - 19.0 * s) / 2.0, 14.0, if on { 600 } else { 500 }, color);
+    }
+    pen.fill(Rect::new(nav.right() + 14.0 * s, f.inner.y, s.max(1.0), f.inner.h - 30.0 * s), ink.t(0.08 * fade), 0.0);
+
+    let body = Rect::new(nav.right() + 36.0 * s, f.inner.y, f.inner.right() - nav.right() - 36.0 * s, f.inner.h);
+    let mut top = body.y;
+    match &state.page {
+        Some(id) => {
+            let back = Rect::new(body.x - 8.0 * s, top - 4.0 * s, 34.0 * s, 34.0 * s);
+            let hot = ui.hover("crumb", 0, back);
+            pen.fill(back, ink.t((0.06 + 0.08 * hot) * fade), back.w / 2.0);
+            pen.icon(Icon::CHEVRON_LEFT, back.x + back.w / 2.0, back.y + back.h / 2.0, 18.0, ink.t(0.9 * fade));
+            ui.hits.push((back, Hit::Target(Target::Back)));
+            pen.label("Providers", back.right() + 12.0 * s, top, 13.0, 500, ink.t(0.5 * fade));
+            pen.label(provider_name(id), back.right() + 12.0 * s, top + 17.0 * s, 20.0, 700, ink.t(0.96 * fade));
+            top += 56.0 * s;
+        }
+        None => {
+            pen.label(secs[section].title, body.x, top - 2.0 * s, 22.0, 700, ink.t(0.96 * fade));
+            top += 46.0 * s;
+        }
+    }
+
+    let footer_h = 34.0 * s;
+    let list = Rect::new(body.x, top, body.w, body.bottom() - top - footer_h - 10.0 * s);
+    let control_w = CONTROL_W.min(body.w * 0.42 / s) * s;
+    let text_w = list.w - control_w - 56.0 * s;
+    let mut boxes = Vec::with_capacity(items.len());
+    let mut y = 0.0;
+    for (i, it) in items.iter().enumerate() {
+        let desc = row_desc(app, &state, &items, it, i, selected);
+        let desc_h = if desc.is_empty() { 0.0 } else { pen.shape(&desc, 12.5, 500, Some(text_w), TextAlign::Left).height };
+        let h = (14.0 + 21.0) * s + if desc_h > 0.0 { desc_h + 4.0 * s } else { 0.0 } + 14.0 * s;
+        let h = h.max(58.0 * s);
+        boxes.push(RowBox { y, h, desc_h });
+        y += h;
+    }
+    let total = y;
+    let sel_box = boxes.get(selected).map(|b| (b.y, b.h)).unwrap_or((0.0, 0.0));
+    let scroll_key = motion::key(&format!("scroll-{section}-{}", state.page.as_deref().unwrap_or("")), 0);
+    let mut goal = ui.motion.value(scroll_key).unwrap_or(0.0);
+    if sel_box.0 < goal {
+        goal = sel_box.0;
+    }
+    if sel_box.0 + sel_box.1 > goal + list.h {
+        goal = sel_box.0 + sel_box.1 - list.h;
+    }
+    let goal = goal.clamp(0.0, (total - list.h).max(0.0));
+    let offset = ui.motion.slide(scroll_key, goal, 0.22);
+
+    let card = Rect::new(list.x, list.y - offset, list.w, total);
+    let clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
+    pen.clip = clip;
+    pen.panel(card, &Panel {
+        fill: ink.t(0.035 * fade),
+        border: s.max(1.0),
+        stroke: ink.t(0.07 * fade),
+        ..Panel::flat([0.0; 4], 16.0 * s)
+    });
+    let sel_y = ui.motion.slide(motion::key("sel-y", section), sel_box.0, motion::SLIDE);
+    let sel_h = ui.motion.slide(motion::key("sel-h", section), sel_box.1, motion::SLIDE);
+    if !items.is_empty() {
+        let r = Rect::new(card.x + 4.0 * s, card.y + sel_y + 4.0 * s, card.w - 8.0 * s, sel_h - 8.0 * s);
+        pen.fill(r, ink.a(0.13 * fade), 12.0 * s);
+    }
+    for (i, (it, b)) in items.iter().zip(&boxes).enumerate() {
+        let r = Rect::new(card.x, card.y + b.y, card.w, b.h);
+        if r.bottom() < list.y || r.y > list.bottom() {
+            continue;
+        }
+        if i > 0 {
+            pen.fill(Rect::new(r.x + 18.0 * s, r.y, r.w - 36.0 * s, s.max(1.0)), ink.t(0.06 * fade), 0.0);
+        }
+        let visible = Rect::new(r.x, r.y.max(list.y), r.w, (r.bottom().min(list.bottom()) - r.y.max(list.y)).max(0.0));
+        let hot = ui.hover("set-row", i, visible);
+        if hot > 0.0 && i != selected {
+            pen.fill(Rect::new(r.x + 4.0 * s, r.y + 4.0 * s, r.w - 8.0 * s, r.h - 8.0 * s), ink.t(0.04 * hot * fade), 12.0 * s);
+        }
+        let row_hit = match &it.kind {
+            Kind::Toggle { .. } | Kind::Text { .. } | Kind::Action(_) | Kind::Provider(_) | Kind::Preset { .. } => Hit::Key(i, KeyCode::Enter),
+            _ => Hit::Target(Target::Row(i)),
+        };
+        ui.hits.push((visible, row_hit));
+        let is_sel = i == selected;
+        let label_y = r.y + 14.0 * s;
+        let lx = r.x + 20.0 * s;
+        let info = matches!(it.kind, Kind::Info);
+        pen.fitted(&it.label, lx, label_y, text_w, 15.0, if info || is_sel { 600 } else { 500 }, ink.t((if is_sel || info { 0.97 } else { 0.86 }) * fade));
+        if b.desc_h > 0.0 {
+            let desc = row_desc(app, &state, &items, it, i, selected);
+            let accent = is_sel && (state.confirm.is_some() || state.editing.is_some());
+            let color = if accent { ink.a(0.95 * fade) } else { ink.t(0.55 * fade) };
+            pen.paragraph(&desc, Rect::new(lx, label_y + 23.0 * s, text_w, b.desc_h), 12.5, 500, color, TextAlign::Left);
+        }
+        let ctl = Rect::new(r.right() - 20.0 * s - control_w, r.y, control_w, r.h);
+        let locked = crate::overrides::item_lock(it).is_some();
+        let alpha = if locked { 0.45 } else { 1.0 } * fade;
+        if locked {
+            pen.icon(Icon::LOCK, ctl.x - 6.0 * s, r.y + r.h / 2.0, 14.0, ink.t(0.5 * fade));
+        }
+        control(ui, pen, app, &state, it, i, is_sel, ctl, ink, alpha);
+    }
+    pen.clip = NO_CLIP;
+    if total > list.h {
+        let track = Rect::new(list.right() + 8.0 * s, list.y + 6.0 * s, 3.0 * s, list.h - 12.0 * s);
+        let frac = list.h / total;
+        let at = offset / total;
+        pen.fill(Rect::new(track.x, track.y + track.h * at, track.w, track.h * frac), ink.t(0.25 * fade), 2.0 * s);
+    }
+
+    let mut hints: Vec<(Cap, &str)> = vec![(Cap::Icon(Icon::ARROW_UP_DOWN), "move"), (Cap::Icon(Icon::ARROW_LEFT_RIGHT), "change"), (Cap::Icon(Icon::ENTER), "select")];
+    if state.page.is_none() && secs[section].title == "Providers" {
+        hints.push((Cap::Text("Space"), "on/off"));
+        hints.push((Cap::Text("K J"), "reorder"));
+    }
+    hints.push((Cap::Text("Tab"), "section"));
+    hints.push((Cap::Text("r"), "reset"));
+    hints.push((Cap::Text("Esc"), if state.page.is_some() { "back" } else { "close" }));
+    let mut x = body.x;
+    let fy = f.inner.bottom() - footer_h / 2.0 - 4.0 * s;
+    for (cap, label) in hints {
+        x += keycap(pen, x, fy, cap, ink, fade) + 7.0 * s;
+        x += pen.label(label, x, fy - 9.0 * s, 12.5, 500, ink.t(0.5 * fade)) + 18.0 * s;
+    }
+    false
+}
+
+fn row_desc(app: &App, state: &settings::SettingsState, items: &[Item], it: &Item, i: usize, selected: usize) -> String {
+    if i == selected && (state.confirm.is_some() || state.editing.is_some()) {
+        if state.editing.is_some() {
+            return match it.kind {
+                Kind::Text { folder: true, .. } => "Type or paste a folder. Tab completes it, Enter saves, Esc cancels.".into(),
+                _ => "Type or paste, then Enter to save or Esc to cancel. Ctrl-V pastes.".into(),
+            };
+        }
+        return draw::settings_desc(app, state, items, selected);
+    }
+    if matches!(it.kind, Kind::Provider(_)) && i != selected {
+        return String::new();
+    }
+    it.desc.clone()
+}
+
+fn keycap(pen: &mut Pen, x: f32, cy: f32, cap: Cap, ink: &Ink, fade: f32) -> f32 {
+    let s = pen.scale;
+    let w = match &cap {
+        Cap::Text(t) => pen.measure(t, 11.5, 600) + 14.0 * s,
+        Cap::Icon(_) => 26.0 * s,
+    }
+    .max(26.0 * s);
+    let r = Rect::new(x, cy - 12.0 * s, w, 24.0 * s);
+    pen.panel(r, &Panel {
+        fill: ink.t(0.07 * fade),
+        border: s.max(1.0),
+        stroke: ink.t(0.1 * fade),
+        ..Panel::flat([0.0; 4], 7.0 * s)
+    });
+    match cap {
+        Cap::Text(t) => {
+            let tw = pen.measure(t, 11.5, 600);
+            pen.label(t, r.x + (r.w - tw) / 2.0, r.y + 4.0 * s, 11.5, 600, ink.t(0.8 * fade));
+        }
+        Cap::Icon(icon) => pen.icon(icon, r.x + r.w / 2.0, r.y + r.h / 2.0, 14.0, ink.t(0.8 * fade)),
+    }
+    w
+}
+
+#[allow(clippy::too_many_arguments)]
+fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsState, it: &Item, i: usize, is_sel: bool, ctl: Rect, ink: &Ink, alpha: f32) {
+    let s = pen.scale;
+    let cy = ctl.y + ctl.h / 2.0;
+    let cfg = &app.cfg;
+    match &it.kind {
+        Kind::Toggle { get, .. } => {
+            let on = get(cfg);
+            let r = Rect::new(ctl.right() - 44.0 * s, cy - 13.0 * s, 44.0 * s, 26.0 * s);
+            switch(ui, pen, r, on, motion::key(&it.label, 7), ink, alpha);
+            ui.hits.push((r, Hit::Set(i, Direct::Choose(if on { 0 } else { 1 }))));
+        }
+        Kind::Choice { options, get, .. } => {
+            let cur = get(cfg);
+            let widths: Vec<f32> = options.iter().map(|o| pen.measure(o, 13.0, 600) + 26.0 * s).collect();
+            let total: f32 = widths.iter().sum::<f32>() + 8.0 * s;
+            if options.len() <= 4 && total <= ctl.w {
+                segmented(ui, pen, ctl, cy, options, &widths, total, cur, i, &it.label, ink, alpha);
+            } else {
+                let n = options.len();
+                stepper(ui, pen, ctl, cy, options[cur.min(n - 1)], i, ((cur + n - 1) % n, (cur + 1) % n), ink, alpha);
+            }
+        }
+        Kind::Number { min, max, get, .. } => {
+            let v = get(cfg);
+            let frac = if max > min { ((v - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
+            let text = settings::value_text(cfg, &it.kind);
+            let value_w = 74.0 * s;
+            pen.label_right(&text, ctl.right(), cy - 9.0 * s, 13.0, 600, if is_sel { ink.a(alpha) } else { ink.t(0.75 * alpha) });
+            let track = Rect::new(ctl.right() - value_w - 190.0 * s, cy - 2.0 * s, 190.0 * s, 4.0 * s);
+            let zone = Rect::new(track.x - 10.0 * s, cy - 14.0 * s, track.w + 20.0 * s, 28.0 * s);
+            let hot = ui.hover("slider", i, zone);
+            let dragging = ui.dragging.is_some_and(|(row, _)| row == i);
+            let lift = ui.motion.hover(motion::key("slider-drag", i), dragging);
+            let shown = ui.motion.slide(motion::key(&it.label, 11), frac, 0.12);
+            pen.fill(track, ink.t(0.14 * alpha), 2.0 * s);
+            pen.fill(Rect::new(track.x, track.y, track.w * shown, track.h), ink.a(0.95 * alpha), 2.0 * s);
+            let k = (14.0 + 2.0 * hot + 2.0 * lift) * s;
+            pen.panel(Rect::new(track.x + track.w * shown - k / 2.0, cy - k / 2.0, k, k), &Panel {
+                shadow: 8.0 * s,
+                shadow_alpha: 0.35 * alpha,
+                ..Panel::flat(with_alpha([1.0, 1.0, 1.0, 1.0], alpha), k / 2.0)
+            });
+            ui.hits.push((zone, Hit::Slider(i, track)));
+        }
+        Kind::Text { get, placeholder, .. } => {
+            let r = Rect::new(ctl.right() - ctl.w.min(260.0 * s), cy - 17.0 * s, ctl.w.min(260.0 * s), 34.0 * s);
+            let editing = is_sel && state.editing.is_some();
+            let focus = ui.motion.hover(motion::key(&it.label, 13), editing);
+            let hot = ui.hover("field", i, r);
+            pen.panel(r, &Panel {
+                fill: ink.t((0.06 + 0.03 * hot) * alpha),
+                border: (1.0 + focus) * s,
+                stroke: mix_color(ink.t(0.1 * alpha), ink.a(0.9 * alpha), focus),
+                ..Panel::flat([0.0; 4], 9.0 * s)
+            });
+            let (text, dim) = if editing {
+                let (v, _) = draw::settings_value(app, state, it, true);
+                (v.trim_end_matches('▏').to_string(), false)
+            } else {
+                let v = get(cfg);
+                if v.is_empty() { (placeholder.to_string(), true) } else { (settings::value_text(cfg, &it.kind), false) }
+            };
+            let tx = r.x + 12.0 * s;
+            let max = r.w - 24.0 * s;
+            let shown = pen.fit(&text, 13.5, 500, max);
+            let w = pen.label(&shown, tx, cy - 10.0 * s, 13.5, 500, if dim { ink.t(0.38 * alpha) } else { ink.t(0.92 * alpha) });
+            if editing {
+                pen.fill(Rect::new(tx + w + 2.0 * s, cy - 9.0 * s, 2.0 * s, 18.0 * s), ink.a(alpha), 1.0 * s);
+            }
+            ui.hits.push((r, Hit::Key(i, KeyCode::Enter)));
+        }
+        Kind::Provider(id) => {
+            let on = cfg.providers.is_enabled(id);
+            let pos = crate::providers::ordered_ids(cfg).iter().position(|p| p == id).map(|p| p + 1).unwrap_or(0);
+            let chev = Rect::new(ctl.right() - 28.0 * s, cy - 14.0 * s, 28.0 * s, 28.0 * s);
+            pen.icon(Icon::CHEVRON_RIGHT, chev.x + chev.w / 2.0, cy, 18.0, ink.t(0.5 * alpha));
+            let sw = Rect::new(chev.x - 12.0 * s - 44.0 * s, cy - 13.0 * s, 44.0 * s, 26.0 * s);
+            switch(ui, pen, sw, on, motion::key(id, 17), ink, alpha);
+            ui.hits.push((sw, Hit::Key(i, KeyCode::Char(' '))));
+            let badge = format!("#{pos}");
+            let bw = pen.measure(&badge, 12.0, 700) + 16.0 * s;
+            let b = Rect::new(sw.x - 14.0 * s - bw, cy - 11.0 * s, bw, 22.0 * s);
+            pen.fill(b, ink.t(0.08 * alpha), 11.0 * s);
+            pen.label(&badge, b.x + 8.0 * s, b.y + 3.0 * s, 12.0, 700, ink.t(0.75 * alpha));
+        }
+        Kind::Preset { .. } => {
+            let text = settings::value_text(cfg, &it.kind);
+            stepper_text(pen, ctl, cy, &text, ink, alpha);
+        }
+        Kind::Action(a) => {
+            let label = match a {
+                SettingsAction::Update => app.update.value(),
+                SettingsAction::ClearCache => "Clear".into(),
+                SettingsAction::ResetDefaults => "Reset".into(),
+                SettingsAction::PickPlayer => "Choose".into(),
+                SettingsAction::Onboarding => "Start".into(),
+            };
+            let danger = matches!(a, SettingsAction::ClearCache | SettingsAction::ResetDefaults);
+            let tw = pen.measure(&label, 13.0, 600).min(ctl.w - 30.0 * s);
+            let r = Rect::new(ctl.right() - tw - 30.0 * s, cy - 16.0 * s, tw + 30.0 * s, 32.0 * s);
+            let hot = ui.hover("button", i, r);
+            let down = ui.press("button", i, r);
+            let r = r.scale_about_center(1.0 - 0.03 * down);
+            let fill = if danger { ink.a((0.16 + 0.12 * hot) * alpha) } else { ink.t((0.09 + 0.07 * hot) * alpha) };
+            pen.fill(r, fill, r.h / 2.0);
+            let shown = pen.fit(&label, 13.0, 600, ctl.w - 30.0 * s);
+            pen.label(&shown, r.x + 15.0 * s, r.y + 6.0 * s, 13.0, 600, ink.t(0.95 * alpha));
+            ui.hits.push((r, Hit::Key(i, KeyCode::Enter)));
+        }
+        Kind::Info => {}
+    }
+}
+
+fn mix_color(a: Color, b: Color, t: f32) -> Color {
+    [motion_mix(a[0], b[0], t), motion_mix(a[1], b[1], t), motion_mix(a[2], b[2], t), motion_mix(a[3], b[3], t)]
+}
+
+fn motion_mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn switch(ui: &mut Ui, pen: &mut Pen, r: Rect, on: bool, key: u64, ink: &Ink, alpha: f32) {
+    let s = pen.scale;
+    let t = ui.motion.toward(key, on, 0.2, 0.2, EASE_OUT);
+    let hot = ui.hover("switch", key as usize, r);
+    let down = ui.press("switch", key as usize, r);
+    pen.fill(r, mix_color(ink.t((0.16 + 0.05 * hot) * alpha), ink.a(0.95 * alpha), t), r.h / 2.0);
+    let k = r.h - 6.0 * s;
+    let stretch = 4.0 * s * down;
+    let x = motion_mix(r.x + 3.0 * s, r.right() - 3.0 * s - k - stretch, t);
+    pen.panel(Rect::new(x, r.y + 3.0 * s, k + stretch, k), &Panel {
+        shadow: 6.0 * s,
+        shadow_alpha: 0.3 * alpha,
+        ..Panel::flat(with_alpha([1.0, 1.0, 1.0, 1.0], alpha), k / 2.0)
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn segmented(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, options: &[&str], widths: &[f32], total: f32, cur: usize, row: usize, label: &str, ink: &Ink, alpha: f32) {
+    let s = pen.scale;
+    let r = Rect::new(ctl.right() - total, cy - 17.0 * s, total, 34.0 * s);
+    pen.fill(r, ink.t(0.07 * alpha), 10.0 * s);
+    let mut x = r.x + 4.0 * s;
+    let mut spans = Vec::with_capacity(options.len());
+    for w in widths {
+        spans.push((x, *w));
+        x += w;
+    }
+    let (sx, sw) = spans[cur.min(spans.len() - 1)];
+    let px = ui.motion.slide(motion::key(label, 21), sx - r.x, motion::SLIDE);
+    let pw = ui.motion.slide(motion::key(label, 22), sw, motion::SLIDE);
+    pen.panel(Rect::new(r.x + px, r.y + 4.0 * s, pw, r.h - 8.0 * s), &Panel {
+        shadow: 6.0 * s,
+        shadow_alpha: 0.25 * alpha,
+        ..Panel::flat(ink.a(0.85 * alpha), 7.0 * s)
+    });
+    for (j, (o, (x, w))) in options.iter().zip(spans).enumerate() {
+        let seg = Rect::new(x, r.y, w, r.h);
+        let hot = ui.hover(label, 100 + j, seg);
+        let on = j == cur;
+        let color = if on { [0.05, 0.05, 0.07, alpha] } else { ink.t((0.65 + 0.3 * hot) * alpha) };
+        let tw = pen.measure(o, 13.0, 600);
+        pen.label(o, x + (w - tw) / 2.0, cy - 9.0 * s, 13.0, 600, color);
+        ui.hits.push((seg, Hit::Set(row, Direct::Choose(j))));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stepper(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, value: &str, row: usize, (prev, next): (usize, usize), ink: &Ink, alpha: f32) {
+    let s = pen.scale;
+    let r = stepper_text(pen, ctl, cy, value, ink, alpha);
+    let left = Rect::new(r.x, r.y, 32.0 * s, r.h);
+    let right = Rect::new(r.right() - 32.0 * s, r.y, 32.0 * s, r.h);
+    for (j, (b, icon, target)) in [(left, Icon::CHEVRON_LEFT, prev), (right, Icon::CHEVRON_RIGHT, next)].into_iter().enumerate() {
+        let hot = ui.hover("stepper", row * 2 + j, b);
+        if hot > 0.0 {
+            pen.fill(b.inset(3.0 * s), ink.t(0.1 * hot * alpha), 8.0 * s);
+        }
+        pen.icon(icon, b.x + b.w / 2.0, cy, 16.0, ink.a(alpha));
+        ui.hits.push((b, Hit::Set(row, Direct::Choose(target))));
+    }
+}
+
+fn stepper_text(pen: &mut Pen, ctl: Rect, cy: f32, value: &str, ink: &Ink, alpha: f32) -> Rect {
+    let s = pen.scale;
+    let w = (pen.measure(value, 13.0, 600) + 84.0 * s).clamp(150.0 * s, ctl.w);
+    let r = Rect::new(ctl.right() - w, cy - 17.0 * s, w, 34.0 * s);
+    pen.fill(r, ink.t(0.07 * alpha), 10.0 * s);
+    let shown = pen.fit(value, 13.0, 600, w - 72.0 * s);
+    let tw = pen.measure(&shown, 13.0, 600);
+    pen.label(&shown, r.x + (r.w - tw) / 2.0, cy - 9.0 * s, 13.0, 600, ink.t(0.92 * alpha));
+    r
+}
