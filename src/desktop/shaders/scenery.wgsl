@@ -68,14 +68,11 @@ fn seed(k: i32, t: f32) -> vec2<f32> {
     return home + vec2<f32>(0.34 * sin(t * a + fk * 1.9), 0.3 * cos(t * b + fk * 2.7 + 0.4));
 }
 
-fn field(p: vec2<f32>, t: f32, now: bool) -> vec3<f32> {
+fn field(p: vec2<f32>, t: f32, blend: f32) -> vec3<f32> {
     var acc = vec3<f32>(0.0);
     var total = 0.0;
     for (var k = 0; k < 6; k = k + 1) {
-        var c = s.before[k];
-        if (now) {
-            c = s.now[k];
-        }
+        let c = mix(s.before[k], s.now[k], blend);
         let d = p - seed(k, t);
         let w = (0.35 + c.a) / pow(dot(d, d) + 0.06, 1.6);
         acc = acc + c.rgb * w;
@@ -104,7 +101,7 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let p = vec2<f32>((o.uv.x - 0.5) * max(aspect, 1.0) + 0.5, (o.uv.y - 0.5) / min(aspect, 1.0) + 0.5);
     let drift = vec2<f32>(fbm(p * 1.1 + vec2<f32>(t * 0.023, -t * 0.017)), fbm(p * 1.1 + vec2<f32>(5.3 - t * 0.019, 1.9 + t * 0.014)));
     let q = p + (drift - vec2<f32>(0.5)) * 0.28;
-    let flow = mix(field(q, t, false), field(q, t, true), blend);
+    let flow = field(q, t, blend);
     let tilt = smoothstep(0.0, 1.0, o.uv.y * 0.75 + o.uv.x * 0.25);
     let still = mix(mix(s.before[0].rgb, s.before[1].rgb, tilt), mix(s.now[0].rgb, s.now[1].rgb, tilt), blend);
     let solid = mix(s.before[0].rgb, s.now[0].rgb, blend);
