@@ -65,6 +65,9 @@ pub fn key(tag: &str, index: usize) -> u64 {
 }
 
 struct Toggle {
+    on: bool,
+    from: f32,
+    value: f32,
     t: f32,
     seen: u64,
 }
@@ -100,15 +103,27 @@ impl Motion {
     pub fn toward(&mut self, key: u64, on: bool, enter: f32, exit: f32, curve: Bezier) -> f32 {
         let step = self.dt * self.speed;
         let frame = self.frame;
-        let item = self.toggles.entry(key).or_insert(Toggle { t: 0.0, seen: frame });
+        let item = self.toggles.entry(key).or_insert(Toggle {
+            on: false,
+            from: 0.0,
+            value: 0.0,
+            t: 1.0,
+            seen: frame,
+        });
         item.seen = frame;
         let goal = if on { 1.0 } else { 0.0 };
-        if item.t != goal {
-            let dur = if on { enter } else { exit }.max(0.001);
-            item.t = if on { (item.t + step / dur).min(1.0) } else { (item.t - step / dur).max(0.0) };
-            self.busy |= item.t != goal;
+        if item.on != on {
+            item.on = on;
+            item.from = item.value;
+            item.t = 0.0;
         }
-        if on { curve.ease(item.t) } else { 1.0 - curve.ease(1.0 - item.t) }
+        if item.t < 1.0 {
+            let dur = if on { enter } else { exit } * (goal - item.from).abs().max(0.3);
+            item.t = (item.t + step / dur.max(0.001)).min(1.0);
+            item.value = item.from + (goal - item.from) * curve.ease(item.t);
+            self.busy |= item.t < 1.0;
+        }
+        item.value
     }
 
     pub fn hover(&mut self, key: u64, on: bool) -> f32 {
@@ -169,6 +184,29 @@ mod tests {
         m.begin(1.0 / 60.0, 1.0);
         assert!(m.hover(k, false) < 1.0);
         assert!(m.busy);
+    }
+
+    #[test]
+    fn reversing_midway_continues_from_the_current_value() {
+        let mut m = Motion::default();
+        let k = key("row", 2);
+        let mut last = 0.0;
+        for _ in 0..4 {
+            m.begin(1.0 / 60.0, 1.0);
+            last = m.hover(k, true);
+        }
+        assert!(last > 0.2 && last < 1.0);
+        m.begin(1.0 / 60.0, 1.0);
+        let back = m.hover(k, false);
+        assert!(back < last && back > last - 0.2, "{last} jumped to {back}");
+        let mut prev = back;
+        for _ in 0..30 {
+            m.begin(1.0 / 60.0, 1.0);
+            let v = m.hover(k, false);
+            assert!(v <= prev);
+            prev = v;
+        }
+        assert_eq!(prev, 0.0);
     }
 
     #[test]
