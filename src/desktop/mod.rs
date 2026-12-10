@@ -12,6 +12,7 @@ mod renderer;
 mod scenery;
 mod scroll;
 mod settings_view;
+mod syncs_view;
 mod text;
 mod ui;
 

@@ -3,8 +3,8 @@ use crossterm::event::KeyCode;
 use super::icons::Icon;
 use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign};
 use super::ui::{Hit, Ink, Ui};
-use crate::app::{App, LyricsState, Overlay, SyncRow};
-use crate::providers::{ordered_ids, provider_name};
+use crate::app::{App, LyricsState, Overlay};
+use crate::providers::ordered_ids;
 use crate::ui::draw::{self, Target};
 use crate::ui::library::View as LibView;
 use crate::ui::onboarding::{self, Tone};
@@ -114,94 +114,9 @@ pub fn overlay(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink,
         }
         Overlay::Settings(_) => super::settings_view::draw(ui, pen, app, full, ink, open),
         Overlay::Players { .. } => super::players_view::draw(ui, pen, app, full, ink, open),
-        Overlay::Syncs(_) => syncs(ui, pen, app, full, ink, open),
+        Overlay::Syncs(_) => super::syncs_view::draw(ui, pen, app, full, ink, open),
         Overlay::Library(_) => library(ui, pen, app, full, ink, open),
     }
-}
-
-fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
-    let s = pen.scale;
-    let Overlay::Syncs(picker) = &app.overlay else { return false };
-    let f = modal(ui, pen, full, (1000.0 * s, 760.0 * s), "Choose a sync", ink, open);
-    let order = ordered_ids(&app.cfg);
-    let rows = picker.rows(&order);
-    let current = match &app.lyrics {
-        LyricsState::Ready { resolution, .. } => Some((resolution.candidate.provider.clone(), resolution.candidate.id.clone(), resolution.manual)),
-        _ => None,
-    };
-    let track_len = app.track.as_ref().and_then(|t| t.length);
-    let list = Rect::new(f.inner.x - 6.0 * s, f.inner.y, f.inner.w + 12.0 * s, f.inner.h - 34.0 * s);
-    let row_h = 38.0 * s;
-    let key = super::motion::key("syncs-list", 0);
-    if ui.keyboard {
-        ui.scroll.reveal(key, picker.selected as f32 * row_h, (picker.selected as f32 + 1.0) * row_h, list.h);
-    }
-    let off = ui.scroll.view(key, list, rows.len() as f32 * row_h);
-    let keep = ui.hits.len();
-    pen.clip = list.clip();
-    for (i, r) in rows.iter().enumerate() {
-        let rect = Rect::new(list.x, list.y - off + i as f32 * row_h, list.w, row_h - 4.0 * s);
-        if rect.bottom() < list.y || rect.y > list.bottom() {
-            continue;
-        }
-        match r {
-            SyncRow::Auto => {
-                let auto_on = current.as_ref().is_none_or(|c| !c.2);
-                row(
-                    ui,
-                    pen,
-                    rect,
-                    RowLook {
-                        label: "Automatic · best match from the provider priority",
-                        value: "",
-                        selected: i == picker.selected,
-                        arrows: false,
-                        strong: true,
-                        check: auto_on,
-                        dim_label: false,
-                        fade: f.fade,
-                    },
-                    ink,
-                    Hit::Target(Target::Row(i)),
-                );
-            }
-            SyncRow::Header { provider, status } => {
-                let y = rect.y + rect.h - 20.0 * s;
-                let w = pen.label(provider_name(provider), rect.x + 14.0 * s, y, 13.0, 700, ink.a(f.fade));
-                if let Some(st) = status {
-                    pen.fitted(st, rect.x + 28.0 * s + w, y, rect.w - w - 40.0 * s, 12.5, 500, ink.t(0.48 * f.fade));
-                }
-            }
-            SyncRow::Candidate(c) => {
-                let chosen = current.as_ref().is_some_and(|(p, id, _)| *p == c.provider && *id == c.id);
-                let (main, meta) = draw::candidate_text(c, track_len);
-                row(
-                    ui,
-                    pen,
-                    rect,
-                    RowLook {
-                        label: &main,
-                        value: &meta,
-                        selected: i == picker.selected,
-                        arrows: false,
-                        strong: true,
-                        check: chosen,
-                        dim_label: false,
-                        fade: f.fade,
-                    },
-                    ink,
-                    Hit::Target(Target::Row(i)),
-                );
-            }
-        }
-    }
-    pen.clip = NO_CLIP;
-    ui.clip_hits(keep, list);
-    ui.scroll.indicator(pen, key, list, list.right() + 4.0 * s, ink, f.fade);
-    let status = draw::sync_status(app, picker);
-    let busy = !picker.pending.is_empty() || picker.applying.is_some();
-    pen.fitted(&status, f.inner.x, f.inner.bottom() - 20.0 * s, f.inner.w, 13.5, 600, ink.t(0.75 * f.fade));
-    busy
 }
 
 fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {

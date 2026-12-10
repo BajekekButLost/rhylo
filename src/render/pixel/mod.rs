@@ -1152,10 +1152,12 @@ impl PixelRenderer {
             }
         }
 
+        let merge_words = input.appearance.flow_merge_words;
+        let units = if style == VisualStyle::Flow && !merge_words { process::syllable_spans(group) } else { Vec::new() };
         let mut edges: HashMap<i32, f64> = HashMap::new();
         if style == VisualStyle::Flow && state == State::Active {
             let fade = 0.882 * size as f64;
-            for (row, ws) in edge_rows(part, group, &words) {
+            for (row, ws) in edge_rows(part, group, if merge_words { &words } else { &units }) {
                 edges.insert(row, effects::bloom_row_edge(&ws, t, fade));
             }
         }
@@ -1230,7 +1232,8 @@ impl PixelRenderer {
                 }
                 VisualStyle::Flow => {
                     let w = &words[g.word.min(words.len() - 1)];
-                    let mut lift = bloom_lift(t - w.start) * 0.0588;
+                    let lift_from = if merge_words { w.start } else { s.start };
+                    let mut lift = bloom_lift(t - lift_from) * 0.0588;
                     if let Some(done) = line_done {
                         lift *= 1.0 - bloom_lift(t - done);
                     }
@@ -1520,7 +1523,7 @@ mod tests {
         let mut renderer = PixelRenderer::new(load_fonts());
         for (name, style, t) in [("spring", VisualStyle::Rise, 4.6), ("spring-held", VisualStyle::Rise, 6.4), ("bloom", VisualStyle::Flow, 4.6)] {
             let appearance = AppearanceConfig { style, ..Default::default() };
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false });
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false, background_interludes: true });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();
@@ -1563,7 +1566,7 @@ mod tests {
         for (name, style, times, (cx, cy, cw, chh)) in strips {
             let mut renderer = PixelRenderer::new(load_fonts());
             let appearance = AppearanceConfig { style, ..Default::default() };
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false });
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false, background_interludes: true });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();

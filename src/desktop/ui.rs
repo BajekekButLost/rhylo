@@ -906,24 +906,50 @@ impl Ui {
             LyricsState::NotFound => ("No lyrics for this song".to_string(), "Syncs searches every provider, and the Library adds your own.".to_string(), false),
             LyricsState::Ready { .. } => return false,
         };
-        let cy = r.y + r.h * 0.42;
-        let mut title = title;
-        if busy {
-            let dots = ((ctx.wall * 2.5) as usize) % 4;
-            title.push_str(&".".repeat(dots));
-        }
-        let size = (app.cfg.desktop.text_size * 0.8).clamp(22.0, 48.0);
-        let shaped = pen.shape(&title, size, 700, Some(r.w), TextAlign::Left);
+        let cx = r.x + r.w / 2.0;
+        let size = if busy { 18.0 } else { (app.cfg.desktop.text_size * 0.8).clamp(22.0, 48.0) };
+        let shaped = pen.shape(&title, size, if busy { 600 } else { 700 }, Some(r.w), TextAlign::Center);
+        let hint_w = r.w.min(620.0 * s);
+        let hint_shaped = (!hint.is_empty()).then(|| pen.shape(&hint, 16.0, 500, Some(hint_w), TextAlign::Center));
+        let with_logo = matches!(app.lyrics, LyricsState::NoPlayer | LyricsState::NoTrack);
         let mark = size * 2.6 * s;
-        let mark_y = cy - shaped.height - mark - 14.0 * s;
-        if matches!(app.lyrics, LyricsState::NoPlayer | LyricsState::NoTrack) && mark_y >= r.y + 12.0 * s {
-            self.logo(pen, Rect::new(r.x - mark * 0.03, mark_y, mark, mark), 1.0);
+        let spinner = 40.0 * s;
+        let lead = if busy {
+            spinner + 22.0 * s
+        } else if with_logo && mark + 20.0 * s < r.h * 0.5 {
+            mark + 20.0 * s
+        } else {
+            0.0
+        };
+        let hint_h = hint_shaped.as_ref().map_or(0.0, |h| h.height + 12.0 * s);
+        let block = lead + shaped.height + hint_h;
+        let top = r.y + ((r.h - block) / 2.0).max(0.0);
+        if busy {
+            self.spinner(pen, cx, top + spinner / 2.0, spinner, ink, ctx.wall);
+        } else if lead > 0.0 {
+            self.logo(pen, Rect::new(cx - mark / 2.0, top, mark, mark), 1.0);
         }
-        pen.shaped(&shaped, r.x, cy - shaped.height, ink.t(0.9));
-        if !hint.is_empty() {
-            pen.paragraph(&hint, Rect::new(r.x, cy + 10.0 * s, r.w.min(620.0 * s), 200.0 * s), 16.0, 500, ink.t(0.6), TextAlign::Left);
+        let y = top + lead;
+        pen.shaped(&shaped, r.x, y, ink.t(if busy { 0.72 } else { 0.9 }));
+        if let Some(h) = &hint_shaped {
+            pen.shaped(h, cx - hint_w / 2.0, y + shaped.height + 12.0 * s, ink.t(0.6));
         }
         busy
+    }
+
+    fn spinner(&self, pen: &mut Pen, cx: f32, cy: f32, size: f32, ink: &Ink, wall: f64) {
+        const DOTS: usize = 10;
+        let head = (wall * 1.1).fract() as f32 * DOTS as f32;
+        let ring = size / 2.0;
+        let dot = size * 0.16;
+        for i in 0..DOTS {
+            let angle = i as f32 / DOTS as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let behind = (head - i as f32).rem_euclid(DOTS as f32) / DOTS as f32;
+            let k = (1.0 - behind).powf(1.6);
+            let d = dot * (0.7 + 0.3 * k);
+            let (x, y) = (cx + angle.cos() * (ring - dot / 2.0), cy + angle.sin() * (ring - dot / 2.0));
+            pen.fill(Rect::new(x - d / 2.0, y - d / 2.0, d, d), ink.t(0.18 + 0.72 * k), d / 2.0);
+        }
     }
 
     fn draw_status(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
@@ -1022,28 +1048,60 @@ impl Ui {
             let on = app.cfg.lyrics.romanization;
             toggles.push((Icon::ROMANIZATION, Action::ToggleRomanization, on, if on { "Hide romanization" } else { "Show romanization" }));
         }
-        if lyrics.lines.iter().any(|l| !l.background.is_empty()) {
+        if app.cfg.desktop.status_vocals && lyrics.lines.iter().any(|l| !l.background.is_empty()) {
             let on = app.cfg.lyrics.background_vocals;
             toggles.push((Icon::VOCALS, Action::ToggleBackgroundVocals, on, if on { "Hide background vocals" } else { "Show background vocals" }));
         }
+        let show_styles = app.cfg.desktop.status_style;
         let styles = [
             ("Rise", VisualStyle::Rise, "Words rise and glow as they are sung"),
             ("Flow", VisualStyle::Flow, "A soft edge sweeps through each line"),
         ];
         let inset = 3.0 * s;
         let widths: Vec<f32> = styles.iter().map(|(l, ..)| pen.measure(l, STATUS_TEXT, 600) + 24.0 * s).collect();
-        let seg_w = widths.iter().sum::<f32>() + inset * 2.0;
-        let total = seg_w + toggles.len() as f32 * (pill_h + STATUS_GAP * s) + if toggles.is_empty() { 0.0 } else { 4.0 * s };
-        if hi - lo < total {
+        let seg_w = if show_styles { widths.iter().sum::<f32>() + inset * 2.0 } else { 0.0 };
+        let gap = if show_styles && !toggles.is_empty() { 4.0 * s + STATUS_GAP * s } else { 0.0 };
+        let total = seg_w + gap + toggles.len() as f32 * (pill_h + STATUS_GAP * s) - if toggles.is_empty() { 0.0 } else { STATUS_GAP * s };
+        if total <= 0.0 || hi - lo < total {
             return;
         }
         let x0 = (mid - total / 2.0).min(hi - total).max(lo);
         let seg = Rect::new(x0, cy - pill_h / 2.0, seg_w, pill_h);
+        let mut x = seg.right() + gap;
+        if show_styles {
+            self.status_styles(pen, app, seg, &styles, &widths, inset, ink, a);
+        }
+        for (j, (icon, action, on, tip)) in toggles.into_iter().enumerate() {
+            let b = Rect::new(x, cy - pill_h / 2.0, pill_h, pill_h);
+            let hot = self.hover("status-toggle", j, b);
+            let down = self.press("status-toggle", j, b);
+            let lit = self.motion.latch(motion::key("status-toggle-on", j), on, motion::FADE, motion::FADE, motion::EASE);
+            let chip = ink.chip(pill_h / 2.0, s, hot, down);
+            pen.panel(b.scale_about_center(1.0 - 0.04 * down), &Panel {
+                fill: mix_color(chip.fill, rgba(ink.bright(), 0.42), lit),
+                stroke: ink.rim(chip.stroke[3] + 0.2 * lit),
+                sheen: chip.sheen + 0.06 * lit,
+                cap: chip.cap + 0.04 * lit,
+                ..chip
+            }.faded(a));
+            let alpha = 0.66 + 0.2 * hot + 0.34 * lit;
+            pen.icon(icon, b.x + b.w / 2.0, cy, STATUS_ICON + 1.0, ink.t(alpha.min(1.0) * a));
+            self.hits.push((b, Hit::Action(action)));
+            self.tip(b, tip);
+            x += pill_h + STATUS_GAP * s;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn status_styles(&mut self, pen: &mut Pen, app: &App, seg: Rect, styles: &[(&str, VisualStyle, &str)], widths: &[f32], inset: f32, ink: &Ink, a: f32) {
+        let s = pen.scale;
+        let pill_h = seg.h;
+        let cy = seg.y + seg.h / 2.0;
         pen.panel(seg, &ink.chip(pill_h / 2.0, s, 0.0, 0.0).faded(a));
         let cur = styles.iter().position(|(_, v, _)| *v == app.cfg.appearance.style).unwrap_or(0);
         let mut sx = seg.x + inset;
         let mut spans = Vec::with_capacity(styles.len());
-        for w in &widths {
+        for w in widths {
             spans.push((sx, *w));
             sx += w;
         }
@@ -1063,26 +1121,6 @@ impl Ui {
                 self.hits.push((b, Hit::Action(Action::ToggleStyle)));
                 self.tip(b, tip);
             }
-        }
-        let mut x = seg.right() + STATUS_GAP * s + 4.0 * s;
-        for (j, (icon, action, on, tip)) in toggles.into_iter().enumerate() {
-            let b = Rect::new(x, cy - pill_h / 2.0, pill_h, pill_h);
-            let hot = self.hover("status-toggle", j, b);
-            let down = self.press("status-toggle", j, b);
-            let lit = self.motion.latch(motion::key("status-toggle-on", j), on, motion::FADE, motion::FADE, motion::EASE);
-            let chip = ink.chip(pill_h / 2.0, s, hot, down);
-            pen.panel(b.scale_about_center(1.0 - 0.04 * down), &Panel {
-                fill: mix_color(chip.fill, rgba(ink.bright(), 0.42), lit),
-                stroke: ink.rim(chip.stroke[3] + 0.2 * lit),
-                sheen: chip.sheen + 0.06 * lit,
-                cap: chip.cap + 0.04 * lit,
-                ..chip
-            }.faded(a));
-            let alpha = 0.66 + 0.2 * hot + 0.34 * lit;
-            pen.icon(icon, b.x + b.w / 2.0, cy, STATUS_ICON + 1.0, ink.t(alpha.min(1.0) * a));
-            self.hits.push((b, Hit::Action(action)));
-            self.tip(b, tip);
-            x += pill_h + STATUS_GAP * s;
         }
     }
 

@@ -61,6 +61,8 @@ pub struct DesktopConfig {
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
     pub max_fps: u32,
+    pub status_style: bool,
+    pub status_vocals: bool,
 }
 
 impl Default for DesktopConfig {
@@ -82,6 +84,8 @@ impl Default for DesktopConfig {
             start_fullscreen: false,
             hide_cursor: true,
             max_fps: 0,
+            status_style: false,
+            status_vocals: false,
         }
     }
 }
@@ -406,6 +410,7 @@ pub struct AppearanceConfig {
     pub glow: bool,
     pub emphasis: bool,
     pub syllable_spacing: SyllableSpacing,
+    pub flow_merge_words: bool,
     pub mouse: bool,
 }
 
@@ -433,6 +438,7 @@ impl Default for AppearanceConfig {
             glow: false,
             emphasis: true,
             syllable_spacing: SyllableSpacing::Joined,
+            flow_merge_words: false,
             mouse: true,
         }
     }
@@ -448,6 +454,7 @@ pub struct LyricsConfig {
     pub interludes: bool,
     pub interlude_threshold_secs: f64,
     pub reserve_interlude_space: bool,
+    pub interludes_over_background: bool,
     pub join_split_words: bool,
     pub resume_follow_secs: f64,
 }
@@ -462,6 +469,7 @@ impl Default for LyricsConfig {
             interludes: true,
             interlude_threshold_secs: 3.0,
             reserve_interlude_space: false,
+            interludes_over_background: false,
             join_split_words: false,
             resume_follow_secs: 5.0,
         }
