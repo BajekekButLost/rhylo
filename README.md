@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/dark/banner.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo/light/banner.svg">
+    <img src="assets/logo/light/banner.svg" alt="Rhylo" width="640">
+  </picture>
+</p>
+
 # Rhylo
 
 Synced lyrics for whatever is playing. Rhylo follows your MPRIS player, finds word-synced lyrics for the song and animates them line by line, word by word, in a GPU-drawn window over a soft background made from the album's colours. Prefer the terminal? `rhylo tui` shows the same lyrics there.
