@@ -828,9 +828,13 @@ impl Ui {
             ..ink.control(thick / 2.0, s, hot * 0.6, 0.0)
         });
         let frac = self.motion.glide(motion::key("progress-fill", 0), frac * bar.w, self.scrub.is_some()) / bar.w.max(1.0);
-        let lit = Rect::new(bar.x, bar.y, bar.w * frac, bar.h).inset(1.0 * s);
-        if lit.w > 0.5 {
-            pen.panel(lit, &ink.gloss(rgba(ink.bright(), 0.96), lit.h / 2.0, s));
+        let lit = bar.inset(1.0 * s);
+        let cut = bar.x + bar.w * frac;
+        if cut - lit.x > 0.5 {
+            let keep = pen.clip;
+            pen.clip = [keep[0].max(lit.x - 1.0), keep[1], keep[2].min(cut), keep[3]];
+            pen.panel(lit, &Panel { shadow: 0.0, ..ink.gloss(rgba(ink.bright(), 0.96), lit.h / 2.0, s) });
+            pen.clip = keep;
         }
         if hot > 0.01 {
             let k = (10.0 + 10.0 * hot) * s;
