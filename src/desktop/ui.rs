@@ -936,13 +936,17 @@ impl Ui {
         let (glyph, tip) = if ctx.fullscreen { (Icon::MINIMIZE, "Exit fullscreen") } else { (Icon::MAXIMIZE, "Fullscreen") };
         parts.push((String::new(), Some(glyph), Some(Action::Fullscreen), Some(tip)));
         let mut x = r.right() - margin;
-        for (n, (label, icon, action, tip)) in parts.iter().rev().enumerate() {
+        for (label, icon, action, tip) in parts.iter().rev() {
             let w = chip_w(pen, label, icon.is_some());
             if x - w < player_chip.right() + margin * 2.0 {
                 break;
             }
             x -= w;
-            let chip = Rect::new(x, cy - pill_h / 2.0, w, pill_h);
+            let n = motion::key(&action.map(|a| format!("{a:?}")).unwrap_or_else(|| "offset".into()), 0) as usize;
+            let from_right = self.motion.glide(motion::key("status-x", n), r.right() - x, false);
+            let appear = self.motion.toward(motion::key("status-in", n), true, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+            let chip = Rect::new(r.right() - from_right, cy - pill_h / 2.0, w, pill_h);
+            let mark = pen.layer.mark();
             let hot = if action.is_some() { self.hover("status", n, chip) } else { 0.0 };
             let down = if action.is_some() { self.press("status", n, chip) } else { 0.0 };
             if action.is_some() {
@@ -950,6 +954,8 @@ impl Ui {
             }
             let alpha = if action.is_some() { 0.74 + 0.24 * hot } else { 0.75 };
             self.status_content(pen, chip, *icon, label, ink.t(alpha * a));
+            pen.layer.fade(mark, appear);
+            pen.layer.transform(mark, (chip.x + chip.w / 2.0, chip.y + chip.h / 2.0), 0.9 + 0.1 * appear, (0.0, 0.0));
             if let Some(act) = action {
                 self.hits.push((chip, Hit::Action(*act)));
             }
