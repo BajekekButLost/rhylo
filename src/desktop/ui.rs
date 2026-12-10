@@ -906,24 +906,50 @@ impl Ui {
             LyricsState::NotFound => ("No lyrics for this song".to_string(), "Syncs searches every provider, and the Library adds your own.".to_string(), false),
             LyricsState::Ready { .. } => return false,
         };
-        let cy = r.y + r.h * 0.42;
-        let mut title = title;
-        if busy {
-            let dots = ((ctx.wall * 2.5) as usize) % 4;
-            title.push_str(&".".repeat(dots));
-        }
-        let size = (app.cfg.desktop.text_size * 0.8).clamp(22.0, 48.0);
-        let shaped = pen.shape(&title, size, 700, Some(r.w), TextAlign::Left);
+        let cx = r.x + r.w / 2.0;
+        let size = if busy { 18.0 } else { (app.cfg.desktop.text_size * 0.8).clamp(22.0, 48.0) };
+        let shaped = pen.shape(&title, size, if busy { 600 } else { 700 }, Some(r.w), TextAlign::Center);
+        let hint_w = r.w.min(620.0 * s);
+        let hint_shaped = (!hint.is_empty()).then(|| pen.shape(&hint, 16.0, 500, Some(hint_w), TextAlign::Center));
+        let with_logo = matches!(app.lyrics, LyricsState::NoPlayer | LyricsState::NoTrack);
         let mark = size * 2.6 * s;
-        let mark_y = cy - shaped.height - mark - 14.0 * s;
-        if matches!(app.lyrics, LyricsState::NoPlayer | LyricsState::NoTrack) && mark_y >= r.y + 12.0 * s {
-            self.logo(pen, Rect::new(r.x - mark * 0.03, mark_y, mark, mark), 1.0);
+        let spinner = 40.0 * s;
+        let lead = if busy {
+            spinner + 22.0 * s
+        } else if with_logo && mark + 20.0 * s < r.h * 0.5 {
+            mark + 20.0 * s
+        } else {
+            0.0
+        };
+        let hint_h = hint_shaped.as_ref().map_or(0.0, |h| h.height + 12.0 * s);
+        let block = lead + shaped.height + hint_h;
+        let top = r.y + ((r.h - block) / 2.0).max(0.0);
+        if busy {
+            self.spinner(pen, cx, top + spinner / 2.0, spinner, ink, ctx.wall);
+        } else if lead > 0.0 {
+            self.logo(pen, Rect::new(cx - mark / 2.0, top, mark, mark), 1.0);
         }
-        pen.shaped(&shaped, r.x, cy - shaped.height, ink.t(0.9));
-        if !hint.is_empty() {
-            pen.paragraph(&hint, Rect::new(r.x, cy + 10.0 * s, r.w.min(620.0 * s), 200.0 * s), 16.0, 500, ink.t(0.6), TextAlign::Left);
+        let y = top + lead;
+        pen.shaped(&shaped, r.x, y, ink.t(if busy { 0.72 } else { 0.9 }));
+        if let Some(h) = &hint_shaped {
+            pen.shaped(h, cx - hint_w / 2.0, y + shaped.height + 12.0 * s, ink.t(0.6));
         }
         busy
+    }
+
+    fn spinner(&self, pen: &mut Pen, cx: f32, cy: f32, size: f32, ink: &Ink, wall: f64) {
+        const DOTS: usize = 10;
+        let head = (wall * 1.1).fract() as f32 * DOTS as f32;
+        let ring = size / 2.0;
+        let dot = size * 0.16;
+        for i in 0..DOTS {
+            let angle = i as f32 / DOTS as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let behind = (head - i as f32).rem_euclid(DOTS as f32) / DOTS as f32;
+            let k = (1.0 - behind).powf(1.6);
+            let d = dot * (0.7 + 0.3 * k);
+            let (x, y) = (cx + angle.cos() * (ring - dot / 2.0), cy + angle.sin() * (ring - dot / 2.0));
+            pen.fill(Rect::new(x - d / 2.0, y - d / 2.0, d, d), ink.t(0.18 + 0.72 * k), d / 2.0);
+        }
     }
 
     fn draw_status(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
