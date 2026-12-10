@@ -2094,6 +2094,8 @@ impl App {
         self.state.save();
         self.notify(if skipped {
             "Tour skipped · Settings → About → Welcome tour brings it back"
+        } else if crate::front::desktop() {
+            "Enjoy the music"
         } else {
             "Enjoy the music · ? shows every key"
         });
