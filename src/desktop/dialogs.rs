@@ -113,58 +113,10 @@ pub fn overlay(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink,
             false
         }
         Overlay::Settings(_) => super::settings_view::draw(ui, pen, app, full, ink, open),
-        Overlay::Players { .. } => players(ui, pen, app, full, ink, open),
+        Overlay::Players { .. } => super::players_view::draw(ui, pen, app, full, ink, open),
         Overlay::Syncs(_) => syncs(ui, pen, app, full, ink, open),
         Overlay::Library(_) => library(ui, pen, app, full, ink, open),
     }
-}
-
-fn players(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
-    let s = pen.scale;
-    let Overlay::Players { selected } = &app.overlay else { return false };
-    let selected = *selected;
-    let rows = draw::player_rows(app);
-    let h = (rows.len().max(2) as f32 * ROW + 110.0) * s;
-    let f = modal(ui, pen, full, (760.0 * s, h), "Players", ink, open);
-    let list = Rect::new(f.inner.x - 6.0 * s, f.inner.y, f.inner.w + 12.0 * s, f.inner.h);
-    let key = super::motion::key("players-list", 0);
-    if ui.keyboard {
-        ui.scroll.reveal(key, selected as f32 * ROW * s, (selected as f32 + 1.0) * ROW * s, list.h);
-    }
-    let off = ui.scroll.view(key, list, rows.len() as f32 * ROW * s);
-    let keep = ui.hits.len();
-    pen.clip = list.clip();
-    for (i, p) in rows.iter().enumerate() {
-        let r = Rect::new(list.x, list.y - off + i as f32 * ROW * s, list.w, ROW * s - 4.0 * s);
-        if r.bottom() < list.y || r.y > list.bottom() {
-            continue;
-        }
-        let label = format!("{}{}", p.name, if p.following { "  · following" } else { "" });
-        row(
-            ui,
-            pen,
-            r,
-            RowLook {
-                label: &label,
-                value: &p.detail,
-                selected: i == selected,
-                arrows: false,
-                strong: true,
-                check: p.chosen,
-                dim_label: false,
-                fade: f.fade,
-            },
-            ink,
-            Hit::Target(Target::Row(i)),
-        );
-    }
-    pen.clip = NO_CLIP;
-    ui.clip_hits(keep, list);
-    ui.scroll.indicator(pen, key, list, list.right() + 4.0 * s, ink, f.fade);
-    if app.players.is_empty() {
-        pen.label("No MPRIS players are running.", f.inner.x + 8.0 * s, f.inner.y + ROW * s + 8.0 * s, 14.0, 500, ink.t(0.5 * f.fade));
-    }
-    false
 }
 
 fn syncs(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
