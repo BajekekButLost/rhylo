@@ -780,7 +780,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Style",
                     "Rise: per-word gradient wipe with glow and springy emphasis. Flow: one soft edge sweeping the line, rippling scroll and flame emphasis.",
                     Kind::Choice {
-                        options: &["rise", "flow"],
+                        options: &["Rise", "Flow"],
                         get: |c| (c.appearance.style == VisualStyle::Flow) as usize,
                         set: |c, i| c.appearance.style = if i == 1 { VisualStyle::Flow } else { VisualStyle::Rise },
                     },
