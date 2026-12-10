@@ -27,7 +27,7 @@ Most of the letter keys below work in the window too. The keys that only move a 
 | Drop a file | Import a lyrics file into the library |
 | Click outside a dialog | Close it |
 
-The status bar along the bottom has the player, a Rise / Flow switch, switches for translation, romanization and background vocals (when the lyrics have them), Syncs, Library, Settings and a fullscreen button. The previous, play/pause and next buttons sit under the progress bar.
+The status bar along the bottom has the player, switches for translation and romanization (when the lyrics have them), Syncs, Library, Settings and a fullscreen button. A Rise / Flow switch and a background-vocals button can be turned on in Settings → Window. The status bar is hidden in fullscreen; `F11` or `Esc` leaves it. The previous, play/pause and next buttons sit under the progress bar.
 
 ## General
 

@@ -63,12 +63,14 @@ The GIFs below show `rhylo tui`, the terminal mode:
   - **Scenery**: a background that lets the album's colours drift slowly behind the lyrics. It only uses the cover's colours and rests while the music is paused.
   - **Glass everywhere**: settings, dialogs, menus, tooltips, the progress bar and every button are frosted glass with a soft rim light.
   - **Made for the mouse**: every feature has a button, the wheel scrolls whatever is under the pointer, a right-click opens a menu with the common actions, and icon buttons explain themselves in tooltips. A few standard shortcuts (`Ctrl+,`, `Esc`, `F11`, `Ctrl+Q`) sit on top.
-  - **Status bar** with the player, a Rise / Flow switch, translation, romanization and background-vocal switches, Syncs, Library, Settings and fullscreen.
+  - **Status bar** with the player, translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
   - **Smooth motion**: dialogs and menus scale in, settings pages slide, the cover crossfades between songs, and play/pause morphs.
   - **Depth of field**: lines further from the one being sung drift out of focus.
-  - **Fullscreen** with `F11`, the button in the status bar or a double-click, with controls that fade away when the mouse is still.
+  - **Soft edges**: the lyrics fade out at the top and bottom instead of being cut off.
+  - **Fullscreen** with `F11`, the button in the status bar or a double-click. The status bar steps aside, so only the song, its controls and the lyrics remain.
+  - **Notifications** at the top, the bottom or any corner, always clear of the buttons.
   - **See-through window**: lower the window opacity and compositors such as Hyprland blur what is behind it.
-  - Your own font, weight and lyrics size, a layout that puts the cover beside or above the lyrics, and a frame rate limit.
+  - Your own font, weight and lyrics size, a layout that splits the window into a song half and a lyrics half (either way round) or stacks them, and a frame rate limit.
 - **A terminal mode** (`rhylo tui`) with two renderers:
   - **Pixel**: real fonts with blur, scaling and glow, drawn with the kitty graphics protocol (the GIFs above).
   - **Cell**: truecolor terminal text that works in any modern terminal. Rhylo falls back to it when the terminal can't show images.
@@ -250,7 +252,7 @@ Rhylo always shows where the lyrics came from:
 
 ## Local library
 
-Click Library in the window's status bar (or press `L`) to open the library. It shows your saved syncs as cards; choose "Import a new sync" (or press `i`) to add one for the playing song, and click a card's bin twice to remove it.
+Click Library in the window's status bar (or press `L`) to open the library. It shows the playing song and your saved syncs as cards; click Import lyrics (or press `i`) to add one for the playing song, and click a card's bin twice to remove it.
 
 **Sources:**
 
@@ -287,8 +289,8 @@ In Settings → Scenery:
 
 | Setting | What it does |
 | --- | --- |
-| Background | `flow` lets the album's colours drift slowly behind the lyrics, `still` is a calm gradient of the same colours, `solid` uses one colour |
-| Motion | How fast the colours drift in `flow` (0 to 3×, 1× by default). The drift rests while the music is paused |
+| Background | `drift` lets the album's colours drift slowly behind the lyrics, `still` is a calm gradient of the same colours, `solid` uses one colour |
+| Motion | How fast the colours drift in `drift` (0 to 3×, 1× by default). The drift rests while the music is paused |
 | Vibrance | How saturated the album colours are. 0 turns them grey |
 | Dim | Darkens the background so the lyrics stand out |
 | Glass blur | How strongly the frosted glass (settings, dialogs, menus, tooltips, the tour) blurs what is behind it |
@@ -298,13 +300,17 @@ In Settings → Window:
 
 | Setting | What it does |
 | --- | --- |
-| Layout | `auto` puts the cover beside the lyrics in wide windows and above them in narrow ones; `side by side` and `stacked` keep one layout |
+| Layout | `auto` splits the window into a song half and a lyrics half when it is wider than 1080 pixels and stacks them in narrower ones; `side by side` and `stacked` keep one layout |
+| Song side | Which half holds the cover and song details in the side by side layout, `left` by default |
+| Notification position | Where short messages appear: `top`, `bottom` (the default) or a corner. They move aside so they never cover the controls |
+| Style switch | Shows a Rise / Flow switch in the status bar (off by default) |
+| Background vocals button | Shows a button in the status bar that hides or shows background vocals when the song has them (off by default) |
 | Lyrics size | Size of the lyrics in points (40 by default). The interface follows your display scale |
 | Font / Font weight | Font family and weight of the lyrics and the interface. An empty font picks a clean sans-serif font that is installed |
 | Depth of field | Lines further from the one being sung drift slightly out of focus |
 | Animation speed | Speed of every transition: scrolling lines, words, panels and the background fade |
 | Start in fullscreen | Open the window in fullscreen. `F11`, the status bar button or a double-click switch at any time |
-| Hide idle controls | In fullscreen, fade out the pointer, the controls and the status bar after a few seconds without moving the mouse |
+| Hide idle pointer | In fullscreen, hide the pointer after a few seconds without moving the mouse |
 | Frame rate limit | `display` follows the screen's refresh rate; a lower cap saves power on fast screens |
 
 ### The terminal (`rhylo tui`)
@@ -329,7 +335,7 @@ In Settings → Appearance (Mouse is in Settings → Scrolling):
 
 | Setting | What it does |
 | --- | --- |
-| Style | `spring` or `bloom`, also switched with `v` |
+| Style | `Rise` or `Flow`, also switched with `v` |
 | Background | `none` (keep the terminal background), `solid` or `gradient` |
 | Line gap | Blank rows between lyric lines |
 | Depth dimming | Makes lines further from the current one fainter (cell renderer) |
@@ -350,6 +356,7 @@ In Settings → Appearance:
 | Fade sung lines | Lines fade away once they've been sung |
 | Glow | Words brighten toward the accent colour as they're sung |
 | Emphasis on held words | Words held for a second or more animate letter by letter |
+| Merge split words in Flow | Off (the default) sweeps and lifts each syllable of a split word on its own timing in Flow; on treats the whole word as one piece |
 | Contrast | Makes unsung and sung lines brighter or darker |
 
 ### Scrolling
@@ -369,6 +376,7 @@ In Settings → Lyrics:
 - **Fix background lines**: on word-synced lyrics that have no background vocals, moves words in parentheses into a background line.
 - **Interlude dots**: shows dots during instrumental breaks, with a threshold for the shortest gap that counts.
 - **Reserve interlude space**: keeps an empty line for the dots at all times instead of pushing the lines below away when they appear.
+- **Interludes over background vocals**: off by default, so the dots wait until background vocals have finished; on shows them while background vocals are still being sung.
 - **Join split words**: merges a word's syllables into one unit for a smoother wipe.
 
 ## Timing and sync
