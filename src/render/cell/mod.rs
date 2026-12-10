@@ -58,13 +58,14 @@ fn group_of(prepared: &Prepared, line: usize, group: Group) -> Option<&VocalGrou
     }
 }
 
-fn row_edge_words(row: &Row, group: &VocalGroup) -> Vec<EdgeWord> {
+fn row_edge_words(row: &Row, group: &VocalGroup, merge_words: bool) -> Vec<EdgeWord> {
     let mut words: Vec<EdgeWord> = Vec::new();
     let mut current: Option<(usize, EdgeWord)> = None;
     for g in row.glyphs.iter().filter(|g| !g.space) {
         let s = &group.syllables[g.syl.min(group.syllables.len() - 1)];
+        let unit = if merge_words { g.word } else { g.syl };
         match current.as_mut() {
-            Some((w, ew)) if *w == g.word => {
+            Some((w, ew)) if *w == unit => {
                 ew.w = (g.col + g.width) as f64 - ew.x;
                 ew.start = ew.start.min(s.start);
                 ew.end = ew.end.max(s.end);
@@ -75,7 +76,7 @@ fn row_edge_words(row: &Row, group: &VocalGroup) -> Vec<EdgeWord> {
                     words.push(ew);
                 }
                 current = Some((
-                    g.word,
+                    unit,
                     EdgeWord {
                         x: g.col as f64,
                         w: g.width as f64,
@@ -352,7 +353,7 @@ impl CellRenderer {
                     && let (Some(li), RowKind::Lyric(g) | RowKind::Roman { group: g, timed: true }) = (line_idx, &row.kind)
                     && let Some(group) = group_of(prepared, li, *g)
                 {
-                    Some(effects::bloom_row_edge(&row_edge_words(row, group), t, BLOOM_FADE_COLS))
+                    Some(effects::bloom_row_edge(&row_edge_words(row, group, input.appearance.flow_merge_words), t, BLOOM_FADE_COLS))
                 } else {
                     None
                 };

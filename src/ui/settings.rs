@@ -941,6 +941,15 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "appearance.flowMergeWords",
+                    "Merge split words in Flow",
+                    "Flow style. Off sweeps and lifts each syllable of a split word on its own timing. On treats the whole word as one piece.",
+                    Kind::Toggle {
+                        get: |c| c.appearance.flow_merge_words,
+                        set: |c, v| c.appearance.flow_merge_words = v,
+                    },
+                ),
+                setting(
                     "appearance.contrast",
                     "Contrast",
                     "Multiplies how bright unsung and sung lines are.",

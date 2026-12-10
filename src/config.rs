@@ -410,6 +410,7 @@ pub struct AppearanceConfig {
     pub glow: bool,
     pub emphasis: bool,
     pub syllable_spacing: SyllableSpacing,
+    pub flow_merge_words: bool,
     pub mouse: bool,
 }
 
@@ -437,6 +438,7 @@ impl Default for AppearanceConfig {
             glow: false,
             emphasis: true,
             syllable_spacing: SyllableSpacing::Joined,
+            flow_merge_words: false,
             mouse: true,
         }
     }

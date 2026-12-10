@@ -83,6 +83,20 @@ pub fn words(group: &VocalGroup) -> Vec<WordSpan> {
     out
 }
 
+pub fn syllable_spans(group: &VocalGroup) -> Vec<WordSpan> {
+    group
+        .syllables
+        .iter()
+        .enumerate()
+        .map(|(i, s)| WordSpan {
+            syllables: i..i + 1,
+            start: s.start,
+            end: s.end,
+            letters: letter_count(&s.text),
+        })
+        .collect()
+}
+
 pub fn letter_count(text: &str) -> usize {
     text.chars().filter(|c| c.is_alphanumeric()).count()
 }
