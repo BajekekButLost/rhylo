@@ -192,7 +192,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let mark = pen.layer.mark();
         let chosen = current.as_ref().is_some_and(|(p, id, _)| *p == c.provider && *id == c.id);
         let loading = picker.applying.as_ref().is_some_and(|a| a.provider == c.provider && a.id == c.id);
-        candidate(ui, pen, *r, c, track_len, (chosen, loading, keyboard && *i == selected, hot), wall, ink, fade);
+        candidate(ui, pen, *r, c, track_len, (chosen, !auto_on, loading, keyboard && *i == selected, hot), wall, ink, fade);
         pen.layer.fade(mark, *shown);
         pen.layer.slide(mark, (0.0, (1.0 - shown) * 10.0 * s));
         ui.hits.push((visible_part(*r, list), Hit::Target(Target::Row(*i))));
@@ -265,7 +265,7 @@ fn auto_content(ui: &mut Ui, pen: &mut Pen, r: Rect, on: bool, focused: bool, in
     pen.fitted_mid("Automatic", tx, cy - 11.0 * s, tw, 16.0, if on || focused { 700 } else { 600 }, ink.t(0.96 * fade));
     pen.fitted_mid("Picks the best match, following your provider order", tx, cy + 12.0 * s, tw, 13.0, 500, ink.t(0.58 * fade));
     if lit > 0.01 {
-        in_use(pen, r.right() - 18.0 * s, cy, ink, fade * lit);
+        pill(pen, r.right() - 18.0 * s, cy, "In use", true, ink, fade * lit);
     }
 }
 
@@ -300,7 +300,7 @@ fn header(pen: &mut Pen, r: Rect, g: &Group, wall: f64, ink: &Ink, fade: f32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn candidate(ui: &mut Ui, pen: &mut Pen, r: Rect, c: &Candidate, track_len: Option<f64>, (chosen, loading, focused, hot): (bool, bool, bool, f32), wall: f64, ink: &Ink, fade: f32) {
+fn candidate(ui: &mut Ui, pen: &mut Pen, r: Rect, c: &Candidate, track_len: Option<f64>, (chosen, manual, loading, focused, hot): (bool, bool, bool, bool, f32), wall: f64, ink: &Ink, fade: f32) {
     let s = pen.scale;
     let cy = r.y + r.h / 2.0;
     let lx = r.x + 20.0 * s;
@@ -310,8 +310,9 @@ fn candidate(ui: &mut Ui, pen: &mut Pen, r: Rect, c: &Candidate, track_len: Opti
     if loading {
         right -= loading_pill(pen, right, cy, wall, ink, fade) + 12.0 * s;
     } else if lit > 0.01 {
-        right -= pill_width(pen, "In use") * lit + 12.0 * s;
-        in_use(pen, r.right() - 18.0 * s, cy, ink, fade * lit);
+        let label = if manual { "In use" } else { "Auto pick" };
+        right -= pill_width(pen, label) * lit + 12.0 * s;
+        pill(pen, r.right() - 18.0 * s, cy, label, manual, ink, fade * lit);
     }
     let floor = lx + (r.w * 0.42).max(220.0 * s);
     for text in chips(c, track_len) {
@@ -366,14 +367,19 @@ fn pill_width(pen: &mut Pen, text: &str) -> f32 {
     pen.measure(text, 12.5, 700) + 40.0 * pen.scale
 }
 
-fn in_use(pen: &mut Pen, right: f32, cy: f32, ink: &Ink, alpha: f32) {
+fn pill(pen: &mut Pen, right: f32, cy: f32, label: &str, solid: bool, ink: &Ink, alpha: f32) {
     let s = pen.scale;
-    let w = pill_width(pen, "In use");
+    let w = pill_width(pen, label);
     let r = Rect::new(right - w, cy - 13.0 * s, w, 26.0 * s);
-    pen.panel(r, &Panel { shadow: 6.0 * s, shadow_alpha: 0.22 * alpha, ..ink.gloss(ink.a(0.9 * alpha), r.h / 2.0, s) });
-    let on = ink.on_accent(alpha);
+    let on = if solid {
+        pen.panel(r, &Panel { shadow: 6.0 * s, shadow_alpha: 0.22 * alpha, ..ink.gloss(ink.a(0.9 * alpha), r.h / 2.0, s) });
+        ink.on_accent(alpha)
+    } else {
+        pen.panel(r, &Panel { stroke: ink.a(0.7), ..ink.pane(r.h / 2.0, s, 0.0) }.faded(alpha));
+        ink.a(alpha)
+    };
     pen.icon(Icon::CHECK, r.x + 17.0 * s, cy, 14.0, on);
-    pen.label_mid("In use", r.x + 28.0 * s, cy, 12.5, 700, on);
+    pen.label_mid(label, r.x + 28.0 * s, cy, 12.5, 700, on);
 }
 
 fn loading_pill(pen: &mut Pen, right: f32, cy: f32, wall: f64, ink: &Ink, fade: f32) -> f32 {
