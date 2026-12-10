@@ -39,6 +39,7 @@ pub enum Hit {
     Link(String),
     Drag,
     Modal,
+    Backdrop,
     Close,
     Key(usize, crossterm::event::KeyCode),
     Set(usize, crate::ui::settings::Direct),
@@ -648,6 +649,12 @@ impl Ui {
             }
             if modal > 0.001 {
                 let full = Rect::new(0.0, 0.0, w, h);
+                let k = modal.min(1.0);
+                pen.panel(full, &Panel { glass: 0.7 * k, ..Panel::flat([0.0, 0.0, 0.0, 0.26], 0.0) });
+                pen.chunk();
+                if overlay_open {
+                    self.hits.push((full, Hit::Backdrop));
+                }
                 let mark = pen.layer.mark();
                 let (grow, rise) = if overlay_open { (0.04, 12.0) } else { (0.025, 6.0) };
                 let settle = 1.0 - modal.min(1.0);
