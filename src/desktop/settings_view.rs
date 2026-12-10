@@ -41,9 +41,20 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let dock_down = ui.press("dock", 0, dock);
     pen.panel(dock.scale_about_center(1.0 - 0.06 * dock_down), &ink.button(dock.w / 2.0, s, dock_hot, dock_down).faded(fade));
     let docked = ui.docked;
-    pen.icon(if docked { Icon::UNDOCK } else { Icon::DOCK_RIGHT }, dock.x + dock.w / 2.0, dock.y + dock.h / 2.0, 17.0, ink.t((0.72 + 0.26 * dock_hot) * fade));
+    let bottom = ui.dock_bottom > 0.5;
+    let glyph = match (docked, bottom) {
+        (true, false) => Icon::UNDOCK,
+        (false, false) => Icon::DOCK_RIGHT,
+        (true, true) => Icon::UNDOCK_BOTTOM,
+        (false, true) => Icon::DOCK_BOTTOM,
+    };
+    pen.icon(glyph, dock.x + dock.w / 2.0, dock.y + dock.h / 2.0, 17.0, ink.t((0.72 + 0.26 * dock_hot) * fade));
     ui.hits.push((dock, Hit::Dock));
-    ui.tip(dock, if docked { "Back to the middle" } else { "Snap to the side and preview the lyrics" });
+    ui.tip(dock, match (docked, bottom) {
+        (true, _) => "Back to the middle",
+        (false, false) => "Snap to the side and preview the lyrics",
+        (false, true) => "Snap to the bottom and preview the lyrics",
+    });
     let secs = state.sections(&app.cfg);
     let section = state.section.min(secs.len() - 1);
     let items = state.items(&app.cfg);
