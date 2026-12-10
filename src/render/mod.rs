@@ -29,6 +29,7 @@ pub struct FrameInput<'a> {
     pub follow: &'a Follow,
     pub screen_height: u16,
     pub show_cursor: bool,
+    pub hover: &'a [(f64, f32)],
 }
 
 impl FrameInput<'_> {

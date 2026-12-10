@@ -589,6 +589,11 @@ impl Ui {
             let t = app.song_time(ctx.now);
             let length = app.clock.duration.unwrap_or(0.0);
             let in_header = app.cfg.appearance.show_header;
+            let hover: Vec<(f64, f32)> = if app.cfg.desktop.hover_highlight == HoverHighlight::Colored {
+                self.lyric_hover.iter().map(|(time, k, _)| (*time, *k)).collect()
+            } else {
+                Vec::new()
+            };
             let out = {
                 let input = lyrics::Input {
                     prepared: &prepared,
@@ -607,6 +612,7 @@ impl Ui {
                     text: ink.text,
                     reveal: self.reveal.position as f32,
                     playing: app.clock.is_playing(),
+                    hover: &hover,
                 };
                 self.lyrics.image = frame.lyrics.take();
                 let quad_at = frame.scene.quads.len();

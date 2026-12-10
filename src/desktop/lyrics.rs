@@ -37,6 +37,7 @@ pub struct Input<'a> {
     pub text: Rgb,
     pub reveal: f32,
     pub playing: bool,
+    pub hover: &'a [(f64, f32)],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -149,6 +150,7 @@ impl LyricsView {
             follow: input.follow,
             screen_height: rows,
             show_cursor: input.cfg.controls.enabled,
+            hover: input.hover,
         };
         let out = pixel.render(&frame_input, input.prepared_id, cells, cells, (cw, ch));
         let canvas = &pixel.canvas;
