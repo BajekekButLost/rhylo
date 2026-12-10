@@ -149,6 +149,16 @@ impl Ink {
         }
     }
 
+    pub fn bar_chip(&self, radius: f32, scale: f32, hot: f32, down: f32) -> Panel {
+        Panel {
+            rim: 0.0,
+            sheen: 0.0,
+            cap: 0.0,
+            inset: 0.0,
+            ..self.chip(radius, scale, hot, down)
+        }
+    }
+
     pub fn lens(&self, radius: f32, scale: f32) -> Panel {
         Panel {
             fill: rgba(self.sheer, 0.34),
@@ -502,7 +512,7 @@ impl Ui {
             };
         let guide_w = if app.guide.is_some() { (w * 0.44).clamp(420.0 * s, 600.0 * s).min(w * 0.62) } else { 0.0 };
         let content = Rect::new(guide_w, 0.0, w - guide_w - dock_full * dock_k * (1.0 - below), h - dock_tall * dock_k * below);
-        self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open), motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open), motion::BAR_IN, motion::BAR_OUT, motion::EASE_OUT);
         let status_h = STATUS_H * s * self.status_in;
         let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
 
@@ -792,8 +802,20 @@ impl Ui {
     fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
-        let below = 26.0 * s + 92.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
-        let art = r.w.min(r.h - below).max(120.0 * s);
+        let source = source_line(app);
+        let artists = track.artists.join(", ");
+        let controls = 26.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
+        let below_for = |pen: &mut Pen, w: f32| {
+            let t = pen.clamp_lines(&track.title, 25.0, 700, w, 2).height + 4.0 * s;
+            let a = pen.clamp_lines(&artists, 17.0, 500, w, 2).height + 3.0 * s;
+            controls + t + a + if source.is_empty() { 0.0 } else { 22.0 * s }
+        };
+        let mut below = below_for(pen, r.w.max(260.0 * s));
+        let mut art = r.w.min(r.h - below).max(120.0 * s);
+        if art < r.w {
+            below = below_for(pen, art.max(260.0 * s));
+            art = art.min(r.h - below).max(120.0 * s);
+        }
         let block_h = art + below;
         let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
         let width = art.max(260.0 * s);
@@ -803,18 +825,12 @@ impl Ui {
         let mut y = cover.bottom() + 26.0 * s;
         let text_in = self.track_in(track);
         let mark = pen.layer.mark();
-        let title = pen.shape(&track.title, 25.0, 700, Some(width), TextAlign::Left);
-        let title = if title.lines > 2 {
-            let short = pen.fit(&track.title, 25.0, 700, width * 1.8);
-            pen.shape(&short, 25.0, 700, Some(width), TextAlign::Left)
-        } else {
-            title
-        };
+        let title = pen.clamp_lines(&track.title, 25.0, 700, width, 2);
         pen.shaped(&title, r.x, y, ink.t(0.97));
         y += title.height + 4.0 * s;
-        pen.fitted(&track.artists.join(", "), r.x, y, width, 17.0, 500, ink.t(0.74));
-        y += 24.0 * s;
-        let source = source_line(app);
+        let artists = pen.clamp_lines(&artists, 17.0, 500, width, 2);
+        pen.shaped(&artists, r.x, y, ink.t(0.74));
+        y += artists.height + 3.0 * s;
         if !source.is_empty() {
             pen.fitted(&source, r.x, y + 2.0 * s, width, 13.0, 600, ink.a(0.9));
             y += 22.0 * s;
@@ -856,7 +872,7 @@ impl Ui {
         let s = pen.scale;
         let bar_h = 54.0 * s;
         let shown = !(self.docked && matches!(app.overlay, Overlay::Settings(_)));
-        let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::BAR_IN, motion::BAR_OUT, motion::EASE_OUT);
         if k <= 0.001 {
             return;
         }
@@ -897,7 +913,10 @@ impl Ui {
         pen.panel(bar, &Panel {
             shadow: 4.0 * s,
             shadow_alpha: 0.14,
-            sheen: 0.04,
+            rim: 0.0,
+            sheen: 0.0,
+            cap: 0.0,
+            inset: 0.0,
             ..ink.control(thick / 2.0, s, hot * 0.6, 0.0)
         });
         let frac = self.motion.glide(motion::key("progress-fill", 0), frac * bar.w, self.scrub.is_some()) / bar.w.max(1.0);
@@ -908,11 +927,6 @@ impl Ui {
             pen.clip = [keep[0].max(lit.x - 1.0), keep[1], keep[2].min(cut), keep[3]];
             pen.panel(lit, &Panel::flat([1.0, 1.0, 1.0, 0.68 + 0.22 * hot], lit.h / 2.0));
             pen.clip = keep;
-        }
-        if hot > 0.01 {
-            let k = (10.0 + 10.0 * hot) * s;
-            let knob = Panel { fill: [1.0, 1.0, 1.0, 1.0], ..ink.knob(k / 2.0, s) };
-            pen.panel(Rect::new(bar.x + bar.w * frac - k / 2.0, bar.y + thick / 2.0 - k / 2.0, k, k), &knob.faded(hot));
         }
         let hit = Rect::new(track.x - 8.0 * s, track.y - 12.0 * s, track.w + 16.0 * s, 26.0 * s);
         self.bar = Some(bar);
@@ -1119,7 +1133,7 @@ impl Ui {
         let player_chip = Rect::new(r.x + margin + mark + STATUS_GAP * s + 2.0 * s, cy - pill_h / 2.0, chip_w(pen, &left, true), pill_h);
         let hot = self.hover("status-player", 0, player_chip);
         let down = self.press("status-player", 0, player_chip);
-        pen.panel(player_chip.scale_about_center(1.0 - 0.03 * down), &ink.chip(pill_h / 2.0, s, hot, down).faded(a));
+        pen.panel(player_chip.scale_about_center(1.0 - 0.03 * down), &ink.bar_chip(pill_h / 2.0, s, hot, down).faded(a));
         self.status_content(pen, player_chip, Some(icon), &left, player_color);
         self.hits.push((player_chip, Hit::Action(Action::Players)));
         let mut parts: Vec<(String, Option<Icon>, Option<Action>, Option<&str>)> = Vec::new();
@@ -1153,7 +1167,7 @@ impl Ui {
             let hot = if action.is_some() { self.hover("status", n, chip) } else { 0.0 };
             let down = if action.is_some() { self.press("status", n, chip) } else { 0.0 };
             if action.is_some() {
-                pen.panel(chip.scale_about_center(1.0 - 0.03 * down), &ink.chip(pill_h / 2.0, s, hot, down).faded(a));
+                pen.panel(chip.scale_about_center(1.0 - 0.03 * down), &ink.bar_chip(pill_h / 2.0, s, hot, down).faded(a));
             }
             let alpha = if action.is_some() { 0.74 + 0.24 * hot } else { 0.75 };
             self.status_content(pen, chip, *icon, label, ink.t(alpha * a));
@@ -1213,12 +1227,10 @@ impl Ui {
             let hot = self.hover("status-toggle", j, b);
             let down = self.press("status-toggle", j, b);
             let lit = self.motion.latch(motion::key("status-toggle-on", j), on, motion::FADE, motion::FADE, motion::EASE);
-            let chip = ink.chip(pill_h / 2.0, s, hot, down);
+            let chip = ink.bar_chip(pill_h / 2.0, s, hot, down);
             pen.panel(b.scale_about_center(1.0 - 0.04 * down), &Panel {
                 fill: mix_color(chip.fill, rgba(ink.bright(), 0.42), lit),
                 stroke: ink.rim(chip.stroke[3] + 0.2 * lit),
-                sheen: chip.sheen + 0.06 * lit,
-                cap: chip.cap + 0.04 * lit,
                 ..chip
             }.faded(a));
             let alpha = 0.66 + 0.2 * hot + 0.34 * lit;
@@ -1234,7 +1246,7 @@ impl Ui {
         let s = pen.scale;
         let pill_h = seg.h;
         let cy = seg.y + seg.h / 2.0;
-        pen.panel(seg, &ink.chip(pill_h / 2.0, s, 0.0, 0.0).faded(a));
+        pen.panel(seg, &ink.bar_chip(pill_h / 2.0, s, 0.0, 0.0).faded(a));
         let cur = styles.iter().position(|(_, v, _)| *v == app.cfg.appearance.style).unwrap_or(0);
         let mut sx = seg.x + inset;
         let mut spans = Vec::with_capacity(styles.len());
@@ -1246,7 +1258,8 @@ impl Ui {
         let px = self.motion.glide(motion::key("status-style", 0), cx - seg.x, false);
         let pw = self.motion.glide(motion::key("status-style", 1), cw, false);
         let knob_h = pill_h - inset * 2.0;
-        pen.panel(Rect::new(seg.x + px, seg.y + inset, pw, knob_h), &ink.lens(knob_h / 2.0, s).faded(a));
+        let knob = Panel { rim: 0.0, sheen: 0.0, cap: 0.0, inset: 0.0, ..ink.lens(knob_h / 2.0, s) };
+        pen.panel(Rect::new(seg.x + px, seg.y + inset, pw, knob_h), &knob.faded(a));
         for (j, ((label, _, tip), (x, w))) in styles.iter().zip(spans).enumerate() {
             let b = Rect::new(x, seg.y, w, seg.h);
             let on = j == cur;
