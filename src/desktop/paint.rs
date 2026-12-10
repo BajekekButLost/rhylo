@@ -236,6 +236,24 @@ impl Pen<'_> {
         shaped.width
     }
 
+    pub fn middle_of(&mut self, top: f32, size: f32, weight: u16) -> f32 {
+        let shaped = self.shape("0", size, weight, None, Align::Left);
+        top - shaped.top_for_middle(0.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn figures(&mut self, s: &str, anchor: f32, cy: f32, size: f32, weight: u16, color: Color, right: bool) -> f32 {
+        let slot = "0123456789".chars().map(|d| self.measure(&d.to_string(), size, weight)).fold(0.0f32, f32::max);
+        let widths: Vec<f32> = s.chars().map(|c| if c.is_ascii_digit() { slot } else { self.measure(&c.to_string(), size, weight) }).collect();
+        let total: f32 = widths.iter().sum();
+        let mut x = if right { anchor - total } else { anchor };
+        for (c, w) in s.chars().zip(widths) {
+            self.label_mid_center(&c.to_string(), x + w / 2.0, cy, size, weight, color);
+            x += w;
+        }
+        total
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn fitted_mid(&mut self, s: &str, x: f32, cy: f32, max: f32, size: f32, weight: u16, color: Color) -> f32 {
         let s = self.fit(s, size, weight, max);

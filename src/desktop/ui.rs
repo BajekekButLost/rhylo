@@ -771,6 +771,7 @@ impl Ui {
             sheen: 0.04,
             ..ink.control(thick / 2.0, s, hot * 0.6, 0.0)
         });
+        let frac = self.motion.glide(motion::key("progress-fill", 0), frac * bar.w, self.scrub.is_some()) / bar.w.max(1.0);
         let lit = Rect::new(bar.x, bar.y, bar.w * frac, bar.h).inset(1.0 * s);
         if lit.w > 0.5 {
             pen.panel(lit, &ink.gloss(rgba(ink.bright(), 0.96), lit.h / 2.0, s));
@@ -782,13 +783,15 @@ impl Ui {
         let hit = Rect::new(track.x - 8.0 * s, track.y - 12.0 * s, track.w + 16.0 * s, 26.0 * s);
         self.bar = Some(bar);
         self.hits.push((hit, Hit::Seek));
+        let time = ink.t(0.55 + 0.2 * hot);
         if inline {
             let cy = track.y + track.h / 2.0;
-            pen.label_mid_right(&left, track.x - 14.0 * s, cy, 12.0, 600, ink.t(0.55));
-            pen.label_mid_right(&right, r.right(), cy, 12.0, 600, ink.t(0.55));
+            pen.figures(&left, track.x - 14.0 * s, cy, 12.0, 600, time, true);
+            pen.figures(&right, r.right(), cy, 12.0, 600, time, true);
         } else {
-            pen.label(&left, r.x, track.bottom() + 8.0 * s, 12.0, 600, ink.t(0.55));
-            pen.label_right(&right, r.right(), track.bottom() + 8.0 * s, 12.0, 600, ink.t(0.55));
+            let cy = pen.middle_of(track.bottom() + 8.0 * s, 12.0, 600);
+            pen.figures(&left, r.x, cy, 12.0, 600, time, false);
+            pen.figures(&right, r.right(), cy, 12.0, 600, time, true);
         }
     }
 
@@ -826,14 +829,23 @@ impl Ui {
             };
             pen.panel(b, &panel);
             let color = if main { [0.07, 0.07, 0.09, 0.9] } else { ink.t(0.84 + 0.14 * hot) };
-            let glyph = match action {
-                Action::PlayPause if playing => Icon::PAUSE,
-                Action::PlayPause => Icon::PLAY,
-                Action::Previous => Icon::SKIP_BACK,
-                _ => Icon::SKIP_FORWARD,
-            };
-            let nudge = if glyph == Icon::PLAY { b.w * 0.04 } else { 0.0 };
-            pen.icon(glyph, b.x + b.w / 2.0 + nudge, b.y + b.h / 2.0, b.w * 0.42 / s, color);
+            let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+            match action {
+                Action::PlayPause => {
+                    let p = self.motion.latch(motion::key("transport-playing", 0), playing, motion::FADE, motion::FADE, motion::EASE_OUT);
+                    for (glyph, k, nudge) in [(Icon::PAUSE, p, 0.0), (Icon::PLAY, 1.0 - p, b.w * 0.04)] {
+                        if k <= 0.01 {
+                            continue;
+                        }
+                        let mark = pen.layer.mark();
+                        pen.icon(glyph, cx + nudge, cy, b.w * 0.42 / s, color);
+                        pen.layer.fade(mark, k);
+                        pen.layer.transform(mark, (cx, cy), 0.6 + 0.4 * k, (0.0, 0.0));
+                    }
+                }
+                Action::Previous => pen.icon(Icon::SKIP_BACK, cx, cy, b.w * 0.42 / s, color),
+                _ => pen.icon(Icon::SKIP_FORWARD, cx, cy, b.w * 0.42 / s, color),
+            }
             self.hits.push((hit_box, Hit::Action(action)));
             let tip = match action {
                 Action::PlayPause if playing => "Pause",
