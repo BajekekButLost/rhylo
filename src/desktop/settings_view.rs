@@ -201,7 +201,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     pen.clip = NO_CLIP;
     pen.layer.fade(mark, sec_in.min(page_in));
     let shift = ((1.0 - page_in) * page_dir * 28.0 * s, (1.0 - sec_in) * sec_dir * 16.0 * s);
-    pen.layer.transform(mark, (body.x, body.y), 1.0, shift);
+    pen.layer.slide(mark, shift);
     ui.clip_hits(list_keep, list);
     ui.scroll.indicator(pen, scroll_key, list, list.right() + 8.0 * s, ink, fade);
     false

@@ -273,6 +273,8 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
     let desc_h = pen.shape(&desc, 13.5, 500, Some(f.inner.w), TextAlign::Left).height.max(38.0 * s);
     let area = Rect::new(f.inner.x, y, f.inner.w, f.inner.bottom() - y - desc_h - 44.0 * s);
     let selected = d.selected;
+    let mark = pen.layer.mark();
+    let (view_in, view_dir) = ui.motion.enter(super::motion::key("library-view", 0), matches!(d.view, LibView::Import) as i64, super::motion::OPEN);
     match d.view {
         LibView::Library => {
             let button = Rect::new(area.x, area.y, 230.0 * s, 38.0 * s);
@@ -404,6 +406,8 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
             ui.scroll.indicator(pen, key, list, list.right() + 4.0 * s, ink, f.fade);
         }
     }
+    pen.layer.fade(mark, view_in);
+    pen.layer.slide(mark, ((1.0 - view_in) * view_dir * 28.0 * s, 0.0));
     let desc_rect = Rect::new(f.inner.x, f.inner.bottom() - desc_h - 30.0 * s, f.inner.w, desc_h);
     pen.paragraph(&desc, desc_rect, 13.5, 500, ink.t(0.66 * f.fade), TextAlign::Left);
     let (status, color): (String, Color) = if let Some(b) = &d.busy {
@@ -448,6 +452,8 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
     let off = ui.scroll.offset(key, view);
     let keep = ui.hits.len();
     pen.clip = view.clip();
+    let mark = pen.layer.mark();
+    let (step_in, step_dir) = ui.motion.enter(super::motion::key("guide-step", 0), index as i64, super::motion::OPEN);
     let origin = view.y - off;
     let mut y = origin + 14.0 * s;
     pen.label(g.step.title(), inner.x, y, 24.0, 700, ink.t(0.97));
@@ -547,6 +553,8 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
         ui.scroll.reveal(key, rows_top + selected as f32 * row_h, rows_top + (selected as f32 + 1.0) * row_h, view.h);
     }
     pen.clip = NO_CLIP;
+    pen.layer.fade(mark, step_in);
+    pen.layer.slide(mark, ((1.0 - step_in) * step_dir * 32.0 * s, 0.0));
     ui.clip_hits(keep, view);
     ui.scroll.indicator(pen, key, view, panel.right() - 12.0 * s, ink, 1.0);
     pen.paragraph(&desc, Rect::new(inner.x, inner.bottom() - desc_h - 8.0 * s, inner.w, desc_h), 13.0, 500, ink.t(0.62), TextAlign::Left);

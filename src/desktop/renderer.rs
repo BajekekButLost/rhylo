@@ -122,6 +122,17 @@ impl Layer {
         }
     }
 
+    pub fn slide(&mut self, from: (usize, usize), (dx, dy): (f32, f32)) {
+        for q in self.quads.iter_mut().skip(from.0) {
+            q.rect[0] += dx;
+            q.rect[1] += dy;
+        }
+        for g in self.glyphs.iter_mut().skip(from.1) {
+            g.rect[0] += dx;
+            g.rect[1] += dy;
+        }
+    }
+
     pub fn transform(&mut self, from: (usize, usize), origin: (f32, f32), scale: f32, shift: (f32, f32)) {
         if scale == 1.0 && shift == (0.0, 0.0) {
             return;
