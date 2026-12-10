@@ -12,7 +12,7 @@ use super::scroll::Scrolls;
 use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
-use crate::config::{SongSide, VisualStyle, WindowLayout};
+use crate::config::{SongSide, ToastPosition, VisualStyle, WindowLayout};
 use crate::player::Status;
 use crate::ui::draw::{Target, album_line, fmt_time, source_line};
 use crate::ui::keys::Action;
@@ -262,6 +262,7 @@ pub struct Ui {
     pub hover: Option<Hit>,
     pub cursor: Option<(f32, f32)>,
     toast_text: String,
+    avoid: Vec<Rect>,
     pub motion: Motion,
     pub pressed: Option<(f32, f32)>,
     pub dragging: Option<(usize, Rect)>,
@@ -295,6 +296,7 @@ impl Default for Ui {
             hover: None,
             cursor: None,
             toast_text: String::new(),
+            avoid: Vec::new(),
             motion: Motion::default(),
             pressed: None,
             dragging: None,
@@ -427,6 +429,7 @@ impl Ui {
 
     pub fn build(&mut self, app: &mut App, text: &mut Text, frame: &mut Frame, ctx: &Ctx) -> Built {
         self.hits.clear();
+        self.avoid.clear();
         self.fields.clear();
         self.tips.clear();
         self.cursor = ctx.cursor;
@@ -758,6 +761,7 @@ impl Ui {
     fn draw_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
+        self.avoid.push(r);
         let art = r.h.min(84.0 * s);
         let cover = Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art);
         self.cover(pen, app, cover, ink);
@@ -789,6 +793,7 @@ impl Ui {
     }
 
     fn progress(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx, inline: bool) {
+        self.avoid.push(r);
         let s = pen.scale;
         let len = app.track.as_ref().and_then(|t| t.length).unwrap_or(0.0);
         let pos = self.scrub.map(|f| f * len).unwrap_or_else(|| app.position(ctx.now));
@@ -841,6 +846,7 @@ impl Ui {
     }
 
     fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, compact: bool) {
+        self.avoid.push(r);
         let s = pen.scale;
         let playing = app.snapshot.as_ref().is_some_and(|x| x.status == Status::Playing);
         let big = if compact { 44.0 * s } else { 58.0 * s };
@@ -1160,19 +1166,45 @@ impl Ui {
         if k <= 0.0 {
             return false;
         }
-        let max_w = (r.w - 80.0 * s).min(680.0 * s);
+        let place = app.cfg.desktop.toast_position;
+        let corner = !matches!(place, ToastPosition::Top | ToastPosition::Bottom);
+        let max_w = (r.w - 80.0 * s).min(if corner { 420.0 } else { 680.0 } * s);
         let pad = 22.0 * s;
         let natural = pen.measure(&self.toast_text, 14.5, 600).ceil() + 2.0;
         let tw = natural.min(max_w - pad * 2.0);
         let shaped = pen.shape(&self.toast_text, 14.5, 600, Some(tw), TextAlign::Center);
-        let box_w = tw + pad * 2.0;
-        let box_h = shaped.height + 22.0 * s;
-        let x = r.x + (r.w - box_w) / 2.0;
-        let y = r.bottom() - box_h - 22.0 * s + (1.0 - k.min(1.0)) * 18.0 * s;
+        let fresh = app.toast.is_some() && k < 0.25;
+        let box_w = self.motion.glide(motion::key("toast-w", 0), tw + pad * 2.0, fresh);
+        let box_h = self.motion.glide(motion::key("toast-h", 0), shaped.height + 22.0 * s, fresh);
+        let (x, y) = self.toast_spot(r, place, box_w, box_h, s);
+        let x = self.motion.glide(motion::key("toast-x", 0), x, fresh);
+        let y = self.motion.glide(motion::key("toast-y", 0), y, fresh);
         let alpha = k.min(1.0);
+        let away = (1.0 - alpha) * 18.0 * s * if place.top() { -1.0 } else { 1.0 };
         let radius = if shaped.lines > 1 { 18.0 * s } else { box_h / 2.0 };
-        pen.panel(Rect::new(x, y, box_w, box_h), &ink.panel(radius, s).faded(alpha));
-        pen.shaped(&shaped, x + pad, y + 11.0 * s, ink.t(0.95 * alpha));
+        let mark = pen.layer.mark();
+        let b = Rect::new(x, y, box_w, box_h);
+        pen.panel(b, &ink.panel(radius.min(box_h / 2.0), s).faded(alpha));
+        pen.shaped(&shaped, x + (box_w - tw) / 2.0, y + (box_h - shaped.height) / 2.0, ink.t(0.95 * alpha));
+        pen.layer.transform(mark, (b.x + b.w / 2.0, b.y + b.h / 2.0), 0.96 + 0.04 * alpha, (0.0, away));
         false
+    }
+
+    fn toast_spot(&self, r: Rect, place: ToastPosition, w: f32, h: f32, s: f32) -> (f32, f32) {
+        let margin = 22.0 * s;
+        let gap = 12.0 * s;
+        let x = match place {
+            ToastPosition::TopLeft | ToastPosition::BottomLeft => r.x + margin,
+            ToastPosition::TopRight | ToastPosition::BottomRight => r.right() - margin - w,
+            _ => r.x + (r.w - w) / 2.0,
+        };
+        let top = place.top();
+        let mut y = if top { r.y + margin } else { r.bottom() - margin - h };
+        for _ in 0..8 {
+            let probe = Rect::new(x - gap, y - gap, w + gap * 2.0, h + gap * 2.0);
+            let Some(hit) = self.avoid.iter().find(|a| probe.intersect(a).is_some_and(|i| i.w > 0.5 && i.h > 0.5)) else { break };
+            y = if top { hit.bottom() + gap } else { hit.y - gap - h };
+        }
+        (x, y.clamp(r.y + gap, (r.bottom() - gap - h).max(r.y + gap)))
     }
 }

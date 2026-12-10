@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
     Alignment, Background, ClickSeek, Config, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEY_ENV, Scenery, ScrollAnimation,
-    SongSide, SyllableSpacing, VisualStyle, WindowLayout,
+    SongSide, SyllableSpacing, ToastPosition, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
@@ -518,6 +518,16 @@ fn desktop_sections() -> Vec<Section> {
                         options: &["Left", "Right"],
                         get: |c| (c.desktop.song_side == SongSide::Right) as usize,
                         set: |c, i| c.desktop.song_side = if i == 1 { SongSide::Right } else { SongSide::Left },
+                    },
+                ),
+                setting(
+                    "desktop.toastPosition",
+                    "Notification position",
+                    "Where short messages such as \"Copied\" or sync changes appear. They move aside so they never cover the controls.",
+                    Kind::Choice {
+                        options: &["Top", "Bottom", "Top left", "Top right", "Bottom left", "Bottom right"],
+                        get: |c| ToastPosition::ALL.iter().position(|p| *p == c.desktop.toast_position).unwrap_or(1),
+                        set: |c, i| c.desktop.toast_position = ToastPosition::ALL[i.min(5)],
                     },
                 ),
                 setting(

@@ -49,6 +49,25 @@ pub enum SongSide {
     Right,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToastPosition {
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl ToastPosition {
+    pub const ALL: [ToastPosition; 6] = [Self::Top, Self::Bottom, Self::TopLeft, Self::TopRight, Self::BottomLeft, Self::BottomRight];
+
+    pub fn top(self) -> bool {
+        matches!(self, Self::Top | Self::TopLeft | Self::TopRight)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DesktopConfig {
@@ -66,6 +85,7 @@ pub struct DesktopConfig {
     pub depth_blur: bool,
     pub layout: WindowLayout,
     pub song_side: SongSide,
+    pub toast_position: ToastPosition,
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
     pub max_fps: u32,
@@ -90,6 +110,7 @@ impl Default for DesktopConfig {
             depth_blur: true,
             layout: WindowLayout::Auto,
             song_side: SongSide::Left,
+            toast_position: ToastPosition::Bottom,
             start_fullscreen: false,
             hide_cursor: true,
             max_fps: 0,
