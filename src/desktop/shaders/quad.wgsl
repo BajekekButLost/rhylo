@@ -149,7 +149,12 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let contact = 1.0 - smoothstep(-1.0, max(soft * 0.16, 1.5), dc);
     let shadow_alpha = o.shade.w * clamp(ambient * 0.8 + contact * 0.45, 0.0, 1.0) * (1.0 - inside) * step(0.001, o.shape.z);
     let shadow = vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
-    let clip_in = step(o.clip.x, o.screen.x) * step(o.clip.y, o.screen.y) * step(o.screen.x, o.clip.z) * step(o.screen.y, o.clip.w);
+    var clip_in = step(o.clip.x, o.screen.x) * step(o.clip.y, o.screen.y) * step(o.screen.x, o.clip.z) * step(o.screen.y, o.clip.w);
+    if o.extra.x > 1.5 && o.extra.z > 0.0 {
+        let top = smoothstep(o.clip.y, o.clip.y + o.extra.z, o.screen.y);
+        let bottom = 1.0 - smoothstep(o.clip.w - o.extra.z, o.clip.w, o.screen.y);
+        clip_in = clip_in * top * bottom;
+    }
     let filled = body * inside;
     let out = edge + filled * (1.0 - edge.a);
     return (out + shadow * (1.0 - out.a)) * clip_in;

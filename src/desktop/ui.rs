@@ -560,7 +560,7 @@ impl Ui {
                         stroke: [0.0; 4],
                         shade: [0.0; 4],
                         clip,
-                        extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in), 0.0, 0.0],
+                        extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in), (lyrics_area.h * 0.14).min(110.0 * s), 0.0],
                         mat: [0.0; 4],
                     });
                 }
