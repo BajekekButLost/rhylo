@@ -60,6 +60,11 @@ impl Rect {
         Rect::new(self.x + (self.w - w) / 2.0, self.y + (self.h - h) / 2.0, w, h)
     }
 
+    pub fn lerp(&self, o: &Rect, t: f32) -> Rect {
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        Rect::new(m(self.x, o.x), m(self.y, o.y), m(self.w, o.w), m(self.h, o.h))
+    }
+
     pub fn intersect(&self, o: &Rect) -> Option<Rect> {
         let x = self.x.max(o.x);
         let y = self.y.max(o.y);
@@ -194,14 +199,16 @@ impl Pen<'_> {
         });
     }
 
-    pub fn floating_picture(&mut self, r: Rect, radius: f32, alpha: f32, slot: u32, lift: f32) {
-        let soft = r.w * 0.15 * lift;
+    pub fn floating_picture(&mut self, r: Rect, radius: f32, alpha: f32, slot: u32, lift: f32, float: f32) {
+        let m = |a: f32, b: f32| a + (b - a) * float.clamp(0.0, 1.0);
+        let flat = 34.0 * self.scale * lift;
+        let soft = m(flat, r.w * 0.15 * lift);
         self.layer.quads.push(Quad {
             rect: [r.x, r.y, r.w, r.h],
             shape: [radius, 0.0, soft, 0.0],
             fill: [0.0; 4],
             stroke: [0.0; 4],
-            shade: [1.0, -r.w * 0.045, r.w * 0.055 * lift, 0.66 * alpha],
+            shade: [m(0.0, 1.0), m(0.0, -r.w * 0.045), m(flat * 0.18, r.w * 0.055 * lift), m(0.24, 0.66) * alpha],
             clip: self.clip,
             extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 0.0],
             mat: [0.0; 4],
