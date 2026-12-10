@@ -349,7 +349,7 @@ impl Ui {
             }
             _ => false,
         };
-        let k = self.motion.toward(motion::key("tooltip", 0), show, 0.14, 0.1, motion::EASE_OUT);
+        let k = self.motion.toward(motion::key("tooltip", 0), show, motion::POP_IN, motion::POP_OUT, motion::EASE_OUT);
         let Some((text, r)) = self.tip_shown.clone() else { return waiting };
         if k <= 0.0 {
             if !show {
@@ -403,7 +403,7 @@ impl Ui {
 
         self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
         self.scroll.begin(ctx.dt);
-        self.focus = self.motion.toward(motion::key("focus-visible", 0), self.keyboard, 0.12, 0.2, motion::EASE);
+        self.focus = self.motion.toward(motion::key("focus-visible", 0), self.keyboard, motion::HOVER_IN, motion::HOVER_OUT, motion::EASE);
         let overlay_open = !matches!(app.overlay, Overlay::None);
         let modal = self.motion.toward(motion::key("modal", 0), overlay_open, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         if !overlay_open && modal <= 0.0 {
@@ -429,7 +429,7 @@ impl Ui {
             }
         }
         self.reveal.set_goal(if ready { 1.0 } else { 0.0 });
-        self.reveal.step(ctx.dt);
+        self.reveal.step(ctx.dt * motion::pace(app.cfg.desktop.animation_speed) as f64);
         animating |= !self.reveal.is_settled();
 
         let header = app.cfg.appearance.show_header && app.track.is_some();
@@ -948,7 +948,7 @@ impl Ui {
             let b = Rect::new(x, cy - pill_h / 2.0, pill_h, pill_h);
             let hot = self.hover("status-toggle", j, b);
             let down = self.press("status-toggle", j, b);
-            let lit = self.motion.latch(motion::key("status-toggle-on", j), on, 0.18, 0.18, motion::EASE);
+            let lit = self.motion.latch(motion::key("status-toggle-on", j), on, motion::FADE, motion::FADE, motion::EASE);
             let chip = ink.chip(pill_h / 2.0, s, hot, down);
             pen.panel(b.scale_about_center(1.0 - 0.04 * down), &Panel {
                 fill: mix_color(chip.fill, rgba(ink.bright(), 0.42), lit),
@@ -987,7 +987,7 @@ impl Ui {
         if let Some((msg, _)) = &app.toast {
             self.toast_text = msg.clone();
         }
-        let k = self.motion.toward(motion::key("toast", 0), app.toast.is_some(), 0.4, 0.2, motion::EASE_OUT);
+        let k = self.motion.toward(motion::key("toast", 0), app.toast.is_some(), motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         if k <= 0.0 {
             return false;
         }

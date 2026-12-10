@@ -178,7 +178,7 @@ type Fade = Option<(Vec<u8>, u32, u32, f32)>;
 fn blend_fade(fade: &mut Fade, image: &mut Option<Image>, input: &Input) -> bool {
     let Some((old, w, h, t)) = fade.as_mut() else { return false };
     let Some(img) = image.as_mut() else { return false };
-    let speed = input.cfg.desktop.animation_speed.clamp(0.25, 4.0);
+    let speed = super::motion::pace(input.cfg.desktop.animation_speed);
     *t = (*t + input.dt as f32 * speed / STYLE_FADE).min(1.0);
     if *w != img.width || *h != img.height || old.len() != img.pixels.len() || *t >= 1.0 {
         *fade = None;

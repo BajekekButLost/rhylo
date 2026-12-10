@@ -96,7 +96,7 @@ fn buttons_w(pen: &mut Pen, e: &Entry) -> f32 {
 
 pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
     let open = ui.menu.as_ref().is_some_and(|m| m.open);
-    let k = ui.motion.toward(motion::key("context-menu", 0), open, 0.14, 0.1, EASE_OUT);
+    let k = ui.motion.toward(motion::key("context-menu", 0), open, motion::POP_IN, motion::POP_OUT, EASE_OUT);
     let Some(menu) = ui.menu.take() else { return false };
     if k <= 0.0 && !open {
         return false;

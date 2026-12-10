@@ -3,14 +3,17 @@ use std::hash::{Hash, Hasher};
 
 use crate::anim::Spring;
 
-pub const HOVER_IN: f32 = 0.15;
-pub const HOVER_OUT: f32 = 0.12;
-pub const PRESS_IN: f32 = 0.09;
-pub const PRESS_OUT: f32 = 0.16;
+pub const HOVER_IN: f32 = 0.12;
+pub const HOVER_OUT: f32 = 0.16;
+pub const PRESS_IN: f32 = 0.06;
+pub const PRESS_OUT: f32 = 0.18;
+pub const FADE: f32 = 0.18;
+pub const POP_IN: f32 = 0.15;
+pub const POP_OUT: f32 = 0.1;
+pub const OPEN: f32 = 0.22;
+pub const CLOSE: f32 = 0.15;
 const GLIDE_HZ: f64 = 4.5;
 const GLIDE_REST: f64 = 0.05;
-pub const OPEN: f32 = 0.26;
-pub const CLOSE: f32 = 0.17;
 const PRESS_SALT: u64 = 0x9e37_79b9_7f4a_7c15;
 
 #[derive(Clone, Copy)]
@@ -60,6 +63,10 @@ impl Bezier {
     }
 }
 
+pub fn pace(speed: f32) -> f32 {
+    speed.clamp(0.25, 4.0)
+}
+
 pub fn key(tag: &str, index: usize) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     tag.hash(&mut h);
@@ -94,7 +101,7 @@ impl Motion {
     pub fn begin(&mut self, dt: f64, speed: f32) {
         self.frame += 1;
         self.dt = (dt as f32).clamp(0.0, 0.1);
-        self.speed = speed.clamp(0.25, 4.0);
+        self.speed = pace(speed);
         self.busy = false;
         let frame = self.frame;
         self.toggles.retain(|_, v| v.seen + 2 >= frame);

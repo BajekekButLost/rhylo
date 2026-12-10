@@ -128,7 +128,7 @@ impl Scenery {
             self.flow = want;
         }
         self.time += dt.min(MAX_STEP) * self.flow * cfg.scenery_motion.clamp(0.0, 3.0) as f64;
-        self.blend = (self.blend + dt / FADE_SECS).min(1.0);
+        self.blend = (self.blend + dt * super::motion::pace(cfg.animation_speed) as f64 / FADE_SECS).min(1.0);
         self.flow > 0.0 || self.blend < 1.0
     }
 
