@@ -515,6 +515,10 @@ impl Shell {
                     self.ui.docked = !self.ui.docked;
                     self.app().dirty = true;
                 }
+                Some(Hit::NavCollapse) => {
+                    self.ui.nav_choice = Some(!self.ui.nav_collapsed);
+                    self.app().dirty = true;
+                }
                 Some(Hit::Backdrop) if self.ui.docked && matches!(self.app().overlay, Overlay::Settings(_)) => {}
                 Some(Hit::Key(row, code)) => self.app().settings_key(row, code),
                 Some(Hit::RowKey(row, code)) => self.app().overlay_key(row, code),

@@ -11,6 +11,8 @@ use crate::ui::draw::{self, Target};
 use crate::ui::settings::{self, Direct, Item, Kind, SettingsAction};
 
 const SIDEBAR: f32 = 212.0;
+const RAIL: f32 = 48.0;
+const COLLAPSE_BELOW: f32 = 720.0;
 const NAV_ROW: f32 = 38.0;
 const CONTROL_W: f32 = 300.0;
 const HERO: f32 = 172.0;
@@ -41,7 +43,17 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let items = state.items(&app.cfg);
     let selected = state.item.min(items.len().saturating_sub(1));
 
-    let nav = Rect::new(f.inner.x - 10.0 * s, f.inner.y, SIDEBAR * s, f.inner.h);
+    let narrow = f.inner.w < COLLAPSE_BELOW * s;
+    if ui.nav_narrow != Some(narrow) {
+        ui.nav_narrow = Some(narrow);
+        ui.nav_choice = None;
+    }
+    let collapsed = ui.nav_choice.unwrap_or(narrow);
+    ui.nav_collapsed = collapsed;
+    let fold = ui.motion.latch(motion::key("settings-nav-fold", 0), collapsed, motion::OPEN, motion::CLOSE, EASE_OUT);
+    let label_alpha = (1.0 - fold * 1.6).clamp(0.0, 1.0);
+    let nav_w = motion_mix(SIDEBAR, RAIL, fold) * s;
+    let nav = Rect::new(f.inner.x - 10.0 * s, f.inner.y, nav_w, f.inner.h - NAV_ROW * s - 12.0 * s);
     let nav_key = motion::key("settings-nav", 0);
     let nav_total = secs.len() as f32 * NAV_ROW * s;
     if ui.keyboard {
@@ -52,7 +64,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     pen.clip = nav.clip();
     pen.edge = ui.scroll.edges(nav_key, 28.0 * s);
     let mut hots = Vec::with_capacity(secs.len());
-    for i in 0..secs.len() {
+    for (i, sec) in secs.iter().enumerate() {
         let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
         let hot = ui.hover("nav", i, r);
         let down = ui.press("nav", i, r);
@@ -61,6 +73,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         }
         hots.push(hot);
         ui.hits.push((r, Hit::Target(Target::Section(i))));
+        if collapsed {
+            ui.tip(r, sec.title);
+        }
     }
     let pill_y = ui.motion.glide(motion::key("nav-pill", 0), section as f32 * NAV_ROW * s, false);
     let pill = Rect::new(nav.x, nav.y - nav_off + pill_y, nav.w, (NAV_ROW - 4.0) * s);
@@ -73,12 +88,16 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let hot = hots[i];
         let color = ink.t((0.62 + 0.18 * hot * (1.0 - lit) + 0.38 * lit) * fade);
         pen.icon(Icon::section(sec.title), r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, mix_color(color, ink.a(fade), lit));
-        pen.label_mid(sec.title, r.x + 44.0 * s, r.y + r.h / 2.0, 14.0, if on { 600 } else { 500 }, color);
+        if label_alpha > 0.0 {
+            let [cr, cg, cb, ca] = color;
+            pen.label_mid(sec.title, r.x + 44.0 * s, r.y + r.h / 2.0, 14.0, if on { 600 } else { 500 }, [cr, cg, cb, ca * label_alpha]);
+        }
     }
     pen.clip = NO_CLIP;
     pen.edge = [0.0; 2];
     ui.clip_hits(nav_keep, nav);
     ui.scroll.indicator(pen, nav_key, nav, nav.right() + 5.0 * s, ink, fade);
+    fold_button(ui, pen, Rect::new(nav.x, f.inner.bottom() - (NAV_ROW - 4.0) * s, nav.w, (NAV_ROW - 4.0) * s), collapsed, label_alpha, ink, fade);
     pen.fill(Rect::new(nav.right() + 14.0 * s, f.inner.y, s.max(1.0), f.inner.h - 30.0 * s), ink.t(0.08 * fade), 0.0);
 
     let body = Rect::new(nav.right() + 36.0 * s, f.inner.y, f.inner.right() - nav.right() - 36.0 * s, f.inner.h);
@@ -390,6 +409,24 @@ fn is_default(cfg: &crate::config::Config, d: &crate::config::Config, kind: &Kin
         Kind::Text { get, .. } => get(cfg) == get(d),
         _ => true,
     }
+}
+
+fn fold_button(ui: &mut Ui, pen: &mut Pen, r: Rect, collapsed: bool, label_alpha: f32, ink: &Ink, fade: f32) {
+    let s = pen.scale;
+    let hot = ui.hover("nav-fold", 0, r);
+    let down = ui.press("nav-fold", 0, r);
+    if hot > 0.0 {
+        pen.panel(r.scale_about_center(1.0 - 0.02 * down), &ink.pane(12.0 * s, s, 0.0).faded(hot * fade));
+    }
+    let color = ink.t((0.5 + 0.4 * hot) * fade);
+    pen.icon(if collapsed { Icon::EXPAND } else { Icon::COLLAPSE }, r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, color);
+    if label_alpha > 0.0 {
+        pen.clip = r.clip();
+        pen.label_mid("Collapse", r.x + 44.0 * s, r.y + r.h / 2.0, 14.0, 500, ink.t((0.5 + 0.4 * hot) * fade * label_alpha));
+        pen.clip = NO_CLIP;
+    }
+    ui.hits.push((r, Hit::NavCollapse));
+    ui.tip(r, if collapsed { "Expand the sidebar" } else { "Collapse the sidebar" });
 }
 
 fn motion_mix(a: f32, b: f32, t: f32) -> f32 {
