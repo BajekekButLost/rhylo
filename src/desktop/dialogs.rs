@@ -54,10 +54,12 @@ struct RowLook<'a> {
 fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, hit: Hit) {
     let s = pen.scale;
     let fade = look.fade;
-    let hot = ui.hover(&format!("{hit:?}"), 0, r);
+    let tag = format!("{hit:?}");
+    let hot = ui.hover(&tag, 0, r);
+    let down = ui.press(&tag, 0, r);
     let focus = if look.selected { ui.focus } else { 0.0 };
     if hot > 0.0 {
-        pen.panel(r, &ink.pane(12.0 * s, s, 0.0).faded(hot * (1.0 - focus) * fade));
+        pen.panel(r.scale_about_center(1.0 - 0.012 * down), &Panel { inset: 0.5 * down, ..ink.pane(12.0 * s, s, 0.0) }.faded(hot * (1.0 - focus) * fade));
     }
     if focus > 0.0 {
         pen.panel(r, &ink.tinted(12.0 * s, s, 0.0).faded(focus * fade));
@@ -324,8 +326,10 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     }
                     let is_sel = selected == i + 1 && ui.keyboard;
                     let hot = ui.hover("card", i, card);
+                    let down = ui.press("card", i, card);
                     let look = if is_sel { Panel { stroke: ink.a(0.7), rim: 0.0, ..ink.tinted(16.0 * s, s, 0.0) } } else { ink.pane(16.0 * s, s, hot) };
-                    pen.panel(card, &look.faded(f.fade));
+                    let look = Panel { shadow: (10.0 * hot - 6.0 * down).max(0.0) * s, shadow_alpha: 0.18, inset: 0.4 * down, ..look };
+                    pen.panel(card.scale_about_center(1.0 - 0.015 * down), &look.faded(f.fade));
                     let pad = 14.0 * s;
                     let shown = showing.as_deref() == Some(e.id.as_str());
                     let confirming = d.confirm_remove.as_deref() == Some(e.id.as_str());
@@ -333,8 +337,9 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     let reveal = if confirming { 1.0 } else { hot };
                     if reveal > 0.01 {
                         let own = ui.hover("bin", i, bin);
-                        let look = if confirming { Panel { fill: ink.a(0.3 + 0.2 * own), ..ink.tinted(bin.w / 2.0, s, own) } } else { ink.button(bin.w / 2.0, s, 1.0, 0.0).faded(own) };
-                        pen.panel(bin, &look.faded(f.fade));
+                        let pressed = ui.press("bin", i, bin);
+                        let look = if confirming { Panel { fill: ink.a(0.3 + 0.2 * own), ..ink.tinted(bin.w / 2.0, s, own) } } else { ink.button(bin.w / 2.0, s, 1.0, pressed).faded(own) };
+                        pen.panel(bin.scale_about_center(1.0 - 0.06 * pressed), &look.faded(f.fade * reveal));
                         let color = if confirming { ink.t(f.fade) } else { ink.t((0.45 + 0.5 * own) * reveal * f.fade) };
                         pen.icon(Icon::TRASH, bin.x + bin.w / 2.0, bin.y + bin.h / 2.0, 15.0, color);
                     } else if shown {
@@ -535,8 +540,9 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
                 let b = Rect::new(x - 26.0 * s, cy - 13.0 * s, 26.0 * s, 26.0 * s);
                 x = b.x - 2.0 * s;
                 let hot = ui.hover("guide-reorder", i * 2 + j, b);
+                let down = ui.press("guide-reorder", i * 2 + j, b);
                 if usable && hot > 0.0 {
-                    pen.panel(b, &ink.button(b.w / 2.0, s, 1.0, 0.0).faded(hot));
+                    pen.panel(b.scale_about_center(1.0 - 0.08 * down), &ink.button(b.w / 2.0, s, 1.0, down).faded(hot));
                 }
                 pen.icon(icon, b.x + b.w / 2.0, cy, 15.0, ink.t(if usable { 0.45 + 0.5 * hot } else { 0.15 }));
                 if usable {

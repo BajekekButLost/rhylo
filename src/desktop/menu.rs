@@ -131,8 +131,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
                 let mid = r.y + r.h / 2.0;
                 if e.buttons.is_empty() {
                     let hot = if open { ui.hover("menu-item", i, r) } else { 0.0 };
+                    let down = if open { ui.press("menu-item", i, r) } else { 0.0 };
                     if hot > 0.0 {
-                        pen.panel(r, &Panel { fill: ink.a(0.3), ..ink.tinted(8.0 * s, s, 1.0) }.faded(hot * fade));
+                        pen.panel(r.scale_about_center(1.0 - 0.015 * down), &Panel { fill: ink.a(0.3 + 0.1 * down), ..ink.tinted(8.0 * s, s, 1.0) }.faded(hot * fade));
                     }
                     pen.label_mid(&e.label, r.x + 10.0 * s, mid, 13.5, 500, ink.t((0.86 + 0.14 * hot) * fade));
                     if open {

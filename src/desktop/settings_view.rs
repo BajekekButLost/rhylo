@@ -153,7 +153,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let hot = ui.hover("set-row", i, visible);
         let dim = if i == selected { 1.0 - ui.focus } else { 1.0 };
         if hot > 0.0 && dim > 0.0 && !matches!(it.kind, Kind::Info) {
-            pen.panel(Rect::new(r.x + 4.0 * s, r.y + 4.0 * s, r.w - 8.0 * s, r.h - 8.0 * s), &ink.pane(14.0 * s, s, 0.0).faded(hot * dim * fade));
+            let down = ui.press("set-row", i, visible);
+            let pane = Rect::new(r.x + 4.0 * s, r.y + 4.0 * s, r.w - 8.0 * s, r.h - 8.0 * s).scale_about_center(1.0 - 0.006 * down);
+            pen.panel(pane, &Panel { inset: 0.35 * down, ..ink.pane(14.0 * s, s, 0.0) }.faded(hot * dim * fade));
         }
         let row_hit = match &it.kind {
             Kind::Toggle { .. } | Kind::Text { .. } | Kind::Action(_) | Kind::Provider(_) | Kind::Preset { .. } => Hit::Key(i, KeyCode::Enter),
@@ -189,8 +191,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
             if show > 0.01 {
                 let b = Rect::new(left - 12.0 * s - 28.0 * s, r.y + r.h / 2.0 - 14.0 * s, 28.0 * s, 28.0 * s);
                 let own = ui.hover("reset", i, b);
+                let down = ui.press("reset", i, b);
                 if own > 0.0 {
-                    pen.panel(b, &ink.button(b.w / 2.0, s, 1.0, 0.0).faded(own * fade));
+                    pen.panel(b.scale_about_center(1.0 - 0.08 * down), &ink.button(b.w / 2.0, s, 1.0, down).faded(own * fade));
                 }
                 pen.icon(Icon::RESET, b.x + b.w / 2.0, b.y + b.h / 2.0, 15.0, ink.t((0.35 + 0.55 * own) * show * fade));
                 ui.hits.push((b, Hit::Key(i, KeyCode::Char('r'))));
@@ -313,8 +316,9 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
                 let b = Rect::new(x - 28.0 * s, cy - 14.0 * s, 28.0 * s, 28.0 * s);
                 x = b.x - 2.0 * s;
                 let hot = ui.hover("reorder", i * 2 + j, b);
+                let down = ui.press("reorder", i * 2 + j, b);
                 if usable && hot > 0.0 {
-                    pen.panel(b, &ink.button(b.w / 2.0, s, 1.0, 0.0).faded(hot * alpha));
+                    pen.panel(b.scale_about_center(1.0 - 0.08 * down), &ink.button(b.w / 2.0, s, 1.0, down).faded(hot * alpha));
                 }
                 let a = if usable { 0.45 + 0.5 * hot } else { 0.15 };
                 pen.icon(icon, b.x + b.w / 2.0, cy, 16.0, ink.t(a * alpha));
@@ -429,9 +433,10 @@ fn stepper(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, value: &str, row: usi
     let right = Rect::new(r.right() - 32.0 * s, r.y, 32.0 * s, r.h);
     for (j, (b, icon, target)) in [(left, Icon::CHEVRON_LEFT, prev), (right, Icon::CHEVRON_RIGHT, next)].into_iter().enumerate() {
         let hot = ui.hover("stepper", row * 2 + j, b);
+        let down = ui.press("stepper", row * 2 + j, b);
         if hot > 0.0 {
-            let b = b.inset(3.0 * s);
-            pen.panel(b, &ink.button(b.h / 2.0, s, 1.0, 0.0).faded(hot * alpha));
+            let b = b.inset(3.0 * s).scale_about_center(1.0 - 0.08 * down);
+            pen.panel(b, &ink.button(b.h / 2.0, s, 1.0, down).faded(hot * alpha));
         }
         pen.icon(icon, b.x + b.w / 2.0, cy, 16.0, ink.a(alpha));
         ui.hits.push((b, Hit::Set(row, Direct::Choose(target))));
