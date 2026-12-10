@@ -493,7 +493,7 @@ fn desktop_sections() -> Vec<Section> {
                 setting(
                     "desktop.layout",
                     "Layout",
-                    "Auto puts the cover beside the lyrics in wide windows and above them in narrow ones. Side by side and stacked keep one layout.",
+                    "Auto puts the song beside the lyrics in windows wider than 1080 pixels and above them in narrower ones. Side by side and stacked keep one layout.",
                     Kind::Choice {
                         options: &["auto", "side by side", "stacked"],
                         get: |c| match c.desktop.layout {

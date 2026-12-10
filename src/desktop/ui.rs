@@ -448,7 +448,7 @@ impl Ui {
         let side = match app.cfg.desktop.layout {
             WindowLayout::Side => w > 620.0 * s,
             WindowLayout::Stacked => false,
-            WindowLayout::Auto => w >= 900.0 * s && w > h * 1.05,
+            WindowLayout::Auto => w > 1080.0 * s,
         };
         let guide_w = if app.guide.is_some() { (w * 0.36).clamp(340.0 * s, 460.0 * s) } else { 0.0 };
         let content = Rect::new(guide_w, 0.0, w - guide_w, h);
