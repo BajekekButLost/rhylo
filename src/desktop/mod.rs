@@ -788,6 +788,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.ui.hover = hover;
                     self.app().dirty = true;
                 }
+                if self.ui.corner.is_some() {
+                    self.app().dirty = true;
+                }
                 if self.cursor_hidden {
                     if let Some(w) = self.window.as_ref() {
                         w.set_cursor_visible(true);
