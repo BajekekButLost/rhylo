@@ -42,8 +42,8 @@ impl Icon {
     pub const MINIMIZE: Icon = Icon('\u{e11a}');
     pub const STOP: Icon = Icon('\u{e167}');
     pub const RADAR: Icon = Icon('\u{e497}');
-    pub const DOCK_LEFT: Icon = Icon('\u{e21c}');
-    pub const UNDOCK: Icon = Icon('\u{e21d}');
+    pub const DOCK_RIGHT: Icon = Icon('\u{e432}');
+    pub const UNDOCK: Icon = Icon('\u{e434}');
     pub const COLLAPSE: Icon = Icon('\u{e072}');
     pub const EXPAND: Icon = Icon('\u{e073}');
 

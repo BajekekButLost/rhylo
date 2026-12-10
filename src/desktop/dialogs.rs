@@ -13,9 +13,15 @@ pub fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: 
     let s = pen.scale;
     let w = w.min(full.w - 32.0 * s);
     let h = h.min(full.h - 32.0 * s);
+    framed(ui, pen, full.centered(w, h), title, ink, open, 1.0)
+}
+
+pub fn framed(ui: &mut Ui, pen: &mut Pen, r: Rect, title: &str, ink: &Ink, open: f32, card: f32) -> Frame {
+    let s = pen.scale;
     let fade = open.clamp(0.0, 1.0);
-    let r = full.centered(w, h);
-    pen.panel(r, &ink.panel(24.0 * s, s).faded(fade));
+    if card > 0.001 {
+        pen.panel(r, &ink.panel(24.0 * s, s).faded(fade * card));
+    }
     ui.modal_rect = Some(r);
     ui.hits.push((r, Hit::Modal));
     let pad = 28.0 * s;
@@ -40,10 +46,7 @@ pub fn overlay(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink,
             ui.modal_rect = None;
             false
         }
-        Overlay::Settings(_) => {
-            let area = if ui.dock_w > 1.0 { Rect::new(full.x, full.y, ui.dock_w, full.h) } else { full };
-            super::settings_view::draw(ui, pen, app, area, ink, open)
-        }
+        Overlay::Settings(_) => super::settings_view::draw(ui, pen, app, full, ink, open),
         Overlay::Players { .. } => super::players_view::draw(ui, pen, app, full, ink, open),
         Overlay::Syncs(_) => super::syncs_view::draw(ui, pen, app, full, ink, open),
         Overlay::Library(_) => super::library_view::draw(ui, pen, app, full, ink, open),
