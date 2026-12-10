@@ -369,7 +369,7 @@ fn shape(system: &mut FontSystem, text: &str, style: &Style) -> Shaped {
                 g.font_size,
                 (0.0, 0.0),
                 g.font_weight,
-                CacheKeyFlags::empty(),
+                g.cache_key_flags | CacheKeyFlags::DISABLE_HINTING,
             );
             out.glyphs.push(Glyph {
                 key,
