@@ -275,6 +275,7 @@ pub struct Ui {
     pub keyboard: bool,
     pub focus: f32,
     pub logo: Variant,
+    logo_dark: f32,
 }
 
 impl Default for Ui {
@@ -306,6 +307,7 @@ impl Default for Ui {
             keyboard: false,
             focus: 0.0,
             logo: Variant::Light,
+            logo_dark: 0.0,
         }
     }
 }
@@ -436,6 +438,7 @@ impl Ui {
         self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
         self.scroll.begin(ctx.dt);
         self.focus = self.motion.toward(motion::key("focus-visible", 0), self.keyboard, motion::HOVER_IN, motion::HOVER_OUT, motion::EASE);
+        self.logo_dark = self.motion.latch(motion::key("logo-dark", 0), self.logo == Variant::Dark, motion::OPEN * 2.5, motion::OPEN * 2.5, motion::EASE);
         let overlay_open = !matches!(app.overlay, Overlay::None);
         let modal = self.motion.toward(motion::key("modal", 0), overlay_open, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         if !overlay_open && modal <= 0.0 {
@@ -642,6 +645,21 @@ impl Ui {
         }
         animating |= self.motion.busy || self.scroll.busy;
         Built { animating }
+    }
+
+    pub fn logo(&self, pen: &mut Pen, r: Rect, alpha: f32) {
+        let k = self.logo_dark;
+        pen.panel(r.inset(r.w * 16.0 / 512.0), &Panel {
+            shadow: r.w * 0.2,
+            shadow_alpha: 0.3 * alpha,
+            ..Panel::flat([0.0; 4], r.w * 116.0 / 512.0)
+        });
+        if k < 0.999 {
+            pen.logo(Variant::Light, r, alpha);
+        }
+        if k > 0.001 {
+            pen.logo(Variant::Dark, r, alpha * k);
+        }
     }
 
     fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) {

@@ -92,6 +92,7 @@ pub struct Tile {
 pub struct Atlas {
     alloc: AtlasAllocator,
     tiles: HashMap<(CacheKey, bool), Option<Tile>>,
+    images: HashMap<(u64, u32), Option<Tile>>,
     pending: Vec<(u32, u32, u32, u32, Vec<u8>)>,
     pub generation: u64,
 }
@@ -101,9 +102,27 @@ impl Default for Atlas {
         Self {
             alloc: AtlasAllocator::new(size2(ATLAS_W as i32, ATLAS_H as i32)),
             tiles: HashMap::new(),
+            images: HashMap::new(),
             pending: Vec::new(),
             generation: 0,
         }
+    }
+}
+
+impl Atlas {
+    fn place(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
+        let alloc = match self.alloc.allocate(size2(w as i32 + 1, h as i32 + 1)) {
+            Some(a) => a,
+            None => {
+                self.alloc.clear();
+                self.tiles.clear();
+                self.images.clear();
+                self.pending.clear();
+                self.generation += 1;
+                self.alloc.allocate(size2(w as i32 + 1, h as i32 + 1))?
+            }
+        };
+        Some((alloc.rectangle.min.x as u32, alloc.rectangle.min.y as u32))
     }
 }
 
@@ -254,17 +273,7 @@ impl Text {
                 rgba[i * 4 + 3] = (cover[i] * 255.0).round() as u8;
             }
         }
-        let alloc = match self.atlas.alloc.allocate(size2(pw as i32 + 1, ph as i32 + 1)) {
-            Some(a) => a,
-            None => {
-                self.atlas.alloc.clear();
-                self.atlas.tiles.clear();
-                self.atlas.pending.clear();
-                self.atlas.generation += 1;
-                self.atlas.alloc.allocate(size2(pw as i32 + 1, ph as i32 + 1))?
-            }
-        };
-        let (x, y) = (alloc.rectangle.min.x as u32, alloc.rectangle.min.y as u32);
+        let (x, y) = self.atlas.place(pw as u32, ph as u32)?;
         self.atlas.pending.push((x, y, pw as u32, ph as u32, rgba));
         Some(Tile {
             uv: [x as f32, y as f32, (x + pw as u32) as f32, (y + ph as u32) as f32],
@@ -274,6 +283,37 @@ impl Text {
             height: ph as f32,
             color,
         })
+    }
+
+    pub fn picture(&mut self, id: u64, size: u32, source: &image::RgbaImage) -> Option<Tile> {
+        let size = size.clamp(1, source.width().max(1) * 2);
+        if let Some(t) = self.atlas.images.get(&(id, size)) {
+            return *t;
+        }
+        let scaled = image::imageops::resize(source, size, size, image::imageops::FilterType::Lanczos3);
+        let side = size + 2;
+        let mut rgba = vec![0u8; (side * side * 4) as usize];
+        for (x, y, p) in scaled.enumerate_pixels() {
+            let i = (((y + 1) * side + x + 1) * 4) as usize;
+            let a = p[3] as f32 / 255.0;
+            rgba[i] = (p[0] as f32 * a).round() as u8;
+            rgba[i + 1] = (p[1] as f32 * a).round() as u8;
+            rgba[i + 2] = (p[2] as f32 * a).round() as u8;
+            rgba[i + 3] = p[3];
+        }
+        let tile = self.atlas.place(side, side).map(|(x, y)| {
+            self.atlas.pending.push((x, y, side, side, rgba));
+            Tile {
+                uv: [(x + 1) as f32, (y + 1) as f32, (x + 1 + size) as f32, (y + 1 + size) as f32],
+                left: 0.0,
+                top: 0.0,
+                width: size as f32,
+                height: size as f32,
+                color: true,
+            }
+        });
+        self.atlas.images.insert((id, size), tile);
+        tile
     }
 
     pub fn take_uploads(&mut self) -> Vec<(u32, u32, u32, u32, Vec<u8>)> {

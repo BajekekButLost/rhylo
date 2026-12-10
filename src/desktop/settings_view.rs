@@ -13,6 +13,7 @@ use crate::ui::settings::{self, Direct, Item, Kind, SettingsAction};
 const SIDEBAR: f32 = 212.0;
 const NAV_ROW: f32 = 38.0;
 const CONTROL_W: f32 = 300.0;
+const HERO: f32 = 172.0;
 
 struct RowBox {
     y: f32,
@@ -122,18 +123,23 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         y += h;
     }
     let total = y;
+    let about = state.page.is_none() && secs[section].title == "About";
+    let lead = if about { HERO * s } else { 0.0 };
     let sel_box = boxes.get(selected).map(|b| (b.y, b.h)).unwrap_or((0.0, 0.0));
     let scroll_key = motion::key(&format!("scroll-{section}-{}", state.page.as_deref().unwrap_or("")), 0);
     if ui.keyboard {
-        ui.scroll.reveal(scroll_key, sel_box.0, sel_box.0 + sel_box.1, list.h);
+        ui.scroll.reveal(scroll_key, lead + sel_box.0, lead + sel_box.0 + sel_box.1, list.h);
     }
-    let offset = ui.scroll.view(scroll_key, list, total);
+    let offset = ui.scroll.view(scroll_key, list, lead + total);
     let list_keep = ui.hits.len();
 
     let defaults = crate::config::Config::default();
-    let card = Rect::new(list.x, list.y - offset, list.w, total);
+    let card = Rect::new(list.x, list.y - offset + lead, list.w, total);
     let clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
     pen.clip = clip;
+    if about {
+        hero(ui, pen, Rect::new(list.x, list.y - offset, list.w, lead), ink, fade);
+    }
     pen.panel(card, &ink.pane(18.0 * s, s, 0.0).faded(fade));
     let sel_y = ui.motion.glide(motion::key("sel-y", section), sel_box.0, false);
     let sel_h = ui.motion.glide(motion::key("sel-h", section), sel_box.1, false);
@@ -208,6 +214,18 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     ui.clip_hits(list_keep, list);
     ui.scroll.indicator(pen, scroll_key, list, list.right() + 8.0 * s, ink, fade);
     false
+}
+
+fn hero(ui: &Ui, pen: &mut Pen, r: Rect, ink: &Ink, fade: f32) {
+    let s = pen.scale;
+    let size = 84.0 * s;
+    let cx = r.x + r.w / 2.0;
+    let top = r.y + 6.0 * s;
+    ui.logo(pen, Rect::new(cx - size / 2.0, top, size, size), fade);
+    let name_y = top + size + 30.0 * s;
+    pen.label_mid_center("Rhylo", cx, name_y, 22.0, 700, ink.t(0.97 * fade));
+    let line = format!("Version {}", env!("CARGO_PKG_VERSION"));
+    pen.label_mid_center(&line, cx, name_y + 25.0 * s, 13.0, 500, ink.t(0.55 * fade));
 }
 
 fn row_desc(app: &App, state: &settings::SettingsState, items: &[Item], it: &Item, i: usize, selected: usize, keyboard: bool) -> String {

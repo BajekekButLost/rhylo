@@ -1,6 +1,7 @@
 use cosmic_text::Align;
 
 use super::icons::{self, Icon};
+use super::logo::Variant;
 use super::renderer::{GlyphInst, Layer, Quad};
 use super::text::{Shaped, Style, Text};
 pub use cosmic_text::Align as TextAlign;
@@ -156,6 +157,22 @@ impl Pen<'_> {
             clip: self.clip,
             extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 0.0],
             mat: [0.0; 4],
+        });
+    }
+
+    pub fn logo(&mut self, variant: Variant, r: Rect, alpha: f32) {
+        if alpha <= 0.001 {
+            return;
+        }
+        let Some(tile) = self.text.picture(variant as u64, r.w.round() as u32, variant.image()) else { return };
+        self.layer.glyphs.push(GlyphInst {
+            rect: [r.x.round(), r.y.round(), tile.width, tile.height],
+            uv: tile.uv,
+            lit: [1.0, 1.0, 1.0, alpha],
+            dim: [1.0, 1.0, 1.0, alpha],
+            params: [1.0e6, 1.0, 0.0, 0.0],
+            clip: self.clip,
+            flags: [1.0, 0.0, 0.0, 0.0],
         });
     }
 
