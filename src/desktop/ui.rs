@@ -275,7 +275,8 @@ pub struct Ui {
     pub guide_rect: Option<Rect>,
     pub fields: Vec<Rect>,
     pub docked: bool,
-    pub dock_w: f32,
+    pub dock: Rect,
+    pub dock_k: f32,
     pub nav_collapsed: bool,
     pub nav_choice: Option<bool>,
     pub nav_narrow: Option<bool>,
@@ -316,7 +317,8 @@ impl Default for Ui {
             guide_rect: None,
             fields: Vec::new(),
             docked: false,
-            dock_w: 0.0,
+            dock: Rect::new(0.0, 0.0, 0.0, 0.0),
+            dock_k: 0.0,
             nav_collapsed: false,
             nav_choice: None,
             nav_narrow: None,
@@ -474,7 +476,8 @@ impl Ui {
 
         let settings_open = matches!(app.overlay, Overlay::Settings(_));
         let dock_full = (w * 0.55).clamp(620.0 * s, 860.0 * s).min(w * 0.66);
-        self.dock_w = if self.docked { dock_full } else { 0.0 };
+        self.dock = Rect::new(w - dock_full, 0.0, dock_full, h);
+        self.dock_k = self.motion.toward(motion::key("settings-docked", 0), self.docked, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let dock_k = self.motion.toward(motion::key("settings-dock", 0), self.docked && settings_open, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let side = app.guide.is_none()
             && dock_k <= 0.0
@@ -484,8 +487,7 @@ impl Ui {
                 WindowLayout::Auto => w > 1080.0 * s,
             };
         let guide_w = if app.guide.is_some() { (w * 0.44).clamp(420.0 * s, 600.0 * s).min(w * 0.62) } else { 0.0 };
-        let left = guide_w.max(dock_full * dock_k);
-        let content = Rect::new(left, 0.0, w - left, h);
+        let content = Rect::new(guide_w, 0.0, w - guide_w - dock_full * dock_k, h);
         self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let status_h = STATUS_H * s * self.status_in;
         let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
@@ -688,7 +690,8 @@ impl Ui {
                     self.hits.truncate(keep);
                     self.modal_rect = None;
                 }
-                pen.layer.transform(mark, (w / 2.0, h / 2.0), 1.0 - grow * settle, (0.0, rise * s * settle));
+                let side = if matches!(app.overlay, Overlay::Settings(_)) || matches!(app.closing, Some(Overlay::Settings(_))) { self.dock_k } else { 0.0 };
+                pen.layer.transform(mark, (w / 2.0, h / 2.0), 1.0 - grow * settle * (1.0 - side), (rise * 3.0 * s * settle * side, rise * s * settle * (1.0 - side)));
                 pen.chunk();
             }
             animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
