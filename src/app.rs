@@ -561,7 +561,26 @@ impl App {
         self.dirty = true;
         match ev {
             PlayerEvent::Players(p) => {
+                let keep = self.guide.as_ref().and_then(|g| {
+                    let rows = g.rows(self);
+                    let row = rows.get(g.selected)?;
+                    let bus = match row {
+                        GuideRow::Player(i) => self.players.get(*i).map(|p| p.bus.clone()),
+                        _ => None,
+                    };
+                    Some((std::mem::discriminant(row), bus))
+                });
                 self.players = p;
+                if let (Some((kind, bus)), Some(mut g)) = (keep, self.guide.take()) {
+                    let rows = g.rows(self);
+                    let found = rows.iter().position(|r| match (r, &bus) {
+                        (GuideRow::Player(i), Some(b)) => self.players.get(*i).is_some_and(|p| &p.bus == b),
+                        (_, None) => std::mem::discriminant(r) == kind,
+                        _ => false,
+                    });
+                    g.selected = found.unwrap_or_else(|| g.default_row(&rows));
+                    self.guide = Some(g);
+                }
                 if let Overlay::Players { selected } = &mut self.overlay {
                     *selected = (*selected).min(self.players.len());
                 }
