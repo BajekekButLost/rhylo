@@ -249,6 +249,7 @@ impl Art {
 
 pub struct Ui {
     pub art: Art,
+    layout_in: f32,
     pub lyrics: LyricsView,
     pub hits: Vec<(Rect, Hit)>,
     pub scrub: Option<f64>,
@@ -278,6 +279,7 @@ impl Default for Ui {
     fn default() -> Self {
         Self {
             art: Art::default(),
+            layout_in: 1.0,
             lyrics: LyricsView::default(),
             hits: Vec::new(),
             scrub: None,
@@ -486,11 +488,22 @@ impl Ui {
                 scale: s,
             };
             self.hits.push((Rect::new(0.0, 0.0, w, 28.0 * s), Hit::Drag));
+            let mark = pen.layer.mark();
+            let mode = match info_area {
+                Some((_, true)) => 2,
+                Some((_, false)) => 1,
+                None => 0,
+            };
+            let (k, _) = self.motion.enter(motion::key("layout", 0), mode, motion::OPEN * 1.4);
+            self.layout_in = k;
             match info_area {
                 Some((r, true)) => self.draw_side(&mut pen, app, r, &ink, ctx),
                 Some((r, false)) => self.draw_stacked(&mut pen, app, r, body, &ink, ctx),
                 None => self.draw_footer_bar(&mut pen, app, body, &ink, ctx),
             }
+            pen.layer.fade(mark, k);
+            let away = (1.0 - k) * 12.0 * s;
+            pen.layer.slide(mark, if mode == 2 { (-away, 0.0) } else { (0.0, if mode == 1 { -away } else { away }) });
         }
 
         if let LyricsState::Ready { prepared, id, .. } = &app.lyrics {
@@ -530,7 +543,7 @@ impl Ui {
                         stroke: [0.0; 4],
                         shade: [0.0; 4],
                         clip,
-                        extra: [2.0, alpha, 0.0, 0.0],
+                        extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in), 0.0, 0.0],
                         mat: [0.0; 4],
                     });
                 }
