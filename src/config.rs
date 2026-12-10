@@ -68,6 +68,14 @@ impl ToastPosition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HoverHighlight {
+    Colored,
+    Box,
+    Off,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DesktopConfig {
@@ -92,6 +100,7 @@ pub struct DesktopConfig {
     pub status_style: bool,
     pub status_vocals: bool,
     pub show_performance: bool,
+    pub hover_highlight: HoverHighlight,
 }
 
 impl Default for DesktopConfig {
@@ -118,6 +127,7 @@ impl Default for DesktopConfig {
             status_style: false,
             status_vocals: false,
             show_performance: false,
+            hover_highlight: HoverHighlight::Colored,
         }
     }
 }

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, ClickSeek, Config, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEY_ENV, Scenery, ScrollAnimation,
+    Alignment, Background, ClickSeek, Config, HoverHighlight, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEY_ENV, Scenery, ScrollAnimation,
     SongSide, SyllableSpacing, ToastPosition, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
@@ -396,6 +396,8 @@ const TERMINAL_ONLY: [&str; 12] = [
     "Mouse",
 ];
 
+const DESKTOP_ONLY: [&str; 1] = ["Hover highlight"];
+
 fn desktop_sections() -> Vec<Section> {
     vec![
         Section {
@@ -713,6 +715,9 @@ pub fn sections_for(cfg: &Config, pixel: bool, desktop: bool) -> Vec<Section> {
         let at = secs.iter().position(|s| s.title == "Appearance").map(|i| i + 1).unwrap_or(secs.len());
         secs.splice(at..at, desktop_sections());
         return secs;
+    }
+    for s in &mut secs {
+        s.items.retain(|i| !DESKTOP_ONLY.contains(&i.label.as_str()));
     }
     if !pixel {
         for s in &mut secs {
@@ -1127,6 +1132,26 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                                 0 => ClickSeek::Off,
                                 1 => ClickSeek::Lines,
                                 _ => ClickSeek::Words,
+                            }
+                        },
+                    },
+                ),
+                setting(
+                    "desktop.hoverHighlight",
+                    "Hover highlight",
+                    "How the line or word under the pointer shows that a click jumps there. Colored brightens it, Box draws a soft box around it.",
+                    Kind::Choice {
+                        options: &["Colored", "Box", "Off"],
+                        get: |c| match c.desktop.hover_highlight {
+                            HoverHighlight::Colored => 0,
+                            HoverHighlight::Box => 1,
+                            HoverHighlight::Off => 2,
+                        },
+                        set: |c, i| {
+                            c.desktop.hover_highlight = match i {
+                                0 => HoverHighlight::Colored,
+                                1 => HoverHighlight::Box,
+                                _ => HoverHighlight::Off,
                             }
                         },
                     },
