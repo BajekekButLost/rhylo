@@ -153,7 +153,7 @@ impl Pen<'_> {
             shape: [radius, 0.0, shadow, 0.0],
             fill: [0.0; 4],
             stroke: [0.0; 4],
-            shade: [0.0, 0.0, shadow * 0.3, 0.45 * alpha],
+            shade: [0.0, 0.0, shadow * 0.18, 0.24 * alpha],
             clip: self.clip,
             extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 0.0],
             mat: [0.0; 4],
