@@ -1135,6 +1135,15 @@ impl App {
         overlay || self.guide.as_ref().is_some_and(|g| g.editing.is_some())
     }
 
+    pub fn edit_mut(&mut self) -> Option<&mut TextEdit> {
+        self.dirty = true;
+        match &mut self.overlay {
+            Overlay::Settings(s) if s.editing.is_some() => s.editing.as_mut(),
+            Overlay::Library(d) if d.editing.is_some() => d.editing.as_mut(),
+            _ => self.guide.as_mut().and_then(|g| g.editing.as_mut()),
+        }
+    }
+
     pub fn close_overlay(&mut self) {
         self.dirty = true;
         self.set_overlay(Overlay::None);

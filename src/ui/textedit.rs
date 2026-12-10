@@ -50,10 +50,6 @@ impl TextEdit {
         *self = Self::new(text);
     }
 
-    pub fn clear(&mut self) {
-        self.set(String::new());
-    }
-
     pub fn select_all(&mut self) {
         self.anchor = 0;
         self.cursor = self.text.len();

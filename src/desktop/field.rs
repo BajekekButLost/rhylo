@@ -19,20 +19,49 @@ pub struct Field<'a> {
     pub save: Option<Hit>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Placed {
-    pub id: u64,
     pub area: Rect,
     pub origin: f32,
-    pub secret: bool,
+    pub stops: Vec<(usize, f32)>,
+}
+
+impl Placed {
+    pub fn index_at(&self, x: f32) -> usize {
+        let rel = x - self.origin;
+        self.stops
+            .iter()
+            .min_by(|a, b| (a.1 - rel).abs().total_cmp(&(b.1 - rel).abs()))
+            .map_or(0, |s| s.0)
+    }
 }
 
 pub fn shown(text: &str, secret: bool) -> String {
     if secret { "•".repeat(text.chars().count()) } else { text.to_string() }
 }
 
-pub fn shown_index(text: &str, at: usize, secret: bool) -> usize {
-    if secret { text[..at].chars().count() * '•'.len_utf8() } else { at }
+fn stops(pen: &mut Pen, text: &str, secret: bool) -> Vec<(usize, f32)> {
+    let display = shown(text, secret);
+    let shaped = pen.shape(&display, SIZE, WEIGHT, None, super::paint::TextAlign::Left);
+    let bounds: Vec<usize> = text.char_indices().map(|(i, _)| i).chain(std::iter::once(text.len())).collect();
+    let to_text = |shown_at: usize| if secret { bounds[(shown_at / '•'.len_utf8()).min(bounds.len() - 1)] } else { shown_at };
+    let mut out: Vec<(usize, f32)> = Vec::with_capacity(bounds.len());
+    for g in &shaped.glyphs {
+        let i = to_text(g.start);
+        if out.last().is_none_or(|l| l.0 < i) {
+            out.push((i, g.x));
+        }
+    }
+    let end = shaped.glyphs.iter().map(|g| g.x + g.advance).fold(0.0, f32::max);
+    if out.first().is_none_or(|f| f.0 > 0) {
+        out.insert(0, (0, 0.0));
+    }
+    out.push((text.len(), end));
+    out
+}
+
+fn x_of(stops: &[(usize, f32)], at: usize) -> f32 {
+    stops.iter().rev().find(|s| s.0 <= at).map_or(0.0, |s| s.1)
 }
 
 pub fn draw(ui: &mut Ui, pen: &mut Pen, f: Field, ink: &Ink) -> Rect {
@@ -70,9 +99,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, f: Field, ink: &Ink) -> Rect {
         return area;
     };
     let text = shown(edit.text(), f.secret);
-    let at = |pen: &mut Pen, i: usize| pen.measure(&text[..shown_index(edit.text(), i, f.secret)], SIZE, WEIGHT);
-    let caret = at(pen, edit.cursor());
-    let full = pen.measure(&text, SIZE, WEIGHT);
+    let stops = stops(pen, edit.text(), f.secret);
+    let caret = x_of(&stops, edit.cursor());
+    let full = stops.last().map_or(0.0, |s| s.1);
     let mut off = ui.field_scroll.get(&f.id).copied().unwrap_or((full - area.w + 4.0 * s).max(0.0));
     if caret - off > area.w - 3.0 * s {
         off = caret - area.w + 3.0 * s;
@@ -86,7 +115,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, f: Field, ink: &Ink) -> Rect {
     let keep = pen.clip;
     pen.clip = [area.x - 1.0 * s, area.y, area.right() + 2.0 * s, area.bottom()];
     if let Some((x0, x1)) = edit.selection() {
-        let (sx0, sx1) = (at(pen, x0), at(pen, x1));
+        let (sx0, sx1) = (x_of(&stops, x0), x_of(&stops, x1));
         pen.fill(Rect::new(origin + sx0, cy - 10.0 * s, (sx1 - sx0).max(1.0), 20.0 * s), ink.a(0.38 * a), 3.0 * s);
     }
     if text.is_empty() {
@@ -96,7 +125,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, f: Field, ink: &Ink) -> Rect {
     }
     pen.fill(Rect::new(origin + caret - 1.0 * s, cy - 9.0 * s, 2.0 * s, 18.0 * s), ink.a(a), 1.0 * s);
     pen.clip = keep;
-    ui.placed_fields.push(Placed { id: f.id, area, origin, secret: f.secret });
+    ui.placed_fields.push(Placed { area: Rect::new(r.x, r.y, area.right() - r.x, r.h), origin, stops });
     if let Some(hit) = f.save {
         let hot = ui.hover("field-save", f.id as usize, save);
         let down = ui.press("field-save", f.id as usize, save);
@@ -106,19 +135,4 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, f: Field, ink: &Ink) -> Rect {
         ui.tip(save, "Save");
     }
     area
-}
-
-pub fn index_at(pen: &mut Pen, text: &str, secret: bool, x: f32) -> usize {
-    let shown = shown(text, secret);
-    let mut best = (0usize, f32::MAX);
-    let mut chars: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-    chars.push(text.len());
-    for i in chars {
-        let w = pen.measure(&shown[..shown_index(text, i, secret)], SIZE, WEIGHT);
-        let d = (w - x).abs();
-        if d < best.1 {
-            best = (i, d);
-        }
-    }
-    best.0
 }

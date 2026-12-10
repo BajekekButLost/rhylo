@@ -124,6 +124,8 @@ struct Shell {
     cursor_hidden: bool,
     cursor_icon: CursorIcon,
     last_click: Option<(Instant, (f32, f32))>,
+    field_drag: Option<field::Placed>,
+    field_clicks: Option<(Instant, u8, usize)>,
     title: String,
     interval: f64,
     error: Option<anyhow::Error>,
@@ -158,6 +160,8 @@ impl Shell {
             cursor_hidden: false,
             cursor_icon: CursorIcon::Default,
             last_click: None,
+            field_drag: None,
+            field_clicks: None,
             title: "Rhylo".to_string(),
             interval: DEFAULT_INTERVAL,
             error: None,
@@ -479,6 +483,27 @@ impl Shell {
             }
             return;
         }
+        if !matches!(hit, Some(Hit::GuideSave | Hit::Key(..) | Hit::RowKey(..)))
+            && let Some(p) = self.ui.placed_fields.iter().find(|p| p.area.contains(x, y)).cloned()
+        {
+            let at = p.index_at(x);
+            let now = Instant::now();
+            let count = match self.field_clicks {
+                Some((t, n, last)) if now.saturating_duration_since(t) < Duration::from_millis(450) && last == at => n % 3 + 1,
+                _ => 1,
+            };
+            self.field_clicks = Some((now, count, at));
+            let shift = self.mods.shift_key();
+            if let Some(e) = self.app().edit_mut() {
+                match count {
+                    2 => e.select_word_at(at),
+                    3 => e.select_all(),
+                    _ => e.place(at, shift),
+                }
+            }
+            self.field_drag = (count == 1).then_some(p);
+            return;
+        }
         let overlay = !matches!(self.app().overlay, Overlay::None);
         if overlay {
             match hit {
@@ -704,6 +729,11 @@ impl ApplicationHandler<UserEvent> for Shell {
                     let f = ((p.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;
                     self.app().settings_direct(row, crate::ui::settings::Direct::Fraction(f));
                 }
+                if let Some(at) = self.field_drag.as_ref().map(|f| f.index_at(p.0))
+                    && let Some(e) = self.app().edit_mut()
+                {
+                    e.place(at, true);
+                }
                 let hover = self.ui.hit_at(p.0, p.1);
                 if hover != self.ui.hover {
                     self.ui.hover = hover;
@@ -733,6 +763,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 ElementState::Released => {
                     self.ui.pressed = None;
                     self.ui.dragging = None;
+                    self.field_drag = None;
                     self.app().dirty = true;
                     if let Some(frac) = self.ui.scrub.take() {
                         self.app().seek_fraction(frac);
