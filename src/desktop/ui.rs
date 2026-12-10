@@ -156,6 +156,8 @@ impl Ink {
         Panel {
             border: 0.0,
             stroke: [0.0; 4],
+            shadow: 0.0,
+            shadow_alpha: 0.0,
             rim: 0.0,
             sheen: 0.0,
             cap: 0.0,
@@ -957,8 +959,8 @@ impl Ui {
         let thick = (8.0 + 2.0 * hot) * s;
         let bar = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
         pen.panel(bar, &Panel {
-            shadow: 4.0 * s,
-            shadow_alpha: 0.14,
+            shadow: 0.0,
+            shadow_alpha: 0.0,
             border: 0.0,
             stroke: [0.0; 4],
             rim: 0.0,
@@ -1305,7 +1307,7 @@ impl Ui {
         let px = self.motion.glide(motion::key("status-style", 0), cx - seg.x, false);
         let pw = self.motion.glide(motion::key("status-style", 1), cw, false);
         let knob_h = pill_h - inset * 2.0;
-        let knob = Panel { border: 0.0, stroke: [0.0; 4], rim: 0.0, sheen: 0.0, cap: 0.0, inset: 0.0, ..ink.lens(knob_h / 2.0, s) };
+        let knob = Panel { border: 0.0, stroke: [0.0; 4], shadow: 0.0, shadow_alpha: 0.0, rim: 0.0, sheen: 0.0, cap: 0.0, inset: 0.0, ..ink.lens(knob_h / 2.0, s) };
         pen.panel(Rect::new(seg.x + px, seg.y + inset, pw, knob_h), &knob.faded(a));
         for (j, ((label, _, tip), (x, w))) in styles.iter().zip(spans).enumerate() {
             let b = Rect::new(x, seg.y, w, seg.h);
