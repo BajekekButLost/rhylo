@@ -13,8 +13,8 @@ use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
 use crate::config::{SongSide, ToastPosition, VisualStyle, WindowLayout};
-use crate::player::Status;
-use crate::ui::draw::{Target, album_line, fmt_time, source_line};
+use crate::player::{Repeat, Status};
+use crate::ui::draw::{Target, fmt_time, source_line};
 use crate::ui::keys::Action;
 
 pub const BRAND: Rgb = Rgb::new(0.97, 0.45, 0.52);
@@ -513,15 +513,16 @@ impl Ui {
 
         let header = app.cfg.appearance.show_header && app.track.is_some();
         let (lyrics_area, info_area) = if side && header {
-            let half = body.w / 2.0;
+            let song_w = body.w * 0.4;
+            let lyrics_w = body.w - song_w;
             let pad = if ctx.fullscreen { 72.0 } else { 40.0 } * s;
             let song_right = app.cfg.desktop.song_side == SongSide::Right;
-            let (song_x, lyrics_x) = if song_right { (body.x + half, body.x) } else { (body.x, body.x + half) };
-            let col = (body.w * 0.36).clamp(300.0 * s, if ctx.fullscreen { 560.0 } else { 470.0 } * s) - pad * 0.5;
-            let col = col.min(half - pad * 2.0);
+            let (song_x, lyrics_x) = if song_right { (body.x + lyrics_w, body.x) } else { (body.x, body.x + song_w) };
+            let margin = (song_w * 0.12).max(pad);
+            let col = (song_w - margin * 2.0).max(240.0 * s).min(song_w);
             (
-                Rect::new(lyrics_x + pad, body.y, half - pad * 2.0, body.h),
-                Some((Rect::new(song_x + (half - col) / 2.0, body.y + pad, col, body.h - pad * 2.0), true)),
+                Rect::new(lyrics_x + pad, body.y, lyrics_w - pad * 2.0, body.h),
+                Some((Rect::new(song_x + (song_w - col) / 2.0, body.y + pad, col, body.h - pad * 2.0), true)),
             )
         } else if header {
             let top = 112.0 * s;
@@ -735,17 +736,17 @@ impl Ui {
         }
     }
 
-    fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) {
+    fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, floating: bool) {
         let shown = |slot: Option<u32>| slot.filter(|_| app.cfg.appearance.album_art);
         let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
         let hot = self.hover("cover", 0, r);
         let r = r.scale_about_center(1.0 + 0.012 * hot);
         let lift = 1.0 + 0.25 * hot;
         if k < 1.0 {
-            self.art_layer(pen, shown(self.art.previous), r, ink, 1.0 - k.powi(3), lift);
+            self.art_layer(pen, shown(self.art.previous), r, ink, 1.0 - k.powi(3), lift, floating);
         }
         let mark = pen.layer.mark();
-        self.art_layer(pen, shown(self.art.current), r, ink, k, lift);
+        self.art_layer(pen, shown(self.art.current), r, ink, k, lift, floating);
         pen.layer.transform(mark, (r.x + r.w / 2.0, r.y + r.h / 2.0), 0.96 + 0.04 * k, (0.0, 0.0));
     }
 
@@ -754,16 +755,24 @@ impl Ui {
         self.motion.enter(motion::key("track-text", 0), token as i64, motion::OPEN * 1.4).0
     }
 
-    fn art_layer(&self, pen: &mut Pen, slot: Option<u32>, r: Rect, ink: &Ink, alpha: f32, lift: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn art_layer(&self, pen: &mut Pen, slot: Option<u32>, r: Rect, ink: &Ink, alpha: f32, lift: f32, floating: bool) {
         let radius = r.w * 0.06;
         let s = pen.scale;
         match slot {
+            Some(slot) if floating => pen.floating_picture(r, radius, alpha, slot, lift),
             Some(slot) => pen.picture(r, radius, alpha, 34.0 * s * lift, slot),
             None => {
                 let mark = pen.layer.mark();
+                let base = ink.panel(radius, s);
+                let panel = if floating {
+                    Panel { shadow: r.w * 0.15 * lift, shadow_alpha: 0.45, ..base }
+                } else {
+                    base
+                };
                 pen.panel(r, &Panel {
                     fill: [ink.accent.r * 0.35, ink.accent.g * 0.35, ink.accent.b * 0.35, 0.55],
-                    ..ink.panel(radius, s)
+                    ..panel
                 });
                 pen.icon(Icon::MUSIC, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.3 / s, ink.t(0.5));
                 pen.layer.fade(mark, alpha);
@@ -774,14 +783,14 @@ impl Ui {
     fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
-        let art = r.w.min(r.h * 0.52).min(420.0 * s);
-        let text_h = 150.0 * s;
-        let block_h = art + 28.0 * s + text_h + 96.0 * s;
+        let below = 26.0 * s + 92.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
+        let art = r.w.min(r.h - below).max(120.0 * s);
+        let block_h = art + below;
         let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
         let width = art.max(260.0 * s);
         let r = Rect::new(r.x + ((r.w - width) / 2.0).max(0.0), r.y, width, r.h);
         let cover = Rect::new(r.x + (width - art) / 2.0, top, art, art);
-        self.cover(pen, app, cover, ink);
+        self.cover(pen, app, cover, ink, true);
         let mut y = cover.bottom() + 26.0 * s;
         let text_in = self.track_in(track);
         let mark = pen.layer.mark();
@@ -796,11 +805,6 @@ impl Ui {
         y += title.height + 4.0 * s;
         pen.fitted(&track.artists.join(", "), r.x, y, width, 17.0, 500, ink.t(0.74));
         y += 24.0 * s;
-        let album = album_line(track);
-        if !album.is_empty() {
-            pen.fitted(&album, r.x, y, width, 14.5, 500, ink.t(0.5));
-            y += 21.0 * s;
-        }
         let source = source_line(app);
         if !source.is_empty() {
             pen.fitted(&source, r.x, y + 2.0 * s, width, 13.0, 600, ink.a(0.9));
@@ -813,7 +817,7 @@ impl Ui {
             self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx, false);
             y += 44.0 * s;
         }
-        self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), ink, false);
+        self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), false);
     }
 
     fn draw_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx) {
@@ -822,7 +826,7 @@ impl Ui {
         self.avoid.push(r);
         let art = r.h.min(84.0 * s);
         let cover = Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art);
-        self.cover(pen, app, cover, ink);
+        self.cover(pen, app, cover, ink, false);
         let x = cover.right() + 18.0 * s;
         let width = r.right() - x;
         let mut y = cover.y + 2.0 * s;
@@ -851,7 +855,7 @@ impl Ui {
         let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s + drop, body.w - 48.0 * s, bar_h);
         let controls_w = 150.0 * s;
         let mark = pen.layer.mark();
-        self.transport(pen, app, Rect::new(r.x, r.y, controls_w, bar_h), ink, true);
+        self.transport(pen, app, Rect::new(r.x, r.y, controls_w, bar_h), true);
         if app.cfg.appearance.show_progress {
             self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y, r.w - controls_w - 18.0 * s, bar_h), ink, ctx, true);
         }
@@ -893,12 +897,13 @@ impl Ui {
         if cut - lit.x > 0.5 {
             let keep = pen.clip;
             pen.clip = [keep[0].max(lit.x - 1.0), keep[1], keep[2].min(cut), keep[3]];
-            pen.panel(lit, &Panel { shadow: 0.0, ..ink.gloss(rgba(ink.bright(), 0.96), lit.h / 2.0, s) });
+            pen.panel(lit, &Panel::flat([1.0, 1.0, 1.0, 0.68 + 0.22 * hot], lit.h / 2.0));
             pen.clip = keep;
         }
         if hot > 0.01 {
             let k = (10.0 + 10.0 * hot) * s;
-            pen.panel(Rect::new(bar.x + bar.w * frac - k / 2.0, bar.y + thick / 2.0 - k / 2.0, k, k), &ink.knob(k / 2.0, s).faded(hot));
+            let knob = Panel { fill: [1.0, 1.0, 1.0, 1.0], ..ink.knob(k / 2.0, s) };
+            pen.panel(Rect::new(bar.x + bar.w * frac - k / 2.0, bar.y + thick / 2.0 - k / 2.0, k, k), &knob.faded(hot));
         }
         let hit = Rect::new(track.x - 8.0 * s, track.y - 12.0 * s, track.w + 16.0 * s, 26.0 * s);
         self.bar = Some(bar);
@@ -915,13 +920,31 @@ impl Ui {
         }
     }
 
-    fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, compact: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn mode_button(&mut self, pen: &mut Pen, hit_box: Rect, glyph: Icon, active: bool, index: usize, action: Action, tip: &str) {
+        let s = pen.scale;
+        let hot = self.hover("transport", index, hit_box);
+        let down = self.press("transport", index, hit_box);
+        let on = self.motion.latch(motion::key("transport-mode", index), active, motion::FADE, motion::FADE, motion::EASE_OUT);
+        let (cx, cy) = (hit_box.x + hit_box.w / 2.0, hit_box.y + hit_box.h / 2.0);
+        let button = pen.layer.mark();
+        pen.icon(glyph, cx, cy, 21.0, [1.0, 1.0, 1.0, 0.5 + 0.45 * on + 0.15 * hot - 0.15 * down]);
+        if on > 0.01 {
+            let d = 4.0 * s * (0.4 + 0.6 * on);
+            pen.panel(Rect::new(cx - d / 2.0, cy + 15.0 * s, d, d), &Panel::flat([1.0, 1.0, 1.0, 0.9 * on], d / 2.0));
+        }
+        pen.layer.transform(button, (cx, cy), 1.0 + 0.08 * hot - 0.14 * down, (0.0, 0.0));
+        self.hits.push((hit_box, Hit::Action(action)));
+        self.tip(hit_box, tip);
+    }
+
+    fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, compact: bool) {
         self.avoid.push(r);
         let s = pen.scale;
         let playing = app.snapshot.as_ref().is_some_and(|x| x.status == Status::Playing);
         let big = if compact { 44.0 * s } else { 58.0 * s };
         let small = if compact { 36.0 * s } else { 44.0 * s };
-        let gap = if compact { 8.0 * s } else { 22.0 * s };
+        let gap = if compact { 8.0 * s } else { (r.w * 0.09).max(22.0 * s) };
         let total = big + small * 2.0 + gap * 2.0;
         let x0 = if compact { r.x } else { r.x + (r.w - total) / 2.0 };
         let cy = r.y + r.h / 2.0;
@@ -930,43 +953,63 @@ impl Ui {
             (Rect::new(x0 + small + gap, cy - big / 2.0, big, big), Action::PlayPause),
             (Rect::new(x0 + small + gap * 2.0 + big, cy - small / 2.0, small, small), Action::Next),
         ];
+        let modes = app.snapshot.as_ref().filter(|_| !compact).map(|x| (x.shuffle, x.repeat));
+        let edge = 40.0 * s;
+        if let Some((Some(on), _)) = modes {
+            let hit_box = Rect::new(r.x - (edge - 24.0 * s) / 2.0, cy - edge / 2.0, edge, edge);
+            self.mode_button(pen, hit_box, Icon::SHUFFLE, on, 3, Action::Shuffle, if on { "Shuffle is on" } else { "Shuffle" });
+        }
+        if let Some((_, Some(mode))) = modes {
+            let hit_box = Rect::new(r.right() - edge + (edge - 24.0 * s) / 2.0, cy - edge / 2.0, edge, edge);
+            let (glyph, tip) = match mode {
+                Repeat::Off => (Icon::REPEAT, "Repeat"),
+                Repeat::Playlist => (Icon::REPEAT, "Repeating all"),
+                Repeat::Track => (Icon::REPEAT_ONE, "Repeating this song"),
+            };
+            self.mode_button(pen, hit_box, glyph, mode != Repeat::Off, 4, Action::Repeat, tip);
+        }
         for (i, (hit_box, action)) in buttons.into_iter().enumerate() {
             let hot = self.hover("transport", i, hit_box);
             let down = self.press("transport", i, hit_box);
-            let b = hit_box.scale_about_center(1.0 - 0.03 * down);
+            let b = hit_box;
             let main = action == Action::PlayPause;
-            let panel = if main {
-                Panel {
-                    fill: rgba(Rgb::WHITE.mix(ink.accent, 0.14), 0.7 + 0.08 * hot - 0.1 * down),
-                    stroke: [1.0, 1.0, 1.0, 0.9],
-                    shadow: (16.0 + 4.0 * hot - 6.0 * down) * s,
-                    shadow_alpha: 0.32,
-                    sheen: 0.22 + 0.06 * hot - 0.1 * down,
-                    cap: 0.0,
-                    ..ink.control(b.w / 2.0, s, hot, down)
-                }
-            } else {
-                ink.control(b.w / 2.0, s, hot, down)
-            };
-            pen.panel(b, &panel);
-            let color = if main { [0.07, 0.07, 0.09, 0.9] } else { ink.t(0.84 + 0.14 * hot) };
+            let color = [1.0, 1.0, 1.0, 0.8 + 0.2 * hot - 0.15 * down];
+            let glyph_h = b.h * if main { 0.62 } else { 0.48 };
             let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+            let button = pen.layer.mark();
             match action {
                 Action::PlayPause => {
                     let p = self.motion.latch(motion::key("transport-playing", 0), playing, motion::FADE, motion::FADE, motion::EASE_OUT);
-                    for (glyph, k, nudge) in [(Icon::PAUSE, p, 0.0), (Icon::PLAY, 1.0 - p, b.w * 0.04)] {
+                    for (pause, k) in [(true, p), (false, 1.0 - p)] {
                         if k <= 0.01 {
                             continue;
                         }
                         let mark = pen.layer.mark();
-                        pen.icon(glyph, cx + nudge, cy, b.w * 0.42 / s, color);
+                        let radius = glyph_h * 0.09;
+                        if pause {
+                            let bar = glyph_h * 0.3;
+                            let gap = glyph_h * 0.24;
+                            pen.fill(Rect::new(cx - gap / 2.0 - bar, cy - glyph_h / 2.0, bar, glyph_h), color, radius);
+                            pen.fill(Rect::new(cx + gap / 2.0, cy - glyph_h / 2.0, bar, glyph_h), color, radius);
+                        } else {
+                            let w = glyph_h * 0.88;
+                            pen.triangle(Rect::new(cx - w * 0.42, cy - glyph_h / 2.0, w, glyph_h), color, radius, false);
+                        }
                         pen.layer.fade(mark, k);
                         pen.layer.transform(mark, (cx, cy), 0.6 + 0.4 * k, (0.0, 0.0));
                     }
                 }
-                Action::Previous => pen.icon(Icon::SKIP_BACK, cx, cy, b.w * 0.42 / s, color),
-                _ => pen.icon(Icon::SKIP_FORWARD, cx, cy, b.w * 0.42 / s, color),
+                _ => {
+                    let left = action == Action::Previous;
+                    let w = glyph_h * 0.86;
+                    let x = cx - w;
+                    let radius = glyph_h * 0.08;
+                    for j in 0..2 {
+                        pen.triangle(Rect::new(x + w * j as f32, cy - glyph_h / 2.0, w, glyph_h), color, radius, left);
+                    }
+                }
             }
+            pen.layer.transform(button, (cx, cy), 1.0 + 0.08 * hot - 0.14 * down, (0.0, 0.0));
             self.hits.push((hit_box, Hit::Action(action)));
             let tip = match action {
                 Action::PlayPause if playing => "Pause",

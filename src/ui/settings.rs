@@ -514,7 +514,7 @@ fn desktop_sections() -> Vec<Section> {
                 setting(
                     "desktop.songSide",
                     "Song side",
-                    "Which half of the window holds the cover and song details when they sit beside the lyrics.",
+                    "Which side of the window holds the cover and song details when they sit beside the lyrics.",
                     Kind::Choice {
                         options: &["Left", "Right"],
                         get: |c| (c.desktop.song_side == SongSide::Right) as usize,

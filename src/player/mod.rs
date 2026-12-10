@@ -141,6 +141,40 @@ pub struct Capabilities {
     pub can_pause: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    Playlist,
+    Track,
+}
+
+impl Repeat {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "None" => Some(Repeat::Off),
+            "Playlist" => Some(Repeat::Playlist),
+            "Track" => Some(Repeat::Track),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Repeat::Off => "None",
+            Repeat::Playlist => "Playlist",
+            Repeat::Track => "Track",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Repeat::Off => Repeat::Playlist,
+            Repeat::Playlist => Repeat::Track,
+            Repeat::Track => Repeat::Off,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub player: PlayerInfo,
@@ -150,6 +184,8 @@ pub struct Snapshot {
     pub position: f64,
     pub sampled_at: Instant,
     pub caps: Capabilities,
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
 }
 
 #[derive(Debug, Clone)]
@@ -169,6 +205,8 @@ pub enum PlayerCommand {
     Previous,
     SeekBy(f64),
     SetPosition(f64),
+    SetShuffle(bool),
+    SetRepeat(Repeat),
 }
 
 pub fn choose<'a>(players: &'a [PlayerInfo], cfg: &PlayerConfig, current: Option<&str>) -> Option<&'a PlayerInfo> {

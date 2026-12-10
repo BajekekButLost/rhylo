@@ -161,6 +161,21 @@ impl Pen<'_> {
         });
     }
 
+    pub fn triangle(&mut self, r: Rect, color: Color, radius: f32, left: bool) {
+        let r = r.inset(radius);
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [radius, 0.0, radius, 0.0],
+            fill: color,
+            stroke: [0.0; 4],
+            shade: [0.0; 4],
+            clip: self.clip,
+            extra: [0.0, 0.0, 0.0, if left { 2.0 } else { 1.0 }],
+            mat: [0.0; 4],
+            edge: [self.edge[0], self.edge[1], 0.0, 0.0],
+        });
+    }
+
     pub fn fill(&mut self, r: Rect, color: Color, radius: f32) {
         self.panel(r, &Panel::flat(color, radius));
     }
@@ -172,6 +187,21 @@ impl Pen<'_> {
             fill: [0.0; 4],
             stroke: [0.0; 4],
             shade: [0.0, 0.0, shadow * 0.18, 0.24 * alpha],
+            clip: self.clip,
+            extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 0.0],
+            mat: [0.0; 4],
+            edge: [self.edge[0], self.edge[1], 0.0, 0.0],
+        });
+    }
+
+    pub fn floating_picture(&mut self, r: Rect, radius: f32, alpha: f32, slot: u32, lift: f32) {
+        let soft = r.w * 0.15 * lift;
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [radius, 0.0, soft, 0.0],
+            fill: [0.0; 4],
+            stroke: [0.0; 4],
+            shade: [1.0, -r.w * 0.045, r.w * 0.055 * lift, 0.66 * alpha],
             clip: self.clip,
             extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 0.0],
             mat: [0.0; 4],

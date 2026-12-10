@@ -1559,6 +1559,8 @@ mod tests {
                 position: 0.0,
                 sampled_at: Instant::now(),
                 caps: Default::default(),
+                shuffle: None,
+                repeat: None,
             }))
         };
         app.on_player(snapshot(track.clone()));
