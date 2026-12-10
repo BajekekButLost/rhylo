@@ -120,7 +120,6 @@ struct Shell {
     art_url: Option<String>,
     art_lightness: Option<f32>,
     icon: Option<logo::Variant>,
-    chrome: f32,
     cursor_hidden: bool,
     cursor_icon: CursorIcon,
     last_click: Option<(Instant, (f32, f32))>,
@@ -155,7 +154,6 @@ impl Shell {
             art_url: None,
             art_lightness: None,
             icon: None,
-            chrome: 1.0,
             cursor_hidden: false,
             cursor_icon: CursorIcon::Default,
             last_click: None,
@@ -259,15 +257,6 @@ impl Shell {
         let (Some(gpu), Some(renderer), Some(text)) = (self.gpu.as_mut(), self.renderer.as_mut(), self.text.as_mut()) else { return };
         let (w, h) = gpu.size();
         let playing = app.clock.is_playing();
-        let idle = now.saturating_duration_since(self.last_motion) > CHROME_IDLE;
-        let hide = self.fullscreen && idle && matches!(app.overlay, Overlay::None) && app.guide.is_none() && self.ui.scrub.is_none();
-        let goal = if hide { 0.0 } else { 1.0 };
-        let rate = if goal > self.chrome { 14.0 } else { 4.0 } * motion::pace(app.cfg.desktop.animation_speed);
-        let k = 1.0 - (-dt as f32 * rate).exp();
-        self.chrome += (goal - self.chrome) * k;
-        if (self.chrome - goal).abs() < 0.004 {
-            self.chrome = goal;
-        }
         let family = text::ui_family(&app.cfg.desktop.ui_font_family);
         let ctx = Ctx {
             size: (w as f32, h as f32),
@@ -277,14 +266,13 @@ impl Shell {
             wall: now.saturating_duration_since(self.start).as_secs_f64(),
             fullscreen: self.fullscreen,
             cursor: self.cursor,
-            chrome: self.chrome,
             family,
         };
         let moving = self.scenery.update(dt, playing, &app.cfg.desktop);
         let built = self.ui.build(app, text, &mut self.frame, &ctx);
         let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
         self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
-        self.animating = built.animating || moving || self.chrome != goal || app.needs_animation();
+        self.animating = built.animating || moving || app.needs_animation();
         app.dirty = false;
         let surface = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -721,9 +709,6 @@ impl ApplicationHandler<UserEvent> for Shell {
                     }
                     self.cursor_hidden = false;
                 }
-                if self.chrome < 1.0 {
-                    self.app().dirty = true;
-                }
                 self.update_cursor();
             }
             WindowEvent::CursorLeft { .. } => {
@@ -793,8 +778,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             self.cursor_hidden = true;
         }
-        let chrome_due = self.fullscreen && self.chrome > 0.0 && now.saturating_duration_since(self.last_motion) > CHROME_IDLE;
-        let wants = app.dirty || self.animating || app.needs_animation() || chrome_due;
+        let wants = app.dirty || self.animating || app.needs_animation();
         let max_fps = app.cfg.desktop.max_fps;
         let mut wake = now + IDLE_TICK;
         if wants && !self.occluded {

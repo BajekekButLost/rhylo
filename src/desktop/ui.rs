@@ -60,7 +60,6 @@ pub struct Ctx {
     pub wall: f64,
     pub fullscreen: bool,
     pub cursor: Option<(f32, f32)>,
-    pub chrome: f32,
     pub family: String,
 }
 
@@ -256,6 +255,7 @@ impl Art {
 pub struct Ui {
     pub art: Art,
     layout_in: f32,
+    status_in: f32,
     pub lyrics: LyricsView,
     pub hits: Vec<(Rect, Hit)>,
     pub scrub: Option<f64>,
@@ -288,6 +288,7 @@ impl Default for Ui {
         Self {
             art: Art::default(),
             layout_in: 1.0,
+            status_in: 1.0,
             lyrics: LyricsView::default(),
             hits: Vec::new(),
             scrub: None,
@@ -457,7 +458,8 @@ impl Ui {
         };
         let guide_w = if app.guide.is_some() { (w * 0.36).clamp(340.0 * s, 460.0 * s) } else { 0.0 };
         let content = Rect::new(guide_w, 0.0, w - guide_w, h);
-        let status_h = if app.cfg.appearance.show_status { STATUS_H * s * ctx.chrome } else { 0.0 };
+        self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        let status_h = STATUS_H * s * self.status_in;
         let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
 
         let ready = matches!(app.lyrics, LyricsState::Ready { .. });
@@ -487,11 +489,11 @@ impl Ui {
         } else if header {
             let top = 112.0 * s;
             (
-                Rect::new(body.x + 36.0 * s, body.y + top, body.w - 72.0 * s, body.h - top - 64.0 * s * ctx.chrome.max(0.5)),
+                Rect::new(body.x + 36.0 * s, body.y + top, body.w - 72.0 * s, body.h - top - 64.0 * s),
                 Some((Rect::new(body.x + 24.0 * s, body.y + 20.0 * s, body.w - 48.0 * s, top - 28.0 * s), false)),
             )
         } else {
-            (Rect::new(body.x + 56.0 * s, body.y, body.w - 112.0 * s, body.h - 56.0 * s * ctx.chrome), None)
+            (Rect::new(body.x + 56.0 * s, body.y, body.w - 112.0 * s, body.h - 56.0 * s), None)
         };
 
         {
@@ -776,9 +778,6 @@ impl Ui {
     }
 
     fn draw_footer_bar(&mut self, pen: &mut Pen, app: &App, body: Rect, ink: &Ink, ctx: &Ctx) {
-        if ctx.chrome < 0.02 {
-            return;
-        }
         let s = pen.scale;
         let bar_h = 54.0 * s;
         let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s, body.w - 48.0 * s, bar_h);
@@ -965,7 +964,7 @@ impl Ui {
 
     fn draw_status(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
-        let a = ctx.chrome;
+        let a = self.status_in;
         let pill_h = STATUS_PILL * s;
         let margin = STATUS_MARGIN * s;
         let cy = r.y + STATUS_H * s - margin - pill_h / 2.0;
