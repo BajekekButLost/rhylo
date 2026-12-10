@@ -116,7 +116,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
     let y = if y + height > full.bottom() - 6.0 * s { (y - height).max(full.y + 6.0 * s) } else { y };
     let rect = Rect::new(x, y, width, height);
     let fade = k.min(1.0);
-    let shown = Rect::new(rect.x, rect.y - (1.0 - fade) * 6.0 * s, rect.w, rect.h).scale_about_center(0.97 + 0.03 * fade);
+    let shown = rect;
+    let mark = pen.layer.mark();
+    let origin = (menu.at.0.clamp(rect.x, rect.right()), menu.at.1.clamp(rect.y, rect.bottom()));
     pen.panel(shown, &Panel { shadow: 18.0 * s, ..ink.panel(14.0 * s, s) }.faded(fade));
     if open {
         ui.hits.push((rect, Hit::MenuArea));
@@ -162,6 +164,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
             }
         }
     }
+    pen.layer.transform(mark, origin, if open { 0.92 + 0.08 * fade } else { 0.96 + 0.04 * fade }, (0.0, 0.0));
     let busy = k > 0.0 && k < 1.0;
     if open || k > 0.0 {
         ui.menu = Some(menu);
