@@ -297,7 +297,7 @@ pub struct Ui {
     pub logo: Variant,
     logo_dark: f32,
     lyric_slot: Option<(usize, Rect, [f32; 4])>,
-    lyric_hover: Option<(f64, Rect)>,
+    lyric_hover: Option<(f64, Rect, Rect)>,
 }
 
 impl Default for Ui {
@@ -1321,17 +1321,30 @@ impl Ui {
             self.lyric_hover = None;
             return;
         };
-        let shown = target.or_else(|| self.lyric_hover.map(|(time, last)| (time, self.relocate_lyric(time, last))));
+        let last = self.lyric_hover;
+        let shown = target.or_else(|| last.map(|(time, r, _)| (time, self.relocate_lyric(time, r))));
         if k <= 0.001 {
             self.lyric_hover = None;
             return;
         }
         let Some((time, r)) = shown else { return };
-        self.lyric_hover = Some((time, r));
+        let edges = [r.x, r.y, r.right(), r.bottom()];
+        let from = last.filter(|(t, _, _)| *t != time && k > 0.3).map(|(_, _, d)| [d.x, d.y, d.right(), d.bottom()]);
+        let mut at = [0.0; 4];
+        for (i, e) in edges.iter().enumerate() {
+            let glide = motion::key("lyric-hover-glide", i);
+            if let Some(f) = from {
+                self.motion.glide(glide, f[i] - e, true);
+            }
+            at[i] = e + self.motion.glide(glide, 0.0, false);
+        }
+        let drawn = Rect::new(at[0], at[1], at[2] - at[0], at[3] - at[1]);
+        self.lyric_hover = Some((time, r, drawn));
+        let r = drawn;
         let s = ctx.scale;
         let ch = lyrics::row_height(&app.cfg, s);
         let words = app.cfg.scroll.click_seek == ClickSeek::Words;
-        let (px, py) = if words { (ch * 0.4, ch * 0.08) } else { (ch * 0.7, ch * 0.12) };
+        let (px, py) = if words { (ch * 0.45, 0.0) } else { (ch * 0.7, ch * 0.12) };
         let b = Rect::new(r.x - px, r.y - py, r.w + px * 2.0, r.h + py * 2.0);
         let radius = if words { b.h * 0.5 } else { (b.h * 0.5).min(ch * 0.75) };
         let Some(q) = frame.scene.quads.get_mut(slot) else { return };
