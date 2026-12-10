@@ -85,7 +85,7 @@ The GIFs below show `rhylo tui`, the terminal mode:
 - **Interlude dots** during instrumental breaks.
 - **Local library**: import your own syncs from a file, the clipboard or a URL, in [many formats](#local-library).
 - **Per-track timing offsets**, set live while the song plays and remembered for next time.
-- **Playback controls**: play/pause, seek, skip, scrub the progress bar and click a lyric to jump to it. Turn them off to keep Rhylo read-only.
+- **Playback controls**: play/pause, seek, skip, shuffle and repeat (when the player supports them), scrub the progress bar and click a lyric to jump to it. Turn them off to keep Rhylo read-only.
 - **Mouse support in the terminal**: wheel scrolling and clicking through lyrics, dialogs and settings. The terminal stays keyboard-first; the window is made for the mouse.
 - **In-app settings** for everything, plus a short welcome tour on first launch.
 - **Cached lyrics**, so repeat plays need no requests.
@@ -303,8 +303,8 @@ In Settings → Window:
 
 | Setting | What it does |
 | --- | --- |
-| Layout | `auto` splits the window into a song half and a lyrics half when it is wider than 1080 pixels and stacks them in narrower ones; `side by side` and `stacked` keep one layout |
-| Song side | Which half holds the cover and song details in the side by side layout, `left` by default |
+| Layout | `auto` puts the song next to the lyrics when the window is wider than 1080 pixels, with the lyrics taking 60% of the width, and stacks them in narrower ones; `side by side` and `stacked` keep one layout |
+| Song side | Which side holds the cover and song details in the side by side layout, `left` by default |
 | Notification position | Where short messages appear: `top`, `bottom` (the default) or a corner. They move aside so they never cover the controls |
 | Style switch | Shows a Rise / Flow switch in the status bar (off by default) |
 | Background vocals button | Shows a button in the status bar that hides or shows background vocals when the song has them (off by default) |
