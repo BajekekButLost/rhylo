@@ -169,6 +169,131 @@ refresh_icons() {
     fi
 }
 
+write_icon_follower() {
+    cat >"$1" <<'EOF'
+#!/bin/sh
+set -u
+
+DATA_HOME="${1:-${XDG_DATA_HOME:-$HOME/.local/share}}"
+ICONS="$DATA_HOME/rhylo/icons"
+HICOLOR="$DATA_HOME/icons/hicolor"
+TARGET="$HICOLOR/scalable/apps/rhylo.svg"
+PORTAL="org.freedesktop.portal.Desktop"
+PORTAL_PATH="/org/freedesktop/portal/desktop"
+
+has() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+portal_scheme() {
+    if has busctl; then
+        busctl --user call "$PORTAL" "$PORTAL_PATH" org.freedesktop.portal.Settings \
+            ReadOne ss org.freedesktop.appearance color-scheme 2>/dev/null
+    elif has gdbus; then
+        gdbus call --session --dest "$PORTAL" --object-path "$PORTAL_PATH" \
+            --method org.freedesktop.portal.Settings.ReadOne org.freedesktop.appearance color-scheme 2>/dev/null
+    fi | grep -o '[0-9][0-9]*' | tail -n 1
+}
+
+gnome_scheme() {
+    case "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)" in
+        *prefer-dark*) echo 1 ;;
+        *prefer-light*) echo 2 ;;
+        *) echo 0 ;;
+    esac
+}
+
+variant() {
+    scheme=$(portal_scheme)
+    if [ -z "$scheme" ] && has gsettings; then
+        scheme=$(gnome_scheme)
+    fi
+    if [ "$scheme" = 1 ]; then
+        echo dark
+    else
+        echo light
+    fi
+}
+
+apply() {
+    want="$ICONS/$(variant).svg"
+    [ -f "$want" ] || want="$ICONS/light.svg"
+    [ -f "$want" ] || return 0
+    cmp -s "$want" "$TARGET" && return 0
+
+    mkdir -p "${TARGET%/*}"
+    cp "$want" "$TARGET.new" && mv -f "$TARGET.new" "$TARGET"
+    touch "$HICOLOR"
+    if has gtk-update-icon-cache && [ -f "$HICOLOR/icon-theme.cache" ]; then
+        gtk-update-icon-cache -q -t -f "$HICOLOR" >/dev/null 2>&1
+    fi
+    return 0
+}
+
+changes() {
+    if has gdbus; then
+        gdbus monitor --session --dest "$PORTAL" --object-path "$PORTAL_PATH"
+    elif has dbus-monitor; then
+        dbus-monitor --session "type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged'"
+    elif has gsettings; then
+        gsettings monitor org.gnome.desktop.interface color-scheme
+    fi
+}
+
+apply
+[ "${2:-}" = "--once" ] && exit 0
+
+changes | while IFS= read -r line; do
+    case "$line" in
+        *color-scheme*) apply ;;
+    esac
+done
+exit 1
+EOF
+}
+
+systemd_unit_escape() {
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g'
+}
+
+can_follow_scheme() {
+    has systemctl && systemctl --user show-environment >/dev/null 2>&1 &&
+        { has busctl || has gdbus || has gsettings; } &&
+        { has gdbus || has dbus-monitor || has gsettings; }
+}
+
+install_icon_follower() {
+    follower="$APP_DATA/icon-follow.sh"
+    units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    mkdir -p "$units"
+    write_icon_follower "$follower"
+    chmod 755 "$follower"
+
+    cat >"$units/$BIN-icon.service" <<EOF
+[Unit]
+Description=Switch the Rhylo icon between light and dark with the colour scheme
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/bin/sh "$(systemd_unit_escape "$follower")" "$(systemd_unit_escape "$DATA_HOME")"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+
+    /bin/sh "$follower" "$DATA_HOME" --once
+    systemctl --user daemon-reload || true
+    systemctl --user enable "$BIN-icon.service" >/dev/null 2>&1 ||
+        warn "could not enable $BIN-icon.service, the icon will not follow the colour scheme"
+    if systemctl --user is-active -q graphical-session.target; then
+        systemctl --user restart "$BIN-icon.service" ||
+            warn "could not start $BIN-icon.service"
+    fi
+}
+
 install_icon() {
     icon="$HICOLOR/scalable/apps/$BIN.svg"
     mkdir -p "$APP_DATA/icons" "${icon%/*}"
@@ -178,6 +303,18 @@ install_icon() {
         return
     fi
     cp "$TMP/light.svg" "$APP_DATA/icons/light.svg"
+
+    if ! fetch_logo dark; then
+        warn "could not get the dark Rhylo icon, using the light one"
+    elif ! can_follow_scheme; then
+        warn "no systemd user session or D-Bus tools, the icon will not follow the colour scheme"
+    else
+        cp "$TMP/dark.svg" "$APP_DATA/icons/dark.svg"
+        install_icon_follower
+        return
+    fi
+
+    rm -f "$APP_DATA/icons/dark.svg"
     cp "$TMP/light.svg" "$icon"
     refresh_icons
 }
