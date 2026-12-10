@@ -1002,7 +1002,9 @@ impl Ui {
             let iw = if icon { (STATUS_ICON + STATUS_ICON_GAP) * s } else { 0.0 };
             STATUS_PAD * s * 2.0 + iw + pen.measure(label, STATUS_TEXT, 600)
         };
-        let player_chip = Rect::new(r.x + margin, cy - pill_h / 2.0, chip_w(pen, &left, true), pill_h);
+        let mark = pill_h + 4.0 * s;
+        self.logo(pen, Rect::new(r.x + margin, cy - mark / 2.0, mark, mark), a);
+        let player_chip = Rect::new(r.x + margin + mark + STATUS_GAP * s + 2.0 * s, cy - pill_h / 2.0, chip_w(pen, &left, true), pill_h);
         let hot = self.hover("status-player", 0, player_chip);
         let down = self.press("status-player", 0, player_chip);
         pen.panel(player_chip.scale_about_center(1.0 - 0.03 * down), &ink.chip(pill_h / 2.0, s, hot, down).faded(a));
