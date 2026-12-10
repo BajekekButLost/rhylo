@@ -143,6 +143,21 @@ impl Pen<'_> {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn arc(&mut self, cx: f32, cy: f32, radius: f32, thickness: f32, turn: f32, half_span: f32, color: Color) {
+        let e = radius + thickness;
+        self.layer.quads.push(Quad {
+            rect: [cx - e, cy - e, e * 2.0, e * 2.0],
+            shape: [radius, thickness / 2.0, 0.0, 0.0],
+            fill: color,
+            stroke: [0.0; 4],
+            shade: [half_span, 0.0, 0.0, 0.0],
+            clip: self.clip,
+            extra: [0.0, 0.0, turn, 3.0],
+            mat: [0.0; 4],
+        });
+    }
+
     pub fn fill(&mut self, r: Rect, color: Color, radius: f32) {
         self.panel(r, &Panel::flat(color, radius));
     }

@@ -54,6 +54,14 @@ fn vs(@builtin(vertex_index) vi: u32, i: Inst) -> Out {
     return o;
 }
 
+fn sd_arc(p_in: vec2<f32>, sc: vec2<f32>, ra: f32, rb: f32) -> f32 {
+    let p = vec2<f32>(abs(p_in.x), p_in.y);
+    if sc.y * p.x > sc.x * p.y {
+        return length(p - sc * ra) - rb;
+    }
+    return abs(length(p) - ra) - rb;
+}
+
 fn rounded(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - half + vec2<f32>(r);
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
@@ -117,7 +125,10 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let rel = o.screen - center;
     let flip = select(1.0, -1.0, o.extra.w > 1.5);
     let tri = triangle(vec2<f32>(rel.x * flip, rel.y), vec2<f32>(-half.x, -half.y), vec2<f32>(half.x, 0.0), vec2<f32>(-half.x, half.y)) - o.shape.x;
-    let d = select(rounded(rel, half, radius), tri, o.extra.w > 0.5);
+    let turn = vec2<f32>(cos(o.extra.z), sin(o.extra.z));
+    let spun = vec2<f32>(turn.x * rel.x + turn.y * rel.y, -turn.y * rel.x + turn.x * rel.y);
+    let arc = sd_arc(spun, vec2<f32>(sin(o.shade.x), cos(o.shade.x)), o.shape.x, o.shape.y);
+    let d = select(select(rounded(rel, half, radius), tri, o.extra.w > 0.5), arc, o.extra.w > 2.5);
     let n = rounded_normal(rel, half, radius);
     let local = clamp((o.screen - o.rect.xy) / max(o.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
     let pic = textureSample(picture, samp, vec2<f32>(o.extra.z + clamp(local.x, 0.001, 0.999) * 0.5, local.y));

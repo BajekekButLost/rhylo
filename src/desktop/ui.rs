@@ -964,18 +964,15 @@ impl Ui {
     }
 
     fn spinner(&self, pen: &mut Pen, cx: f32, cy: f32, size: f32, ink: &Ink, wall: f64) {
-        const DOTS: usize = 10;
-        let head = (wall * 1.1).fract() as f32 * DOTS as f32;
-        let ring = size / 2.0;
-        let dot = size * 0.16;
-        for i in 0..DOTS {
-            let angle = i as f32 / DOTS as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-            let behind = (head - i as f32).rem_euclid(DOTS as f32) / DOTS as f32;
-            let k = (1.0 - behind).powf(1.6);
-            let d = dot * (0.7 + 0.3 * k);
-            let (x, y) = (cx + angle.cos() * (ring - dot / 2.0), cy + angle.sin() * (ring - dot / 2.0));
-            pen.fill(Rect::new(x - d / 2.0, y - d / 2.0, d, d), ink.t(0.18 + 0.72 * k), d / 2.0);
-        }
+        use std::f32::consts::{PI, TAU};
+        let thick = size * 0.1;
+        let ring = size / 2.0 - thick / 2.0;
+        let t = wall as f32;
+        let breathe = 0.5 - 0.5 * (t * 2.4).cos();
+        let span = 0.16 * PI + 0.58 * PI * breathe;
+        let turn = (t * 1.25 * TAU + breathe * 0.9).rem_euclid(TAU);
+        pen.arc(cx, cy, ring, thick, 0.0, PI, ink.t(0.12));
+        pen.arc(cx, cy, ring, thick, turn, span, ink.t(0.85));
     }
 
     fn draw_status(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
