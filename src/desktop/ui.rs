@@ -154,6 +154,10 @@ impl Ink {
 
     pub fn bar_chip(&self, radius: f32, scale: f32, hot: f32, down: f32) -> Panel {
         Panel {
+            border: 0.0,
+            stroke: [0.0; 4],
+            shadow: 0.0,
+            shadow_alpha: 0.0,
             rim: 0.0,
             sheen: 0.0,
             cap: 0.0,
@@ -955,8 +959,10 @@ impl Ui {
         let thick = (8.0 + 2.0 * hot) * s;
         let bar = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
         pen.panel(bar, &Panel {
-            shadow: 4.0 * s,
-            shadow_alpha: 0.14,
+            shadow: 0.0,
+            shadow_alpha: 0.0,
+            border: 0.0,
+            stroke: [0.0; 4],
             rim: 0.0,
             sheen: 0.0,
             cap: 0.0,
@@ -1274,7 +1280,6 @@ impl Ui {
             let chip = ink.bar_chip(pill_h / 2.0, s, hot, down);
             pen.panel(b.scale_about_center(1.0 - 0.04 * down), &Panel {
                 fill: mix_color(chip.fill, rgba(ink.bright(), 0.42), lit),
-                stroke: ink.rim(chip.stroke[3] + 0.2 * lit),
                 ..chip
             }.faded(a));
             let alpha = 0.66 + 0.2 * hot + 0.34 * lit;
@@ -1302,7 +1307,7 @@ impl Ui {
         let px = self.motion.glide(motion::key("status-style", 0), cx - seg.x, false);
         let pw = self.motion.glide(motion::key("status-style", 1), cw, false);
         let knob_h = pill_h - inset * 2.0;
-        let knob = Panel { rim: 0.0, sheen: 0.0, cap: 0.0, inset: 0.0, ..ink.lens(knob_h / 2.0, s) };
+        let knob = Panel { border: 0.0, stroke: [0.0; 4], shadow: 0.0, shadow_alpha: 0.0, rim: 0.0, sheen: 0.0, cap: 0.0, inset: 0.0, ..ink.lens(knob_h / 2.0, s) };
         pen.panel(Rect::new(seg.x + px, seg.y + inset, pw, knob_h), &knob.faded(a));
         for (j, ((label, _, tip), (x, w))) in styles.iter().zip(spans).enumerate() {
             let b = Rect::new(x, seg.y, w, seg.h);
