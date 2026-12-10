@@ -283,6 +283,8 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
     let nav = Nav::of(&rows);
     let mut hovered: Option<usize> = None;
 
+    let open_mark = pen.layer.mark();
+    let open = ui.motion.toward(motion::key("guide-open", 0), true, motion::OPEN * 1.6, motion::CLOSE, EASE_OUT);
     let panel = r.inset(14.0 * s);
     pen.panel(panel, &ink.panel(24.0 * s, s));
     let pad = 28.0 * s;
@@ -575,6 +577,8 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
     pen.paragraph(&hint_text, hint, 13.0, 500, color, TextAlign::Left);
     pen.layer.fade(hint_mark, k);
     pen.layer.slide(hint_mark, (0.0, (1.0 - k) * 4.0 * s));
+    pen.layer.fade(open_mark, open);
+    pen.layer.transform(open_mark, (panel.x, panel.y + panel.h / 2.0), 0.97 + 0.03 * open, (-(1.0 - open) * 20.0 * s, 0.0));
 
     waiting || found_at.is_some() || matches!(app.lyrics, LyricsState::Loading | LyricsState::Waiting) || app.snapshot.is_none()
 }
