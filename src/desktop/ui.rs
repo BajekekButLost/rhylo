@@ -1022,28 +1022,60 @@ impl Ui {
             let on = app.cfg.lyrics.romanization;
             toggles.push((Icon::ROMANIZATION, Action::ToggleRomanization, on, if on { "Hide romanization" } else { "Show romanization" }));
         }
-        if lyrics.lines.iter().any(|l| !l.background.is_empty()) {
+        if app.cfg.desktop.status_vocals && lyrics.lines.iter().any(|l| !l.background.is_empty()) {
             let on = app.cfg.lyrics.background_vocals;
             toggles.push((Icon::VOCALS, Action::ToggleBackgroundVocals, on, if on { "Hide background vocals" } else { "Show background vocals" }));
         }
+        let show_styles = app.cfg.desktop.status_style;
         let styles = [
             ("Rise", VisualStyle::Rise, "Words rise and glow as they are sung"),
             ("Flow", VisualStyle::Flow, "A soft edge sweeps through each line"),
         ];
         let inset = 3.0 * s;
         let widths: Vec<f32> = styles.iter().map(|(l, ..)| pen.measure(l, STATUS_TEXT, 600) + 24.0 * s).collect();
-        let seg_w = widths.iter().sum::<f32>() + inset * 2.0;
-        let total = seg_w + toggles.len() as f32 * (pill_h + STATUS_GAP * s) + if toggles.is_empty() { 0.0 } else { 4.0 * s };
-        if hi - lo < total {
+        let seg_w = if show_styles { widths.iter().sum::<f32>() + inset * 2.0 } else { 0.0 };
+        let gap = if show_styles && !toggles.is_empty() { 4.0 * s + STATUS_GAP * s } else { 0.0 };
+        let total = seg_w + gap + toggles.len() as f32 * (pill_h + STATUS_GAP * s) - if toggles.is_empty() { 0.0 } else { STATUS_GAP * s };
+        if total <= 0.0 || hi - lo < total {
             return;
         }
         let x0 = (mid - total / 2.0).min(hi - total).max(lo);
         let seg = Rect::new(x0, cy - pill_h / 2.0, seg_w, pill_h);
+        let mut x = seg.right() + gap;
+        if show_styles {
+            self.status_styles(pen, app, seg, &styles, &widths, inset, ink, a);
+        }
+        for (j, (icon, action, on, tip)) in toggles.into_iter().enumerate() {
+            let b = Rect::new(x, cy - pill_h / 2.0, pill_h, pill_h);
+            let hot = self.hover("status-toggle", j, b);
+            let down = self.press("status-toggle", j, b);
+            let lit = self.motion.latch(motion::key("status-toggle-on", j), on, motion::FADE, motion::FADE, motion::EASE);
+            let chip = ink.chip(pill_h / 2.0, s, hot, down);
+            pen.panel(b.scale_about_center(1.0 - 0.04 * down), &Panel {
+                fill: mix_color(chip.fill, rgba(ink.bright(), 0.42), lit),
+                stroke: ink.rim(chip.stroke[3] + 0.2 * lit),
+                sheen: chip.sheen + 0.06 * lit,
+                cap: chip.cap + 0.04 * lit,
+                ..chip
+            }.faded(a));
+            let alpha = 0.66 + 0.2 * hot + 0.34 * lit;
+            pen.icon(icon, b.x + b.w / 2.0, cy, STATUS_ICON + 1.0, ink.t(alpha.min(1.0) * a));
+            self.hits.push((b, Hit::Action(action)));
+            self.tip(b, tip);
+            x += pill_h + STATUS_GAP * s;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn status_styles(&mut self, pen: &mut Pen, app: &App, seg: Rect, styles: &[(&str, VisualStyle, &str)], widths: &[f32], inset: f32, ink: &Ink, a: f32) {
+        let s = pen.scale;
+        let pill_h = seg.h;
+        let cy = seg.y + seg.h / 2.0;
         pen.panel(seg, &ink.chip(pill_h / 2.0, s, 0.0, 0.0).faded(a));
         let cur = styles.iter().position(|(_, v, _)| *v == app.cfg.appearance.style).unwrap_or(0);
         let mut sx = seg.x + inset;
         let mut spans = Vec::with_capacity(styles.len());
-        for w in &widths {
+        for w in widths {
             spans.push((sx, *w));
             sx += w;
         }
@@ -1063,26 +1095,6 @@ impl Ui {
                 self.hits.push((b, Hit::Action(Action::ToggleStyle)));
                 self.tip(b, tip);
             }
-        }
-        let mut x = seg.right() + STATUS_GAP * s + 4.0 * s;
-        for (j, (icon, action, on, tip)) in toggles.into_iter().enumerate() {
-            let b = Rect::new(x, cy - pill_h / 2.0, pill_h, pill_h);
-            let hot = self.hover("status-toggle", j, b);
-            let down = self.press("status-toggle", j, b);
-            let lit = self.motion.latch(motion::key("status-toggle-on", j), on, motion::FADE, motion::FADE, motion::EASE);
-            let chip = ink.chip(pill_h / 2.0, s, hot, down);
-            pen.panel(b.scale_about_center(1.0 - 0.04 * down), &Panel {
-                fill: mix_color(chip.fill, rgba(ink.bright(), 0.42), lit),
-                stroke: ink.rim(chip.stroke[3] + 0.2 * lit),
-                sheen: chip.sheen + 0.06 * lit,
-                cap: chip.cap + 0.04 * lit,
-                ..chip
-            }.faded(a));
-            let alpha = 0.66 + 0.2 * hot + 0.34 * lit;
-            pen.icon(icon, b.x + b.w / 2.0, cy, STATUS_ICON + 1.0, ink.t(alpha.min(1.0) * a));
-            self.hits.push((b, Hit::Action(action)));
-            self.tip(b, tip);
-            x += pill_h + STATUS_GAP * s;
         }
     }
 

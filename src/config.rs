@@ -61,6 +61,8 @@ pub struct DesktopConfig {
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
     pub max_fps: u32,
+    pub status_style: bool,
+    pub status_vocals: bool,
 }
 
 impl Default for DesktopConfig {
@@ -82,6 +84,8 @@ impl Default for DesktopConfig {
             start_fullscreen: false,
             hide_cursor: true,
             max_fps: 0,
+            status_style: false,
+            status_vocals: false,
         }
     }
 }

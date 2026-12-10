@@ -604,6 +604,24 @@ fn desktop_sections() -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "desktop.statusStyle",
+                    "Style switch",
+                    "Show a Rise / Flow switch in the status bar.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.status_style,
+                        set: |c, v| c.desktop.status_style = v,
+                    },
+                ),
+                setting(
+                    "desktop.statusVocals",
+                    "Background vocals button",
+                    "Show a button in the status bar that hides or shows background vocals when the song has them.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.status_vocals,
+                        set: |c, v| c.desktop.status_vocals = v,
+                    },
+                ),
+                setting(
                     "desktop.maxFps",
                     "Frame rate limit",
                     "Display follows the screen's refresh rate. A lower cap saves power on fast screens.",
@@ -638,7 +656,7 @@ pub fn sections_for(cfg: &Config, pixel: bool, desktop: bool) -> Vec<Section> {
                     "Track header" => i.desc = "Cover, title, artist, album and the sync source beside or above the lyrics.".into(),
                     "Progress bar" => i.desc = "Song position with a bar you can click and drag to seek.".into(),
                     "Status bar" => {
-                        i.desc = "Player, lyric style and display switches, offset, Syncs, Library, Settings and fullscreen along the bottom of the window.".into()
+                        i.desc = "Player, display switches, offset, Syncs, Library, Settings and fullscreen along the bottom of the window.".into()
                     }
                     "Seek step" => i.desc = "How far the ← and → keys seek.".into(),
                     "Global offset" => i.desc = "Shifts every song's lyrics. Positive shows lines earlier. Per-track offsets add to this.".into(),
