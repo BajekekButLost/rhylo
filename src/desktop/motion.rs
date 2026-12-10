@@ -12,8 +12,8 @@ pub const POP_IN: f32 = 0.15;
 pub const POP_OUT: f32 = 0.1;
 pub const OPEN: f32 = 0.22;
 pub const CLOSE: f32 = 0.15;
-pub const BAR_IN: f32 = 0.48;
-pub const BAR_OUT: f32 = 0.34;
+pub const MORPH_IN: f32 = 0.46;
+pub const MORPH_OUT: f32 = 0.34;
 const GLIDE_HZ: f64 = 4.5;
 const GLIDE_REST: f64 = 0.05;
 const PRESS_SALT: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -28,6 +28,7 @@ pub struct Bezier {
 
 pub const EASE_OUT: Bezier = Bezier::new(0.23, 1.0, 0.32, 1.0);
 pub const EASE: Bezier = Bezier::new(0.25, 0.1, 0.25, 1.0);
+pub const MORPH: Bezier = Bezier::new(0.4, 0.0, 0.2, 1.0);
 
 impl Bezier {
     pub const fn new(x1: f32, y1: f32, x2: f32, y2: f32) -> Self {

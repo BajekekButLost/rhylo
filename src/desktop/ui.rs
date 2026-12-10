@@ -312,6 +312,7 @@ pub struct Ui {
     logo_dark: f32,
     lyric_slot: Option<(usize, Rect, [f32; 4])>,
     lyric_hover: Option<(f64, Rect, Rect)>,
+    dock_moving: bool,
 }
 
 impl Default for Ui {
@@ -358,6 +359,7 @@ impl Default for Ui {
             logo_dark: 0.0,
             lyric_slot: None,
             lyric_hover: None,
+            dock_moving: false,
         }
     }
 }
@@ -505,20 +507,22 @@ impl Ui {
         self.dock_bottom = below;
         let mix = |a: f32, b: f32| a + (b - a) * below;
         self.dock = Rect::new(mix(w - dock_full, 0.0), mix(0.0, h - dock_tall), mix(dock_full, w), mix(h, dock_tall));
-        self.dock_k = self.motion.toward(motion::key("settings-docked", 0), self.docked, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
-        let dock_k = self.motion.toward(motion::key("settings-dock", 0), self.docked && settings_open, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        self.dock_k = self.motion.toward(motion::key("settings-docked", 0), self.docked, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+        let dock_k = self.motion.toward(motion::key("settings-dock", 0), self.docked && settings_open, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         let side = app.guide.is_none()
-            && dock_k <= 0.0
             && match app.cfg.desktop.layout {
                 WindowLayout::Side => w > 620.0 * s,
                 WindowLayout::Stacked => false,
                 WindowLayout::Auto => w > 1080.0 * s,
             };
         let guide_w = if app.guide.is_some() { (w * 0.44).clamp(420.0 * s, 600.0 * s).min(w * 0.62) } else { 0.0 };
-        let content = Rect::new(guide_w, 0.0, w - guide_w - dock_full * dock_k * (1.0 - below), h - dock_tall * dock_k * below);
-        self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open), motion::BAR_IN, motion::BAR_OUT, motion::EASE_OUT);
+        let shrunk = |k: f32| Rect::new(guide_w, 0.0, w - guide_w - dock_full * k * (1.0 - below), h - dock_tall * k * below);
+        let content = shrunk(dock_k);
+        let status_shown = app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open);
+        self.status_in = 1.0 - self.motion.latch(motion::key("status-hidden", 0), !status_shown, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         let status_h = STATUS_H * s * self.status_in;
-        let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
+        let body_of = |c: Rect| Rect::new(c.x, c.y, c.w, c.h - status_h);
+        let body = body_of(content);
 
         let ready = matches!(app.lyrics, LyricsState::Ready { .. });
         let lyrics_id = app.prepared().map(|(_, id)| id).unwrap_or(0);
@@ -533,27 +537,14 @@ impl Ui {
         animating |= !self.reveal.is_settled();
 
         let header = app.cfg.appearance.show_header && app.track.is_some();
-        let (lyrics_area, info_area) = if side && header {
-            let song_w = body.w * 0.4;
-            let lyrics_w = body.w - song_w;
-            let pad = if ctx.fullscreen { 72.0 } else { 40.0 } * s;
-            let song_right = app.cfg.desktop.song_side == SongSide::Right;
-            let (song_x, lyrics_x) = if song_right { (body.x + lyrics_w, body.x) } else { (body.x, body.x + song_w) };
-            let margin = (song_w * 0.12).max(pad);
-            let col = (song_w - margin * 2.0).max(240.0 * s).min(song_w);
-            (
-                Rect::new(lyrics_x + pad, body.y, lyrics_w - pad * 2.0, body.h),
-                Some((Rect::new(song_x + (song_w - col) / 2.0, body.y + pad, col, body.h - pad * 2.0), true)),
-            )
-        } else if header {
-            let top = 112.0 * s;
-            (
-                Rect::new(body.x + 36.0 * s, body.y + top, body.w - 72.0 * s, body.h - top - 64.0 * s),
-                Some((Rect::new(body.x + 24.0 * s, body.y + 20.0 * s, body.w - 48.0 * s, top - 28.0 * s), false)),
-            )
-        } else {
-            (Rect::new(body.x + 56.0 * s, body.y, body.w - 112.0 * s, body.h - 56.0 * s), None)
-        };
+        let (open_lyrics, open_info) = areas(body_of(shrunk(0.0)), side, header, app, ctx);
+        let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, app, ctx);
+        let lyrics_area = open_lyrics.lerp(&docked_lyrics, dock_k);
+        let moving = dock_k > 0.0 && dock_k < 1.0;
+        let wrap = if moving { open_lyrics.w.min(docked_lyrics.w) } else { lyrics_area.w };
+        let lyrics_render = Rect::new(lyrics_area.x + (lyrics_area.w - wrap) / 2.0, lyrics_area.y, wrap, lyrics_area.h);
+        let reflow = moving || self.dock_moving;
+        self.dock_moving = moving;
 
         {
             let mut pen = Pen {
@@ -566,17 +557,18 @@ impl Ui {
             };
             self.hits.push((Rect::new(0.0, 0.0, w, 28.0 * s), Hit::Drag));
             let mark = pen.layer.mark();
-            let mode = match info_area {
+            let mode = match open_info {
                 Some((_, true)) => 2,
                 Some((_, false)) => 1,
                 None => 0,
             };
             let (k, _) = self.motion.enter(motion::key("layout", 0), mode, motion::OPEN * 1.4);
             self.layout_in = k;
-            match info_area {
-                Some((r, true)) => self.draw_side(&mut pen, app, r, &ink, ctx),
-                Some((r, false)) => self.draw_stacked(&mut pen, app, r, body, &ink, ctx),
-                None => self.draw_footer_bar(&mut pen, app, body, &ink, ctx),
+            match (open_info, docked_info) {
+                (Some((_, true)), Some((to, _))) if dock_k >= 1.0 => self.draw_stacked(&mut pen, app, to, body, &ink, ctx),
+                (Some((from, true)), Some((to, _))) => self.draw_side(&mut pen, app, from, &ink, ctx, Some((to, dock_k))),
+                (Some((from, _)), Some((to, _))) => self.draw_stacked(&mut pen, app, from.lerp(&to, dock_k), body, &ink, ctx),
+                _ => self.draw_footer_bar(&mut pen, app, body, &ink, ctx),
             }
             pen.layer.fade(mark, k);
             let away = (1.0 - k) * 12.0 * s;
@@ -602,8 +594,8 @@ impl Ui {
                     cfg: &app.cfg,
                     theme: &app.theme,
                     follow: &app.follow,
-                    area: lyrics_area,
-                    blend: false,
+                    area: lyrics_render,
+                    blend: reflow,
                     scale: s,
                     text: ink.text,
                     reveal: self.reveal.position as f32,
@@ -673,11 +665,13 @@ impl Ui {
             self.draw_status(&mut pen, app, Rect::new(content.x, h - status_h, content.w, status_h), &ink, ctx);
         }
 
+        let settings_shown = settings_open || matches!(app.closing, Some(Overlay::Settings(_)));
+        let docked_view = if settings_shown { self.dock_k } else { 0.0 };
         frame.blur = 0.0;
         frame.dim = 1.0;
         if modal > 0.001 {
             frame.blur = app.cfg.desktop.glass_blur.clamp(0.0, 1.0).max(0.05) * modal.min(1.0);
-            frame.dim = 1.0 - 0.28 * modal.min(1.0) * (1.0 - dock_k);
+            frame.dim = 1.0 - 0.28 * modal.min(1.0) * (1.0 - docked_view);
         }
         if app.guide.is_some() {
             frame.blur = frame.blur.max(app.cfg.desktop.glass_blur.clamp(0.05, 1.0));
@@ -700,7 +694,7 @@ impl Ui {
             }
             if modal > 0.001 {
                 let full = Rect::new(0.0, 0.0, w, h);
-                let k = modal.min(1.0) * (1.0 - dock_k);
+                let k = modal.min(1.0) * (1.0 - docked_view);
                 if k > 0.001 {
                     pen.panel(full, &Panel { glass: 0.7 * k, ..Panel::flat([0.0, 0.0, 0.0, 0.26], 0.0) });
                     pen.chunk();
@@ -721,14 +715,14 @@ impl Ui {
                     self.hits.truncate(keep);
                     self.modal_rect = None;
                 }
-                let side = if matches!(app.overlay, Overlay::Settings(_)) || matches!(app.closing, Some(Overlay::Settings(_))) { self.dock_k } else { 0.0 };
-                let away = rise * 3.0 * s * settle * side;
+                let side = docked_view;
                 let below = self.dock_bottom;
+                let push = (side - dock_k).max(0.0);
                 pen.layer.transform(
                     mark,
                     (w / 2.0, h / 2.0),
                     1.0 - grow * settle * (1.0 - side),
-                    (away * (1.0 - below), away * below + rise * s * settle * (1.0 - side)),
+                    (dock_full * push * (1.0 - below), dock_tall * push * below + rise * s * settle * (1.0 - side)),
                 );
                 pen.chunk();
             }
@@ -761,7 +755,7 @@ impl Ui {
         }
     }
 
-    fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, floating: bool) {
+    fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, floating: f32) {
         let shown = |slot: Option<u32>| slot.filter(|_| app.cfg.appearance.album_art);
         let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
         let hot = self.hover("cover", 0, r);
@@ -781,19 +775,19 @@ impl Ui {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn art_layer(&self, pen: &mut Pen, slot: Option<u32>, r: Rect, ink: &Ink, alpha: f32, lift: f32, floating: bool) {
+    fn art_layer(&self, pen: &mut Pen, slot: Option<u32>, r: Rect, ink: &Ink, alpha: f32, lift: f32, floating: f32) {
         let radius = r.w * 0.06;
         let s = pen.scale;
         match slot {
-            Some(slot) if floating => pen.floating_picture(r, radius, alpha, slot, lift),
-            Some(slot) => pen.picture(r, radius, alpha, 34.0 * s * lift, slot),
+            Some(slot) => pen.floating_picture(r, radius, alpha, slot, lift, floating),
             None => {
                 let mark = pen.layer.mark();
                 let base = ink.panel(radius, s);
-                let panel = if floating {
-                    Panel { shadow: r.w * 0.15 * lift, shadow_alpha: 0.45, ..base }
-                } else {
-                    base
+                let m = |a: f32, b: f32| a + (b - a) * floating;
+                let panel = Panel {
+                    shadow: m(base.shadow, r.w * 0.15 * lift),
+                    shadow_alpha: m(base.shadow_alpha, 0.45),
+                    ..base
                 };
                 pen.panel(r, &Panel {
                     fill: [ink.accent.r * 0.35, ink.accent.g * 0.35, ink.accent.b * 0.35, 0.55],
@@ -805,7 +799,7 @@ impl Ui {
         }
     }
 
-    fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
+    fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx, morph: Option<(Rect, f32)>) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
         let source = source_line(app);
@@ -827,50 +821,78 @@ impl Ui {
         let width = art.max(260.0 * s);
         let r = Rect::new(r.x + ((r.w - width) / 2.0).max(0.0), r.y, width, r.h);
         let cover = Rect::new(r.x + (width - art) / 2.0, top, art, art);
-        self.cover(pen, app, cover, ink, true);
-        let mut y = cover.bottom() + 26.0 * s;
+        let (stack, p) = morph.unwrap_or((r, 0.0));
+        let small = stacked_cover(stack, s);
+        let shown = cover.lerp(&small, p);
+        self.avoid.push(shown);
+        self.cover(pen, app, shown, ink, 1.0 - p);
+        let pin = (cover.x, cover.bottom());
+        let scale = (shown.w / cover.w).sqrt();
+        let shift = (shown.x - cover.x, shown.bottom() - cover.bottom());
         let text_in = self.track_in(track);
+        let side_a = (1.0 - p / 0.4).clamp(0.0, 1.0);
+        let mut y = cover.bottom() + 26.0 * s;
+        if side_a > 0.0 {
+            let mark = pen.layer.mark();
+            let title = pen.clamp_lines(&track.title, 25.0, 700, width, 2);
+            pen.shaped(&title, r.x, y, ink.t(0.97));
+            y += title.height + 4.0 * s;
+            let artists = pen.clamp_lines(&artists, 17.0, 500, width, 2);
+            pen.shaped(&artists, r.x, y, ink.t(0.74));
+            y += artists.height + 3.0 * s;
+            if !source.is_empty() {
+                pen.fitted(&source, r.x, y + 2.0 * s, width, 13.0, 600, ink.a(0.9));
+                y += 22.0 * s;
+            }
+            pen.layer.fade(mark, text_in * side_a);
+            pen.layer.slide(mark, (0.0, (1.0 - text_in) * 8.0 * s));
+            pen.layer.transform(mark, pin, scale, shift);
+        }
+        let controls_a = (1.0 - p / 0.3).clamp(0.0, 1.0);
+        if controls_a > 0.0 {
+            let mark = pen.layer.mark();
+            let keep = self.hits.len();
+            y += 18.0 * s;
+            if app.cfg.appearance.show_progress {
+                self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx, false);
+                y += 44.0 * s;
+            }
+            self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), false);
+            pen.layer.fade(mark, controls_a);
+            pen.layer.transform(mark, pin, scale, shift);
+            if p > 0.0 {
+                self.hits.truncate(keep);
+            }
+        }
+        let stacked_a = ((p - 0.5) / 0.5).clamp(0.0, 1.0);
+        if stacked_a > 0.0 {
+            let to = (small.right() + 18.0 * s, small.y + 2.0 * s);
+            let mark = pen.layer.mark();
+            Self::stacked_text(pen, app, track, to, stack.right() - to.0, ink, (stacked_a, text_in));
+            pen.layer.slide(mark, (shown.right() - small.right(), shown.y - small.y));
+        }
+    }
+
+    fn stacked_text(pen: &mut Pen, app: &App, track: &crate::player::TrackMeta, (x, y): (f32, f32), width: f32, ink: &Ink, (alpha, text_in): (f32, f32)) {
+        let s = pen.scale;
         let mark = pen.layer.mark();
-        let title = pen.clamp_lines(&track.title, 25.0, 700, width, 2);
-        pen.shaped(&title, r.x, y, ink.t(0.97));
-        y += title.height + 4.0 * s;
-        let artists = pen.clamp_lines(&artists, 17.0, 500, width, 2);
-        pen.shaped(&artists, r.x, y, ink.t(0.74));
-        y += artists.height + 3.0 * s;
-        if !source.is_empty() {
-            pen.fitted(&source, r.x, y + 2.0 * s, width, 13.0, 600, ink.a(0.9));
-            y += 22.0 * s;
-        }
-        pen.layer.fade(mark, text_in);
-        pen.layer.slide(mark, (0.0, (1.0 - text_in) * 8.0 * s));
-        y += 18.0 * s;
-        if app.cfg.appearance.show_progress {
-            self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx, false);
-            y += 44.0 * s;
-        }
-        self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), false);
+        pen.fitted(&track.title, x, y, width, 21.0, 700, ink.t(0.97));
+        pen.fitted(&track.artists.join(", "), x, y + 28.0 * s, width, 15.0, 500, ink.t(0.72));
+        let source = source_line(app);
+        pen.fitted(&source, x, y + 50.0 * s, width, 12.5, 600, ink.a(0.9));
+        pen.layer.fade(mark, alpha * text_in);
+        pen.layer.slide(mark, ((1.0 - text_in) * 8.0 * s, 0.0));
     }
 
     fn draw_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
         self.avoid.push(r);
-        let art = r.h.min(84.0 * s);
-        let cover = Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art);
-        self.cover(pen, app, cover, ink, false);
-        let x = cover.right() + 18.0 * s;
-        let width = r.right() - x;
-        let mut y = cover.y + 2.0 * s;
+        let cover = stacked_cover(r, s);
+        self.cover(pen, app, cover, ink, 0.0);
+        let at = (cover.right() + 18.0 * s, cover.y + 2.0 * s);
         let text_in = self.track_in(track);
-        let mark = pen.layer.mark();
-        pen.fitted(&track.title, x, y, width, 21.0, 700, ink.t(0.97));
-        y += 28.0 * s;
-        pen.fitted(&track.artists.join(", "), x, y, width, 15.0, 500, ink.t(0.72));
-        y += 22.0 * s;
-        let source = source_line(app);
-        pen.fitted(&source, x, y, width, 12.5, 600, ink.a(0.9));
-        pen.layer.fade(mark, text_in);
-        pen.layer.slide(mark, ((1.0 - text_in) * 8.0 * s, 0.0));
+        Self::stacked_text(pen, app, track, at, r.right() - at.0, ink, (1.0, text_in));
         self.draw_footer_bar(pen, app, body, ink, ctx);
     }
 
@@ -878,7 +900,7 @@ impl Ui {
         let s = pen.scale;
         let bar_h = 54.0 * s;
         let shown = !(self.docked && matches!(app.overlay, Overlay::Settings(_)));
-        let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::BAR_IN, motion::BAR_OUT, motion::EASE_OUT);
+        let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         if k <= 0.001 {
             return;
         }
@@ -1459,6 +1481,36 @@ impl Ui {
             y = if top { hit.bottom() + gap } else { hit.y - gap - h };
         }
         (x, y.clamp(r.y + gap, (r.bottom() - gap - h).max(r.y + gap)))
+    }
+}
+
+fn stacked_cover(r: Rect, s: f32) -> Rect {
+    let art = r.h.min(84.0 * s);
+    Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art)
+}
+
+fn areas(body: Rect, side: bool, header: bool, app: &App, ctx: &Ctx) -> (Rect, Option<(Rect, bool)>) {
+    let s = ctx.scale;
+    if side && header {
+        let song_w = body.w * 0.4;
+        let lyrics_w = body.w - song_w;
+        let pad = if ctx.fullscreen { 72.0 } else { 40.0 } * s;
+        let song_right = app.cfg.desktop.song_side == SongSide::Right;
+        let (song_x, lyrics_x) = if song_right { (body.x + lyrics_w, body.x) } else { (body.x, body.x + song_w) };
+        let margin = (song_w * 0.12).max(pad);
+        let col = (song_w - margin * 2.0).max(240.0 * s).min(song_w);
+        (
+            Rect::new(lyrics_x + pad, body.y, lyrics_w - pad * 2.0, body.h),
+            Some((Rect::new(song_x + (song_w - col) / 2.0, body.y + pad, col, body.h - pad * 2.0), true)),
+        )
+    } else if header {
+        let top = 112.0 * s;
+        (
+            Rect::new(body.x + 36.0 * s, body.y + top, body.w - 72.0 * s, body.h - top - 64.0 * s),
+            Some((Rect::new(body.x + 24.0 * s, body.y + 20.0 * s, body.w - 48.0 * s, top - 28.0 * s), false)),
+        )
+    } else {
+        (Rect::new(body.x + 56.0 * s, body.y, body.w - 112.0 * s, body.h - 56.0 * s), None)
     }
 }
 
