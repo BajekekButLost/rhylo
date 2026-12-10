@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
+use crate::anim::Spring;
+
 pub const HOVER_IN: f32 = 0.15;
 pub const HOVER_OUT: f32 = 0.12;
 pub const PRESS_IN: f32 = 0.09;
 pub const PRESS_OUT: f32 = 0.16;
-pub const SLIDE: f32 = 0.2;
+const GLIDE_HZ: f64 = 4.5;
+const GLIDE_REST: f64 = 0.05;
 pub const OPEN: f32 = 0.26;
 pub const CLOSE: f32 = 0.17;
 const PRESS_SALT: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -72,17 +75,15 @@ struct Toggle {
     seen: u64,
 }
 
-struct Slide {
-    from: f32,
-    to: f32,
-    t: f32,
+struct Glide {
+    spring: Spring,
     seen: u64,
 }
 
 #[derive(Default)]
 pub struct Motion {
     toggles: HashMap<u64, Toggle>,
-    slides: HashMap<u64, Slide>,
+    glides: HashMap<u64, Glide>,
     frame: u64,
     dt: f32,
     speed: f32,
@@ -97,7 +98,7 @@ impl Motion {
         self.busy = false;
         let frame = self.frame;
         self.toggles.retain(|_, v| v.seen + 2 >= frame);
-        self.slides.retain(|_, v| v.seen + 2 >= frame);
+        self.glides.retain(|_, v| v.seen + 2 >= frame);
     }
 
     pub fn toward(&mut self, key: u64, on: bool, enter: f32, exit: f32, curve: Bezier) -> f32 {
@@ -143,27 +144,29 @@ impl Motion {
         self.toward(key ^ PRESS_SALT, on, PRESS_IN, PRESS_OUT, EASE_OUT)
     }
 
-    pub fn slide(&mut self, key: u64, target: f32, duration: f32) -> f32 {
-        let step = self.dt * self.speed;
+    pub fn glide(&mut self, key: u64, target: f32, snap: bool) -> f32 {
+        let step = (self.dt * self.speed) as f64;
         let frame = self.frame;
-        let item = self.slides.entry(key).or_insert(Slide {
-            from: target,
-            to: target,
-            t: 1.0,
+        let item = self.glides.entry(key).or_insert(Glide {
+            spring: Spring::new(target as f64, GLIDE_HZ, 1.0),
             seen: frame,
         });
         item.seen = frame;
-        if (item.to - target).abs() > 0.01 {
-            let now = item.from + (item.to - item.from) * EASE_OUT.ease(item.t);
-            item.from = now;
-            item.to = target;
-            item.t = 0.0;
+        let s = &mut item.spring;
+        if snap {
+            s.snap(target as f64);
+            return target;
         }
-        if item.t < 1.0 {
-            item.t = (item.t + step / duration.max(0.001)).min(1.0);
-            self.busy |= item.t < 1.0;
+        s.set_goal(target as f64);
+        if s.position != s.goal || s.velocity != 0.0 {
+            s.step(step);
+            if (s.position - s.goal).abs() < GLIDE_REST && s.velocity.abs() < GLIDE_REST * 20.0 {
+                s.snap(s.goal);
+            } else {
+                self.busy = true;
+            }
         }
-        item.from + (item.to - item.from) * EASE_OUT.ease(item.t)
+        s.position as f32
     }
 }
 
@@ -245,21 +248,27 @@ mod tests {
     }
 
     #[test]
-    fn slides_retarget_from_where_they_are() {
+    fn glides_retarget_smoothly_and_settle_without_overshoot() {
         let mut m = Motion::default();
         let k = key("sel", 0);
         m.begin(1.0 / 60.0, 1.0);
-        assert_eq!(m.slide(k, 10.0, SLIDE), 10.0);
+        assert_eq!(m.glide(k, 10.0, false), 10.0);
+        assert!(!m.busy);
         m.begin(1.0 / 60.0, 1.0);
-        let mid = m.slide(k, 50.0, SLIDE);
+        let mid = m.glide(k, 50.0, false);
         assert!(mid > 10.0 && mid < 50.0);
         m.begin(1.0 / 60.0, 1.0);
-        let back = m.slide(k, 0.0, SLIDE);
-        assert!(back < mid + 20.0);
-        for _ in 0..30 {
+        let next = m.glide(k, 0.0, false);
+        assert!(next > 0.0 && next < mid + 10.0);
+        let mut low = next;
+        for _ in 0..40 {
             m.begin(1.0 / 60.0, 1.0);
-            m.slide(k, 0.0, SLIDE);
+            low = low.min(m.glide(k, 0.0, false));
         }
-        assert_eq!(m.slide(k, 0.0, SLIDE), 0.0);
+        assert!(low >= 0.0);
+        assert_eq!(m.glide(k, 0.0, false), 0.0);
+        assert!(!m.busy);
+        m.begin(1.0 / 60.0, 1.0);
+        assert_eq!(m.glide(k, 80.0, true), 80.0);
     }
 }

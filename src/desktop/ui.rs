@@ -928,8 +928,8 @@ impl Ui {
             sx += w;
         }
         let (cx, cw) = spans[cur];
-        let px = self.motion.slide(motion::key("status-style", 0), cx - seg.x, motion::SLIDE);
-        let pw = self.motion.slide(motion::key("status-style", 1), cw, motion::SLIDE);
+        let px = self.motion.glide(motion::key("status-style", 0), cx - seg.x, false);
+        let pw = self.motion.glide(motion::key("status-style", 1), cw, false);
         let knob_h = pill_h - inset * 2.0;
         pen.panel(Rect::new(seg.x + px, seg.y + inset, pw, knob_h), &ink.lens(knob_h / 2.0, s).faded(a));
         for (j, ((label, _, tip), (x, w))) in styles.iter().zip(spans).enumerate() {

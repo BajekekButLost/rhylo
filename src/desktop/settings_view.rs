@@ -49,7 +49,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         }
         ui.hits.push((r, Hit::Target(Target::Section(i))));
     }
-    let pill_y = ui.motion.slide(motion::key("nav-pill", 0), section as f32 * NAV_ROW * s, motion::SLIDE);
+    let pill_y = ui.motion.glide(motion::key("nav-pill", 0), section as f32 * NAV_ROW * s, false);
     let pill = Rect::new(nav.x, nav.y - nav_off + pill_y, nav.w, (NAV_ROW - 4.0) * s);
     pen.panel(pill, &ink.tinted(12.0 * s, s, 0.0).faded(fade));
     pen.fill(Rect::new(pill.x + 4.0 * s, pill.y + 9.0 * s, 3.0 * s, pill.h - 18.0 * s), ink.a(0.9 * fade), 2.0 * s);
@@ -127,8 +127,8 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
     pen.clip = clip;
     pen.panel(card, &ink.pane(18.0 * s, s, 0.0).faded(fade));
-    let sel_y = ui.motion.slide(motion::key("sel-y", section), sel_box.0, motion::SLIDE);
-    let sel_h = ui.motion.slide(motion::key("sel-h", section), sel_box.1, motion::SLIDE);
+    let sel_y = ui.motion.glide(motion::key("sel-y", section), sel_box.0, false);
+    let sel_h = ui.motion.glide(motion::key("sel-h", section), sel_box.1, false);
     if !items.is_empty() && ui.focus > 0.0 {
         let r = Rect::new(card.x + 4.0 * s, card.y + sel_y + 4.0 * s, card.w - 8.0 * s, sel_h - 8.0 * s);
         pen.panel(r, &ink.tinted(14.0 * s, s, 0.0).faded(ui.focus * fade));
@@ -245,7 +245,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let hot = ui.hover("slider", i, zone);
             let dragging = ui.dragging.is_some_and(|(row, _)| row == i);
             let lift = ui.motion.hover(motion::key("slider-drag", i), dragging);
-            let shown = ui.motion.slide(motion::key(&it.label, 11), frac, 0.12);
+            let shown = ui.motion.glide(motion::key(&it.label, 11), frac * track.w, dragging) / track.w.max(1.0);
             let bar = Rect::new(track.x, cy - 3.5 * s, track.w, 7.0 * s);
             pen.panel(bar, &ink.well(bar.h / 2.0, s).faded(alpha));
             let lit = Rect::new(bar.x, bar.y, bar.w * shown, bar.h).inset(1.0 * s);
@@ -392,8 +392,8 @@ fn segmented(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, options: &[&str], w
         x += w;
     }
     let (sx, sw) = spans[cur.min(spans.len() - 1)];
-    let px = ui.motion.slide(motion::key(label, 21), sx - r.x, motion::SLIDE);
-    let pw = ui.motion.slide(motion::key(label, 22), sw, motion::SLIDE);
+    let px = ui.motion.glide(motion::key(label, 21), sx - r.x, false);
+    let pw = ui.motion.glide(motion::key(label, 22), sw, false);
     let knob_h = r.h - 8.0 * s;
     pen.panel(Rect::new(r.x + px, r.y + 4.0 * s, pw, knob_h), &Panel {
         shadow: 6.0 * s,
