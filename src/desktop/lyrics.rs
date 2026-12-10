@@ -37,6 +37,7 @@ pub struct Input<'a> {
     pub text: Rgb,
     pub reveal: f32,
     pub playing: bool,
+    pub hover: &'a [(f64, f32)],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,6 +48,7 @@ pub struct Output {
     pub viewport: f64,
     pub cursor_item: Option<usize>,
     pub hits: Vec<(Rect, f64)>,
+    pub marks: Vec<(Rect, f64)>,
     pub links: Vec<(Rect, String)>,
 }
 
@@ -148,6 +150,7 @@ impl LyricsView {
             follow: input.follow,
             screen_height: rows,
             show_cursor: input.cfg.controls.enabled,
+            hover: input.hover,
         };
         let out = pixel.render(&frame_input, input.prepared_id, cells, cells, (cw, ch));
         let canvas = &pixel.canvas;
@@ -174,6 +177,11 @@ impl LyricsView {
                 .hits
                 .iter()
                 .map(|h| (Rect::new(placed.x + h.x0 as f32 * cw, placed.y + h.y as f32 * ch, (h.x1 - h.x0) as f32 * cw, ch), h.time))
+                .collect(),
+            marks: info
+                .marks
+                .iter()
+                .map(|m| (Rect::new(placed.x + m.x0, placed.y + m.y0, m.x1 - m.x0, m.y1 - m.y0), m.time))
                 .collect(),
             links: Vec::new(),
         };

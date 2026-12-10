@@ -11,7 +11,7 @@ use super::effects::{self, EdgeWord, bloom, spring};
 use super::interlude::InterludeSpace;
 use super::lineanim::LineAnims;
 use super::scroll::{ScrollInput, Scroller};
-use super::{FrameInfo, FrameInput, push_px_hit};
+use super::{FrameInfo, FrameInput, Mark, push_px_hit};
 use crate::config::ClickSeek;
 use crate::anim::{Rgb, Spring, lerp};
 use crate::config::{Alignment, Background, SyllableSpacing, VisualStyle};
@@ -23,6 +23,9 @@ const BLUR_KEY_SCALE: f32 = 100.0;
 const SUBPIXEL_STEPS: f32 = 4.0;
 const MASK_TTL_FRAMES: u64 = 120;
 pub const BLEED_CELLS: u16 = 1;
+const MARK_ASCENT: f32 = 0.86;
+const MARK_DESCENT: f32 = 0.14;
+const HOVER_TONE: f32 = 0.7;
 
 pub struct Fonts {
     pub system: FontSystem,
@@ -183,7 +186,7 @@ impl SylAnim {
 }
 
 type AnimKey = (usize, PartKind, usize);
-type HitBox = (f32, f32, f32, f32, f64);
+type HitBox = (f32, f32, f32, f64);
 type LetterKey = (usize, PartKind, usize, usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -288,6 +291,19 @@ fn part_group(kind: PartKind, line: &LyricLine) -> Option<&VocalGroup> {
         PartKind::Bg(i) => line.background.get(i),
         _ => None,
     }
+}
+
+fn glyph_times(part: &Part, group: Option<&VocalGroup>, seek: ClickSeek, kind: SyncKind, start: f64) -> Vec<f64> {
+    let Some(group) = group.filter(|_| seek == ClickSeek::Words && kind == SyncKind::Syllable) else {
+        return vec![start; part.glyphs.len()];
+    };
+    let mut first: HashMap<(i32, usize), f64> = HashMap::new();
+    for g in part.glyphs.iter().filter(|g| !g.blank) {
+        let t = group.syllables.get(g.syl).map(|s| s.start).unwrap_or(start);
+        let e = first.entry((g.baseline as i32, g.word)).or_insert(t);
+        *e = e.min(t);
+    }
+    part.glyphs.iter().map(|g| first.get(&(g.baseline as i32, g.word)).copied().unwrap_or(start)).collect()
 }
 
 fn edge_rows(part: &Part, group: &VocalGroup, words: &[WordSpan]) -> HashMap<i32, Vec<EdgeWord>> {
@@ -882,35 +898,42 @@ impl PixelRenderer {
             }
             let ItemKind::Line(li) = it.kind else { continue };
             let part_count = self.layout.as_ref().unwrap().blocks[bi].parts.len();
+            let mut hovered = false;
             if input.scroll.click_seek != ClickSeek::Off && kind != SyncKind::Static {
                 let line = &prepared.lyrics.lines[li];
                 let parts = &self.layout.as_ref().unwrap().blocks[bi].parts;
                 let clip_rows = (lyrics.y, lyrics.y + lyrics.height);
+                let rest_scale = effects::SPLINES.word_scale.at(0.0) as f32;
                 for part in parts {
-                    let group = match part.kind {
-                        PartKind::Lead | PartKind::Roman { timed: true, .. } => Some(&line.lead),
-                        PartKind::Bg(i) => line.background.get(i),
-                        _ => None,
+                    let group = part_group(part.kind, line);
+                    let times = glyph_times(part, group, input.scroll.click_seek, kind, it.start);
+                    hovered |= input.hover.iter().any(|(h, k)| *k > 0.0 && times.contains(h));
+                    let chain = if style == VisualStyle::Rise && kind == SyncKind::Syllable && group.is_some() {
+                        let anims = &self.anims;
+                        part.syllable_chain(input.appearance.syllable_spacing, |si| {
+                            anims
+                                .get(&(bi, part.kind, si))
+                                .map(|a| a.scale.position as f32)
+                                .unwrap_or(if state == State::Sung { 1.0 } else { rest_scale })
+                        })
+                    } else {
+                        Vec::new()
                     };
-                    let words_mode = input.scroll.click_seek == ClickSeek::Words && kind == SyncKind::Syllable && group.is_some();
-                    let mut boxes: HashMap<(i32, usize), HitBox> = HashMap::new();
-                    for g in part.glyphs.iter().filter(|g| !g.blank) {
-                        let key = (g.baseline as i32, if words_mode { g.word } else { 0 });
-                        let gx0 = x0 + part.x + g.glyph.x;
-                        let gx1 = gx0 + g.glyph.w;
+                    let mut boxes: HashMap<(i32, u64), HitBox> = HashMap::new();
+                    for (g, time) in part.glyphs.iter().zip(&times).filter(|(g, _)| !g.blank) {
+                        let key = (g.baseline as i32, time.to_bits());
+                        let (a, s) = chain.get(g.syl.min(chain.len().saturating_sub(1))).copied().unwrap_or((0.0, 1.0));
+                        let gx0 = x0 + part.x + a + g.glyph.x * s;
+                        let gx1 = gx0 + g.glyph.w * s;
                         let by = y + part.top + g.baseline;
-                        let time = if words_mode {
-                            group.and_then(|gr| gr.syllables.get(g.syl)).map(|s| s.start).unwrap_or(it.start)
-                        } else {
-                            it.start
-                        };
-                        let e = boxes.entry(key).or_insert((gx0, by - part.size * 0.85, gx1, by + part.size * 0.25, time));
+                        let e = boxes.entry(key).or_insert((gx0, by, gx1, *time));
                         e.0 = e.0.min(gx0);
                         e.2 = e.2.max(gx1);
-                        e.4 = e.4.min(time);
                     }
-                    for (_, (a, b, c, d, time)) in boxes {
-                        push_px_hit(&mut info.hits, (a, b, c, d), (cw, ch), clip_rows, time);
+                    let em = part.size;
+                    for (_, (a, by, c, time)) in boxes {
+                        push_px_hit(&mut info.hits, (a, by - em * 0.85, c, by + em * 0.25), (cw, ch), clip_rows, time);
+                        info.marks.push(Mark { x0: a, y0: by - em * MARK_ASCENT, x1: c, y1: by + em * MARK_DESCENT, time });
                     }
                 }
             }
@@ -933,11 +956,12 @@ impl PixelRenderer {
             };
             let (ix, sub_x) = split_subpixel(x0);
             let (iy, sub_y) = split_subpixel(y);
-            if live {
-                animating = true;
+            if live || hovered {
+                animating |= live;
                 let block = LiveBlock {
                     bi,
                     li,
+                    start: it.start,
                     state,
                     t,
                     active: look.active as f32,
@@ -1053,6 +1077,15 @@ impl PixelRenderer {
         let roman_k = if matches!(part.kind, PartKind::Roman { timed: true, .. }) { 0.82 } else { 1.0 };
         let (active, fade) = (block.active, block.fade);
         let mix = move |act: f32| ((rest + (act * roman_k - rest) * active) * contrast * fade).clamp(0.0, 1.0);
+        let times = if input.hover.is_empty() {
+            Vec::new()
+        } else {
+            glyph_times(part, part_group(part.kind, line), input.scroll.click_seek, kind, block.start)
+        };
+        let hover_of = |gi: usize| {
+            times.get(gi).map_or(0.0, |t| input.hover.iter().filter(|(h, _)| h == t).map(|(_, k)| *k).fold(0.0, f32::max))
+        };
+        let raise = move |a: f32, k: f32| a + (HOVER_TONE * fade - a).max(0.0) * k;
         let px = part.x + block.fx;
         let py = part.top + block.fy;
 
@@ -1074,7 +1107,8 @@ impl PixelRenderer {
                 0.0
             };
             let alpha = mix(act);
-            for g in part.glyphs.iter().filter(|g| !g.blank) {
+            for (gi, g) in part.glyphs.iter().enumerate().filter(|(_, g)| !g.blank) {
+                let alpha = raise(alpha, hover_of(gi));
                 let placed = self.stamp_glyph(layer, &g.glyph, (px + g.glyph.x, py + g.baseline), 1.0, |_| alpha);
                 if glow > 0.02
                     && let Some((key, gx, gy)) = placed
@@ -1174,7 +1208,8 @@ impl PixelRenderer {
             Vec::new()
         };
         let glyphs = part.glyphs.clone();
-        for g in glyphs.iter().filter(|g| !g.blank) {
+        for (gi, g) in glyphs.iter().enumerate().filter(|(_, g)| !g.blank) {
+            let hk = hover_of(gi);
             let si = g.syl.min(group.syllables.len() - 1);
             let s = &group.syllables[si];
             let (sx0, sx1) = part.syl_boxes[si];
@@ -1221,7 +1256,7 @@ impl PixelRenderer {
                     let origin = (origin.0, origin.1 + lift as f32 * size);
                     let placed = self.stamp_glyph(layer, &g.glyph, origin, scale, move |x| {
                         let xf = ((x as f32 - fill_x0) / fill_w) as f64;
-                        mix(lerp(ul as f64, l as f64, effects::spring_fill(fill_p, xf)) as f32)
+                        raise(mix(lerp(ul as f64, l as f64, effects::spring_fill(fill_p, xf)) as f32), hk)
                     });
                     let glow = glow * active;
                     if glow > 0.02
@@ -1258,7 +1293,7 @@ impl PixelRenderer {
                                 if done || t >= s_end { 1.0 } else { 0.0 }
                             }
                         };
-                        mix(lerp(ul as f64, l as f64, lit_amt) as f32)
+                        raise(mix(lerp(ul as f64, l as f64, lit_amt) as f32), hk)
                     });
                     if glow > 0.02
                         && let Some((key, gx, gy)) = placed
@@ -1282,6 +1317,7 @@ impl PixelRenderer {
 struct LiveBlock {
     bi: usize,
     li: usize,
+    start: f64,
     state: State,
     t: f64,
     active: f32,
@@ -1545,6 +1581,7 @@ mod tests {
                     follow: &follow,
                     screen_height: 34,
                     show_cursor: false,
+                    hover: &[],
                 };
                 renderer.render(&input, 1 + name.len(), screen, area, (10.0, 22.0));
             }
@@ -1592,6 +1629,7 @@ mod tests {
                         follow: &follow,
                         screen_height: 34,
                         show_cursor: false,
+                        hover: &[],
                     };
                     renderer.render(&input, 7, screen, area, (10.0, 22.0));
                     frame += 1;
