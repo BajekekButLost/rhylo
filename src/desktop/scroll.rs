@@ -13,6 +13,7 @@ struct Track {
     max: f32,
     seen: u64,
     moved: f32,
+    glow: f32,
 }
 
 #[derive(Default)]
@@ -63,7 +64,13 @@ impl Scrolls {
             t.pos = t.goal;
         }
         t.moved = (t.moved - dt).max(0.0);
-        let busy = !settled || t.moved > 0.0;
+        let active = if !settled || t.moved > 0.0 { 1.0 } else { 0.0 };
+        let rate = if active > t.glow { 18.0 } else { 4.0 };
+        t.glow += (active - t.glow) * (1.0 - (-dt * rate).exp());
+        if (t.glow - active).abs() < 0.01 {
+            t.glow = active;
+        }
+        let busy = !settled || t.moved > 0.0 || t.glow != active;
         let pos = t.pos.max(0.0);
         self.busy |= busy;
         pos
@@ -114,7 +121,8 @@ impl Scrolls {
         let track_h = view.h - 8.0 * s;
         let thumb = (track_h * view.h / content).max(28.0 * s).min(track_h);
         let at = (t.pos / t.max).clamp(0.0, 1.0) * (track_h - thumb);
-        let alpha = 0.2 + 0.18 * (t.moved / 0.8).min(1.0);
-        pen.fill(Rect::new(x, view.y + 4.0 * s + at, 3.0 * s, thumb), ink.t(alpha * fade), 1.5 * s);
+        let alpha = 0.14 + 0.26 * t.glow;
+        let w = (3.0 + 1.0 * t.glow) * s;
+        pen.fill(Rect::new(x + 3.0 * s - w, view.y + 4.0 * s + at, w, thumb), ink.t(alpha * fade), w / 2.0);
     }
 }
