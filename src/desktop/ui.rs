@@ -488,7 +488,7 @@ impl Ui {
             };
         let guide_w = if app.guide.is_some() { (w * 0.44).clamp(420.0 * s, 600.0 * s).min(w * 0.62) } else { 0.0 };
         let content = Rect::new(guide_w, 0.0, w - guide_w - dock_full * dock_k, h);
-        self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open), motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let status_h = STATUS_H * s * self.status_in;
         let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
 
@@ -828,12 +828,20 @@ impl Ui {
     fn draw_footer_bar(&mut self, pen: &mut Pen, app: &App, body: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
         let bar_h = 54.0 * s;
-        let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s, body.w - 48.0 * s, bar_h);
+        let shown = !(self.docked && matches!(app.overlay, Overlay::Settings(_)));
+        let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        if k <= 0.001 {
+            return;
+        }
+        let drop = (1.0 - k) * (bar_h + 24.0 * s);
+        let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s + drop, body.w - 48.0 * s, bar_h);
         let controls_w = 150.0 * s;
+        let mark = pen.layer.mark();
         self.transport(pen, app, Rect::new(r.x, r.y, controls_w, bar_h), ink, true);
         if app.cfg.appearance.show_progress {
             self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y, r.w - controls_w - 18.0 * s, bar_h), ink, ctx, true);
         }
+        pen.layer.fade(mark, k);
     }
 
     fn progress(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx, inline: bool) {
