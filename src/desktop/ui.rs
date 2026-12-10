@@ -513,15 +513,16 @@ impl Ui {
 
         let header = app.cfg.appearance.show_header && app.track.is_some();
         let (lyrics_area, info_area) = if side && header {
-            let half = body.w / 2.0;
+            let song_w = body.w * 0.4;
+            let lyrics_w = body.w - song_w;
             let pad = if ctx.fullscreen { 72.0 } else { 40.0 } * s;
             let song_right = app.cfg.desktop.song_side == SongSide::Right;
-            let (song_x, lyrics_x) = if song_right { (body.x + half, body.x) } else { (body.x, body.x + half) };
+            let (song_x, lyrics_x) = if song_right { (body.x + lyrics_w, body.x) } else { (body.x, body.x + song_w) };
             let col = (body.w * 0.36).clamp(300.0 * s, if ctx.fullscreen { 560.0 } else { 470.0 } * s) - pad * 0.5;
-            let col = col.min(half - pad * 2.0);
+            let col = col.min(song_w - pad * 2.0);
             (
-                Rect::new(lyrics_x + pad, body.y, half - pad * 2.0, body.h),
-                Some((Rect::new(song_x + (half - col) / 2.0, body.y + pad, col, body.h - pad * 2.0), true)),
+                Rect::new(lyrics_x + pad, body.y, lyrics_w - pad * 2.0, body.h),
+                Some((Rect::new(song_x + (song_w - col) / 2.0, body.y + pad, col, body.h - pad * 2.0), true)),
             )
         } else if header {
             let top = 112.0 * s;
