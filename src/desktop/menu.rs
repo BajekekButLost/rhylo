@@ -16,6 +16,7 @@ pub enum Command {
     CopyLine,
     CopyTitle,
     Fullscreen,
+    Performance,
 }
 
 pub struct Entry {

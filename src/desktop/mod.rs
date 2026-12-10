@@ -9,6 +9,7 @@ mod lyrics;
 mod menu;
 mod motion;
 mod paint;
+mod perf;
 mod players_view;
 mod renderer;
 mod scenery;
@@ -110,6 +111,7 @@ struct Shell {
     scenery: Scenery,
     ui: Ui,
     frame: Frame,
+    perf: perf::Perf,
     mods: ModifiersState,
     cursor: Option<(f32, f32)>,
     last_motion: Instant,
@@ -148,6 +150,7 @@ impl Shell {
             scenery: Scenery::default(),
             ui: Ui::default(),
             frame: Frame::default(),
+            perf: perf::Perf::default(),
             mods: ModifiersState::empty(),
             cursor: None,
             last_motion: now,
@@ -283,7 +286,27 @@ impl Shell {
             family,
         };
         let moving = self.scenery.update(dt, playing, &app.cfg.desktop);
+        let build_start = Instant::now();
         let built = self.ui.build(app, text, &mut self.frame, &ctx);
+        let build_time = build_start.elapsed();
+        if app.cfg.desktop.show_performance {
+            self.perf.sample(now);
+            let stats = perf::Stats {
+                quads: self.frame.scene.quads.len() + self.frame.overlay.quads.len(),
+                size: (w, h),
+                scale,
+                max_fps: app.cfg.desktop.max_fps,
+            };
+            let mut pen = paint::Pen {
+                text,
+                layer: &mut self.frame.overlay,
+                clip: paint::NO_CLIP,
+                edge: [0.0; 2],
+                family: &ctx.family,
+                scale,
+            };
+            self.perf.draw(&mut pen, w as f32, self.ui.song_right, 16.0 * scale, &gpu.adapter, &stats);
+        }
         let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
         self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
         self.animating = built.animating || moving || app.needs_animation();
@@ -301,11 +324,13 @@ impl Shell {
             }
         };
         let view = surface.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let render_start = Instant::now();
         renderer.render(gpu, &self.frame, text, &view);
         if let Some(window) = self.window.as_ref() {
             window.pre_present_notify();
         }
         gpu.queue.present(surface);
+        self.perf.record(now, now.saturating_duration_since(self.last_frame), build_time, render_start.elapsed());
         self.last_frame = now;
     }
 
@@ -345,6 +370,13 @@ impl Shell {
         self.app().dirty = true;
     }
 
+    fn toggle_performance(&mut self) {
+        let app = self.app();
+        let old = app.cfg.clone();
+        app.cfg.desktop.show_performance = !old.desktop.show_performance;
+        app.apply_config(&old);
+    }
+
     fn detect_fullscreen(&self, window: &Window) -> bool {
         if !self.x11 {
             return window.fullscreen().is_some();
@@ -377,6 +409,7 @@ impl Shell {
         }
         let line = self.current_line();
         let fullscreen = self.fullscreen;
+        let performance = self.app().cfg.desktop.show_performance;
         let app = self.app();
         let track = app.track.is_some();
         let offset = track && app.track_offset_ms() != 0;
@@ -432,6 +465,7 @@ impl Shell {
         }
         entries.push(None);
         entries.push(menu::entry(if fullscreen { "Exit fullscreen" } else { "Fullscreen" }, Command::Fullscreen));
+        entries.push(menu::entry(if performance { "Hide performance" } else { "Show performance" }, Command::Performance));
         entries.push(menu::entry("Settings", Command::App(Action::Settings)));
         entries.push(menu::entry("Quit Rhylo", Command::App(Action::Quit)));
         self.ui.menu = Some(menu::Menu::new(at, entries));
@@ -459,6 +493,7 @@ impl Shell {
         match command {
             Command::App(action) => self.app().on_action(action),
             Command::Fullscreen => self.toggle_fullscreen(),
+            Command::Performance => self.toggle_performance(),
             Command::CopyLine => {
                 if let Some(text) = self.current_line() {
                     self.copy(text, "Copied the lyric line");
@@ -634,6 +669,10 @@ impl Shell {
         match key {
             Key::Named(NamedKey::F11) => {
                 self.app().on_action(Action::Fullscreen);
+                true
+            }
+            Key::Named(NamedKey::F3) => {
+                self.toggle_performance();
                 true
             }
             Key::Named(NamedKey::Escape) if !overlay && self.app().guide.is_none() => {
@@ -869,6 +908,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                 w.set_cursor_visible(false);
             }
             self.cursor_hidden = true;
+            app.dirty = true;
+        }
+        if app.cfg.desktop.show_performance && self.perf.due(now) {
             app.dirty = true;
         }
         let wants = app.dirty || self.animating || app.needs_animation();

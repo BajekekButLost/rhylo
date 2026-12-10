@@ -12,6 +12,7 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     pub config: wgpu::SurfaceConfiguration,
     pub translucent: bool,
+    pub adapter: String,
 }
 
 impl Gpu {
@@ -60,7 +61,9 @@ impl Gpu {
         config.desired_maximum_frame_latency = 2;
         config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         surface.configure(&device, &config);
+        let info = adapter.get_info();
         Ok(Self {
+            adapter: format!("{} · {:?}", info.name, info.backend),
             surface,
             device,
             queue,
