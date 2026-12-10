@@ -130,7 +130,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
                 if e.buttons.is_empty() {
                     let hot = if open { ui.hover("menu-item", i, r) } else { 0.0 };
                     if hot > 0.0 {
-                        pen.fill(r, ink.a(0.28 * hot * fade), 7.0 * s);
+                        pen.panel(r, &Panel { fill: ink.a(0.3), ..ink.tinted(8.0 * s, s, 1.0) }.faded(hot * fade));
                     }
                     pen.label_mid(&e.label, r.x + 10.0 * s, mid, 13.5, 500, ink.t((0.86 + 0.14 * hot) * fade));
                     if open {
@@ -144,9 +144,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
                         let br = Rect::new(x, mid - BUTTON_H * s / 2.0, w, BUTTON_H * s);
                         let hot = if open && !b.current { ui.hover("menu-button", i * 8 + j, br) } else { 0.0 };
                         let down = if open && !b.current { ui.press("menu-button", i * 8 + j, br) } else { 0.0 };
-                        let fill = if b.current { ink.a(0.85 * fade) } else { ink.t((0.08 + 0.12 * hot) * fade) };
-                        pen.fill(br.scale_about_center(1.0 - 0.04 * down), fill, BUTTON_H * s / 2.0);
-                        let color = if b.current { [0.05, 0.05, 0.07, fade] } else { ink.t((0.78 + 0.2 * hot) * fade) };
+                        let look = if b.current { ink.gloss(ink.a(0.88), BUTTON_H * s / 2.0, s) } else { ink.button(BUTTON_H * s / 2.0, s, hot, down) };
+                        pen.panel(br.scale_about_center(1.0 - 0.04 * down), &look.faded(fade));
+                        let color = if b.current { ink.on_accent(fade) } else { ink.t((0.78 + 0.2 * hot) * fade) };
                         pen.label_mid_center(&b.label, br.x + br.w / 2.0, mid, BUTTON_TEXT, 600, color);
                         if open && !b.current {
                             ui.hits.push((br, Hit::MenuButton(i, j)));

@@ -365,7 +365,7 @@ impl Ui {
         let x = (r.x + r.w / 2.0 - w / 2.0).clamp(4.0 * s, (sw - w - 4.0 * s).max(4.0 * s));
         let y = y + (1.0 - k) * 4.0 * s * if y < r.y { 1.0 } else { -1.0 };
         let b = Rect::new(x, y, w, h);
-        pen.panel(b, &Panel { shadow: 12.0 * s, ..ink.panel(8.0 * s, s) }.faded(k));
+        pen.panel(b, &Panel { shadow: 12.0 * s, ..ink.panel(h / 2.0, s) }.faded(k));
         pen.label_mid_center(&text, b.x + b.w / 2.0, b.y + b.h / 2.0, 12.5, 600, ink.t(0.95 * k));
         waiting
     }
