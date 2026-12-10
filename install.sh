@@ -9,7 +9,6 @@ FROM_SOURCE=0
 FORCE=0
 DESKTOP=1
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-APP_DATA="$DATA_HOME/rhylo"
 HICOLOR="$DATA_HOME/icons/hicolor"
 
 say() {
@@ -171,13 +170,12 @@ refresh_icons() {
 
 install_icon() {
     icon="$HICOLOR/scalable/apps/$BIN.svg"
-    mkdir -p "$APP_DATA/icons" "${icon%/*}"
+    mkdir -p "${icon%/*}"
 
     if ! fetch_logo light; then
         warn "could not get the Rhylo icon, the launcher will show a generic one"
         return
     fi
-    cp "$TMP/light.svg" "$APP_DATA/icons/light.svg"
     cp "$TMP/light.svg" "$icon"
     refresh_icons
 }
