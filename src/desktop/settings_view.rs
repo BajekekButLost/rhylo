@@ -289,35 +289,24 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             ui.hits.push((zone, Hit::Slider(i, track)));
             track.x - k / 2.0
         }
-        Kind::Text { get, placeholder, .. } => {
-            let r = Rect::new(ctl.right() - ctl.w.min(260.0 * s), cy - 17.0 * s, ctl.w.min(260.0 * s), 34.0 * s);
-            let editing = state.item == i && state.editing.is_some();
-            let focus = ui.motion.hover(motion::key(&it.label, 13), editing);
-            let hot = ui.hover("field", i, r);
-            let well = ink.well(10.0 * s, s);
-            pen.panel(r, &Panel {
-                fill: ink.t(0.05 + 0.03 * hot),
-                border: (1.0 + focus) * s,
-                stroke: mix_color(well.stroke, ink.a(0.9), focus),
-                rim: 1.0 - focus,
-                ..well
-            }.faded(alpha));
-            let (text, dim) = if editing {
-                let (v, _) = draw::settings_value(app, state, it, true);
-                (v.trim_end_matches('▏').to_string(), false)
-            } else {
-                let v = get(cfg);
-                if v.is_empty() { (placeholder.to_string(), true) } else { (settings::value_text(cfg, &it.kind), false) }
-            };
-            let tx = r.x + 12.0 * s;
-            let max = r.w - 24.0 * s;
-            let shown = pen.fit(&text, 13.5, 500, max);
-            let w = pen.label_mid(&shown, tx, cy, 13.5, 500, if dim { ink.t(0.38 * alpha) } else { ink.t(0.92 * alpha) });
-            if editing {
-                pen.fill(Rect::new(tx + w + 2.0 * s, cy - 9.0 * s, 2.0 * s, 18.0 * s), ink.a(alpha), 1.0 * s);
+        Kind::Text { get, placeholder, secret, .. } => {
+            let r = Rect::new(ctl.right() - ctl.w.min(300.0 * s), cy - 17.0 * s, ctl.w.min(300.0 * s), 34.0 * s);
+            let edit = state.editing.as_ref().filter(|_| state.item == i);
+            let value = if get(cfg).is_empty() { String::new() } else { settings::value_text(cfg, &it.kind) };
+            if edit.is_none() {
+                ui.hits.push((r, Hit::Key(i, KeyCode::Enter)));
             }
-            ui.hits.push((r, Hit::Key(i, KeyCode::Enter)));
-            ui.fields.push(r);
+            super::field::draw(ui, pen, super::field::Field {
+                rect: r,
+                text: &value,
+                placeholder,
+                edit,
+                secret: *secret,
+                id: motion::key(&it.label, 13),
+                alpha,
+                icon: None,
+                save: Some(Hit::Key(i, KeyCode::Enter)),
+            }, ink);
             r.x
         }
         Kind::Provider(id) => {

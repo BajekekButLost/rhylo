@@ -41,7 +41,7 @@ enum Ctl {
     Radio(bool),
     Switch(bool),
     Stepper(String),
-    Field { text: String, dim: bool, editing: bool },
+    Field { text: String, placeholder: String, secret: bool, editing: bool },
     Provider { on: bool, pos: usize, count: usize },
 }
 
@@ -55,7 +55,7 @@ struct Opt {
 
 struct Ctx<'a> {
     step: Step,
-    editing: Option<&'a str>,
+    editing: Option<&'a crate::ui::textedit::TextEdit>,
     stores: Option<bool>,
     import: Parts,
 }
@@ -92,22 +92,11 @@ fn option(app: &App, row: &Row, cx: &Ctx, selected: bool) -> Opt {
         Row::Setting(it) => {
             let ctl = match &it.kind {
                 Kind::Toggle { get, .. } => Ctl::Switch(get(cfg)),
-                Kind::Text { get, placeholder, secret, .. } => match cx.editing.filter(|_| selected) {
-                    Some(buf) => Ctl::Field {
-                        text: if *secret { "•".repeat(buf.chars().count()) } else { buf.to_string() },
-                        dim: false,
-                        editing: true,
-                    },
-                    None if get(cfg).is_empty() => Ctl::Field {
-                        text: placeholder.to_string(),
-                        dim: true,
-                        editing: false,
-                    },
-                    None => Ctl::Field {
-                        text: settings::value_text(cfg, &it.kind),
-                        dim: false,
-                        editing: false,
-                    },
+                Kind::Text { get, placeholder, secret, .. } => Ctl::Field {
+                    text: if get(cfg).is_empty() { String::new() } else { settings::value_text(cfg, &it.kind) },
+                    placeholder: placeholder.to_string(),
+                    secret: *secret,
+                    editing: cx.editing.is_some() && selected,
                 },
                 kind => Ctl::Stepper(settings::value_text(cfg, kind)),
             };
@@ -275,7 +264,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
     let pixel = g.pixel;
     let cx = Ctx {
         step,
-        editing: editing.as_ref().map(|e| e.text()),
+        editing: editing.as_ref(),
         stores: g.stores_syncs,
         import: g.import,
     };
@@ -448,9 +437,10 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
                 let w = rr.w - 36.0 * s;
                 pen.fitted(&o.label, lx, rr.y + 14.0 * s, w, 15.0, 600, ink.t(if focus > 0.5 { 1.0 } else { 0.9 }));
                 pen.paragraph(desc, Rect::new(lx, rr.y + 40.0 * s, w, desc_hs[n]), 12.5, 500, ink.t(0.55), TextAlign::Left);
-                if let Ctl::Field { text, dim, editing } = &o.ctl {
+                if let Ctl::Field { text, placeholder, secret, editing } = &o.ctl {
                     let fy = rr.y + 40.0 * s + desc_hs[n] + 10.0 * s;
-                    field(ui, pen, lx + w, fy + 17.0 * s, w, text, *dim, *editing, i, ink);
+                    let edit = cx.editing.filter(|_| *editing);
+                    field(ui, pen, Rect::new(lx, fy, w, 34.0 * s), text, placeholder, *secret, edit, i, ink);
                 }
                 continue;
             }
@@ -473,7 +463,11 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
                     sw.x
                 }
                 Ctl::Stepper(value) => stepper(ui, pen, Rect::new(rr.x, rr.y, right - rr.x, h), cy, value, i, ink, (rr.w * 0.5).max(150.0 * s)),
-                Ctl::Field { text, dim, editing } => field(ui, pen, right, cy, (rr.w * 0.55).min(250.0 * s), text, *dim, *editing, i, ink),
+                Ctl::Field { text, placeholder, secret, editing } => {
+                    let w = (rr.w * 0.55).min(250.0 * s);
+                    let edit = cx.editing.filter(|_| *editing);
+                    field(ui, pen, Rect::new(right - w, cy - 17.0 * s, w, 34.0 * s), text, placeholder, *secret, edit, i, ink)
+                }
                 Ctl::Provider { on, pos, count } => provider(ui, pen, right, cy, *on, *pos, *count, i, &o.label, ink),
             };
             let mut label_max = left - lx - 12.0 * s;
@@ -628,51 +622,19 @@ fn stepper(ui: &mut Ui, pen: &mut Pen, area: Rect, cy: f32, value: &str, row: us
 }
 
 #[allow(clippy::too_many_arguments)]
-fn field(ui: &mut Ui, pen: &mut Pen, right: f32, cy: f32, w: f32, text: &str, dim: bool, editing: bool, row: usize, ink: &Ink) -> f32 {
-    let s = pen.scale;
-    let r = Rect::new(right - w, cy - 17.0 * s, w, 34.0 * s);
-    let focus = ui.motion.hover(motion::key("guide-field", row), editing);
-    let hot = ui.hover("guide-field-hot", row, r);
-    let well = ink.well(10.0 * s, s);
-    pen.panel(r, &Panel {
-        fill: ink.t(0.05 + 0.03 * hot),
-        border: (1.0 + focus) * s,
-        stroke: mix_color(well.stroke, ink.a(0.9), focus),
-        rim: 1.0 - focus,
-        ..well
-    });
-    let save = Rect::new(r.right() - 30.0 * s, r.y + 3.0 * s, 28.0 * s, 28.0 * s);
-    let tx = r.x + 12.0 * s;
-    let max = r.w - 24.0 * s - if editing { save.w } else { 0.0 };
-    let shown = if editing { tail(pen, text, max) } else { pen.fit(text, 13.5, 500, max) };
-    let lw = pen.label_mid(&shown, tx, cy, 13.5, 500, if dim { ink.t(0.38) } else { ink.t(0.92) });
-    ui.fields.push(r);
-    if editing {
-        pen.fill(Rect::new(tx + lw + 2.0 * s, cy - 9.0 * s, 2.0 * s, 18.0 * s), ink.a(1.0), 1.0 * s);
-        let hot = ui.hover("guide-save", row, save);
-        let down = ui.press("guide-save", row, save);
-        pen.panel(save.scale_about_center(1.0 - 0.08 * down), &ink.gloss(ink.a(0.75 + 0.2 * hot), save.h / 2.0, s).faded(focus));
-        pen.icon(Icon::CHECK, save.x + save.w / 2.0, save.y + save.h / 2.0, 15.0, ink.on_accent(focus));
-        ui.hits.push((save, Hit::GuideSave));
-        ui.tip(save, "Save");
-    }
+fn field(ui: &mut Ui, pen: &mut Pen, r: Rect, text: &str, placeholder: &str, secret: bool, edit: Option<&crate::ui::textedit::TextEdit>, row: usize, ink: &Ink) -> f32 {
+    super::field::draw(ui, pen, super::field::Field {
+        rect: r,
+        text,
+        placeholder,
+        edit,
+        secret,
+        id: motion::key("guide-field", row),
+        alpha: 1.0,
+        icon: None,
+        save: Some(Hit::GuideSave),
+    }, ink);
     r.x
-}
-
-fn tail(pen: &mut Pen, text: &str, max: f32) -> String {
-    if pen.measure(text, 13.5, 500) <= max {
-        return text.to_string();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let mut from = 0;
-    while from < chars.len() {
-        let t: String = std::iter::once('…').chain(chars[from..].iter().copied()).collect();
-        if pen.measure(&t, 13.5, 500) <= max {
-            return t;
-        }
-        from += 1;
-    }
-    String::new()
 }
 
 #[allow(clippy::too_many_arguments)]

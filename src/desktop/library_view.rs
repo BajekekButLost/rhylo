@@ -562,54 +562,22 @@ fn source_picker(ui: &mut Ui, pen: &mut Pen, d: &LibraryDialog, row: usize, ctl:
 fn field(ui: &mut Ui, pen: &mut Pen, d: &LibraryDialog, row: usize, ctl: Rect, cy: f32, ink: &Ink, fade: f32) {
     let s = pen.scale;
     let r = Rect::new(ctl.x, cy - 18.0 * s, ctl.w, 36.0 * s);
-    let editing = d.selected == row && d.editing.is_some();
-    let focus = ui.motion.hover(motion::key("lib-field-focus", 0), editing);
-    let hot = ui.hover("lib-field", 0, r);
-    let well = ink.well(10.0 * s, s);
-    pen.panel(r, &Panel {
-        fill: ink.t(0.05 + 0.03 * hot),
-        border: (1.0 + focus) * s,
-        stroke: mix_color(well.stroke, ink.a(0.9), focus),
-        rim: 1.0 - focus,
-        ..well
-    }.faded(fade));
-    let icon = if d.form.source == SourceKind::Url { LINK } else { FILE };
-    pen.icon(icon, r.x + 18.0 * s, cy, 15.0, ink.t((0.45 + 0.3 * focus) * fade));
-    let tx = r.x + 34.0 * s;
-    let max = r.right() - 12.0 * s - tx;
-    let (text, dim) = match &d.editing {
-        Some(buf) if editing => (buf.text().to_string(), false),
-        _ => match d.location() {
-            "" if d.form.source == SourceKind::Url => ("https://example.com/song.ttml".to_string(), true),
-            "" => ("~/Music/lyrics/song.lrc".to_string(), true),
-            loc => (loc.to_string(), false),
-        },
-    };
-    let shown = if editing { tail(pen, &text, max - 6.0 * s) } else { pen.fit(&text, 13.5, 500, max) };
-    let w = pen.label_mid(&shown, tx, cy, 13.5, 500, if dim { ink.t(0.36 * fade) } else { ink.t(0.92 * fade) });
-    if editing {
-        pen.fill(Rect::new(tx + w + 2.0 * s, cy - 9.0 * s, 2.0 * s, 18.0 * s), ink.a(fade), 1.0 * s);
+    let edit = d.editing.as_ref().filter(|_| d.selected == row);
+    let url = d.form.source == SourceKind::Url;
+    if edit.is_none() {
+        ui.hits.push((r, Hit::Target(Target::Row(row))));
     }
-    ui.hits.push((r, Hit::Target(Target::Row(row))));
-    ui.fields.push(r);
-}
-
-fn tail(pen: &mut Pen, s: &str, max: f32) -> String {
-    if pen.measure(s, 13.5, 500) <= max {
-        return s.to_string();
-    }
-    let chars: Vec<char> = s.chars().collect();
-    let (mut lo, mut hi) = (0usize, chars.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        let candidate = format!("…{}", chars[mid..].iter().collect::<String>());
-        if pen.measure(&candidate, 13.5, 500) <= max {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    format!("…{}", chars[lo..].iter().collect::<String>())
+    super::field::draw(ui, pen, super::field::Field {
+        rect: r,
+        text: d.location(),
+        placeholder: if url { "https://example.com/song.ttml" } else { "~/Music/lyrics/song.lrc" },
+        edit,
+        secret: false,
+        id: motion::key("lib-field", 0),
+        alpha: fade,
+        icon: Some(if url { LINK } else { FILE }),
+        save: Some(Hit::RowKey(row, KeyCode::Enter)),
+    }, ink);
 }
 
 #[allow(clippy::too_many_arguments)]

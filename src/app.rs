@@ -1115,10 +1115,13 @@ impl App {
         self.dirty = true;
         if let Overlay::Settings(state) = &mut self.overlay {
             if state.editing.is_some() && state.item == row {
-                return;
+                if code != KeyCode::Enter {
+                    return;
+                }
+            } else {
+                state.editing = None;
+                state.item = row;
             }
-            state.editing = None;
-            state.item = row;
         }
         self.press(code);
     }

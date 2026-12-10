@@ -271,6 +271,8 @@ pub struct Ui {
     pub bar: Option<Rect>,
     pub guide_rect: Option<Rect>,
     pub fields: Vec<Rect>,
+    pub field_scroll: std::collections::HashMap<u64, f32>,
+    pub placed_fields: Vec<super::field::Placed>,
     tips: Vec<(Rect, String)>,
     tip: Option<(String, Rect, Instant)>,
     tip_shown: Option<(String, Rect)>,
@@ -305,6 +307,8 @@ impl Default for Ui {
             bar: None,
             guide_rect: None,
             fields: Vec::new(),
+            field_scroll: std::collections::HashMap::new(),
+            placed_fields: Vec::new(),
             tips: Vec::new(),
             tip: None,
             tip_shown: None,
@@ -430,6 +434,7 @@ impl Ui {
     pub fn build(&mut self, app: &mut App, text: &mut Text, frame: &mut Frame, ctx: &Ctx) -> Built {
         self.hits.clear();
         self.avoid.clear();
+        self.placed_fields.clear();
         self.fields.clear();
         self.tips.clear();
         self.cursor = ctx.cursor;
