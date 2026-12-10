@@ -8,6 +8,7 @@ pub const PRESS_OUT: f32 = 0.16;
 pub const SLIDE: f32 = 0.2;
 pub const OPEN: f32 = 0.26;
 pub const CLOSE: f32 = 0.17;
+const PRESS_SALT: u64 = 0x9e37_79b9_7f4a_7c15;
 
 #[derive(Clone, Copy)]
 pub struct Bezier {
@@ -115,7 +116,7 @@ impl Motion {
     }
 
     pub fn press(&mut self, key: u64, on: bool) -> f32 {
-        self.toward(key, on, PRESS_IN, PRESS_OUT, EASE_OUT)
+        self.toward(key ^ PRESS_SALT, on, PRESS_IN, PRESS_OUT, EASE_OUT)
     }
 
     pub fn slide(&mut self, key: u64, target: f32, duration: f32) -> f32 {
@@ -168,6 +169,20 @@ mod tests {
         m.begin(1.0 / 60.0, 1.0);
         assert!(m.hover(k, false) < 1.0);
         assert!(m.busy);
+    }
+
+    #[test]
+    fn hover_and_press_on_the_same_key_move_independently() {
+        let mut m = Motion::default();
+        let k = key("button", 3);
+        let (mut hot, mut down) = (0.0, 0.0);
+        for _ in 0..20 {
+            m.begin(1.0 / 60.0, 1.0);
+            hot = m.hover(k, true);
+            down = m.press(k, false);
+        }
+        assert_eq!(hot, 1.0);
+        assert_eq!(down, 0.0);
     }
 
     #[test]
