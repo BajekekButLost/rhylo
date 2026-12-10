@@ -1015,8 +1015,9 @@ impl Ui {
         for (j, ((label, _, tip), (x, w))) in styles.iter().zip(spans).enumerate() {
             let b = Rect::new(x, seg.y, w, seg.h);
             let on = j == cur;
-            let hot = if on { 0.0 } else { self.hover("status-style", 10 + j, b) };
-            let color = if on { ink.t(0.96 * a) } else { ink.t((0.5 + 0.4 * hot) * a) };
+            let hot = self.hover("status-style", 10 + j, b);
+            let lit = self.motion.latch(motion::key("status-style-on", j), on, motion::FADE, motion::FADE, motion::EASE);
+            let color = ink.t((0.5 + 0.4 * hot * (1.0 - lit) + 0.46 * lit) * a);
             pen.label_mid_center(label, x + w / 2.0, cy, STATUS_TEXT, 600, color);
             if !on {
                 self.hits.push((b, Hit::Action(Action::ToggleStyle)));

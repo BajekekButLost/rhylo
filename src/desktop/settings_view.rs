@@ -419,7 +419,8 @@ fn segmented(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, options: &[&str], w
         let seg = Rect::new(x, r.y, w, r.h);
         let hot = ui.hover(label, 100 + j, seg);
         let on = j == cur;
-        let color = if on { ink.on_accent(alpha) } else { ink.t((0.65 + 0.3 * hot) * alpha) };
+        let lit = ui.motion.latch(motion::key(label, 200 + j), on, motion::FADE, motion::FADE, motion::EASE);
+        let color = mix_color(ink.t((0.65 + 0.3 * hot) * alpha), ink.on_accent(alpha), lit);
         pen.label_mid_center(o, x + w / 2.0, cy, 13.0, 600, color);
         ui.hits.push((seg, Hit::Set(row, Direct::Choose(j))));
     }
