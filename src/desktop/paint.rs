@@ -208,9 +208,10 @@ impl Pen<'_> {
 
     pub fn shaped(&mut self, shaped: &Shaped, x: f32, y: f32, color: Color) {
         for g in &shaped.glyphs {
-            let Some(tile) = self.text.tile(g.key, false) else { continue };
-            let gx = (x + g.x).round() + tile.left;
-            let gy = (y + g.baseline).round() - tile.top;
+            let (key, px, py) = g.place(x, y);
+            let Some(tile) = self.text.tile(key, false) else { continue };
+            let gx = px + tile.left;
+            let gy = py - tile.top;
             self.layer.glyphs.push(GlyphInst {
                 rect: [gx, gy, tile.width, tile.height],
                 uv: tile.uv,
