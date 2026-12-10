@@ -5,7 +5,7 @@ use super::motion::{self, EASE_OUT};
 use super::paint::{NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color};
 use super::ui::{Hit, Ink, Ui};
 use crate::app::{App, LyricsState};
-use crate::config::PlayerMode;
+use crate::config::{PlayerMode, Preset};
 use crate::migrate::Parts;
 use crate::providers::{ordered_ids, provider_name};
 use crate::ui::draw::Target;
@@ -191,6 +191,10 @@ fn over(ui: &Ui, r: Rect) -> bool {
 }
 
 fn ring(pen: &mut Pen, r: Rect, k: f32, ink: &Ink) {
+    ring_round(pen, r, r.h / 2.0, k, ink);
+}
+
+fn ring_round(pen: &mut Pen, r: Rect, radius: f32, k: f32, ink: &Ink) {
     if k <= 0.0 {
         return;
     }
@@ -200,8 +204,60 @@ fn ring(pen: &mut Pen, r: Rect, k: f32, ink: &Ink) {
     pen.panel(r, &Panel {
         border: 2.0 * s,
         stroke: ink.a(0.9 * k),
-        ..Panel::flat([0.0; 4], r.h / 2.0)
+        ..Panel::flat([0.0; 4], radius + g)
     });
+}
+
+fn preset_tagline(p: Preset) -> &'static str {
+    match p {
+        Preset::SpicyLyrics => "Glowing words and a page that glides as one",
+        Preset::Rhylo => "The default look, with rising words and a staggered scroll",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn presets(ui: &mut Ui, pen: &mut Pen, current: Option<Preset>, x: f32, y: f32, w: f32, row: usize, focus: f32, ink: &Ink) -> (f32, bool) {
+    let s = pen.scale;
+    let head = 30.0 * s;
+    pen.label_mid("Preset", x + 6.0 * s, y + 10.0 * s, 13.0, 600, ink.t(0.6));
+    let gap = 10.0 * s;
+    let n = Preset::ALL.len() as f32;
+    let cw = (w - gap * (n - 1.0)) / n;
+    let text_w = cw - 32.0 * s;
+    let ch = Preset::ALL
+        .iter()
+        .map(|p| pen.shape(preset_tagline(*p), 12.5, 500, Some(text_w), TextAlign::Left).height)
+        .fold(0.0, f32::max)
+        + 58.0 * s;
+    let top = y + head;
+    let radius = 16.0 * s;
+    let mut hovered = false;
+    for (j, p) in Preset::ALL.into_iter().enumerate() {
+        let r = Rect::new(x + j as f32 * (cw + gap), top, cw, ch);
+        let on = current == Some(p);
+        let t = ui.motion.latch(motion::key("guide-preset", j), on, motion::FADE, motion::FADE, EASE_OUT);
+        let hot = ui.hover("guide-preset", j, r);
+        let down = ui.press("guide-preset", j, r);
+        let card = r.scale_about_center(1.0 - 0.015 * down);
+        pen.panel(card, &Panel {
+            inset: 0.35 * down,
+            ..ink.pane(radius, s, hot)
+        });
+        if t > 0.0 {
+            pen.panel(card, &ink.tinted(radius, s, hot).faded(t));
+        }
+        if on || (current.is_none() && j == 0) {
+            ring_round(pen, r, radius, focus, ink);
+        }
+        let lx = r.x + 16.0 * s;
+        let name_cy = r.y + 24.0 * s;
+        radio(ui, pen, r.right() - 24.0 * s, name_cy, on, motion::key("guide-preset-radio", j), ink);
+        pen.fitted_mid(p.label(), lx, name_cy, cw - 64.0 * s, 15.0, 600, ink.t(0.88 + 0.12 * t));
+        pen.paragraph(preset_tagline(p), Rect::new(lx, r.y + 44.0 * s, text_w, 0.0), 12.5, 500, ink.t(0.55 + 0.2 * t), TextAlign::Left);
+        ui.hits.push((r, Hit::GuidePreset(row, p)));
+        hovered |= over(ui, r);
+    }
+    (head + ch, hovered)
 }
 
 fn dots(pen: &mut Pen, cx: f32, cy: f32, wall: f64, ink: &Ink) {
@@ -387,8 +443,24 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
         y += card.h + 16.0 * s;
     }
 
-    let list: Vec<usize> = (0..rows.len()).filter(|&i| !is_nav(&rows[i])).collect();
     let mut sel_span = None;
+    let preset_row = rows.iter().position(|rw| matches!(rw.kind(), Some(Kind::Preset { .. })));
+    if let Some(i) = preset_row
+        && let Some(Kind::Preset { pixel }) = rows[i].kind()
+    {
+        let current = Preset::detect(&app.cfg, *pixel);
+        let focus = focus_of(ui, i, selected);
+        let (h, hot) = presets(ui, pen, current, inner.x - 6.0 * s, y, inner.w + 12.0 * s, i, focus, ink);
+        if i == selected {
+            sel_span = Some((y - origin, y + h - origin));
+        }
+        if hot {
+            hovered = Some(i);
+        }
+        y += h + 16.0 * s;
+    }
+
+    let list: Vec<usize> = (0..rows.len()).filter(|&i| !is_nav(&rows[i]) && Some(i) != preset_row).collect();
     if !list.is_empty() {
         let opts: Vec<Opt> = list.iter().map(|&i| option(app, &rows[i], &cx, i == selected)).collect();
         let card_w = inner.w + 12.0 * s;

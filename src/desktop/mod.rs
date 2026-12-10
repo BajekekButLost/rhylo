@@ -572,6 +572,7 @@ impl Shell {
             Some(Hit::Action(a)) => self.app().on_action(a),
             Some(Hit::Guide(Target::Row(i))) => self.app().guide_key(i, crossterm::event::KeyCode::Enter),
             Some(Hit::GuideKey(i, code)) => self.app().guide_key(i, code),
+            Some(Hit::GuidePreset(i, preset)) => self.app().guide_preset(i, preset),
             Some(Hit::GuideSave) => self.app().guide_press(crossterm::event::KeyCode::Enter),
             Some(Hit::GuideArea) if self.app().guide.as_ref().is_some_and(|g| g.editing.is_some()) => self.app().guide_press(crossterm::event::KeyCode::Enter),
             Some(Hit::Seek) => {

@@ -12,6 +12,11 @@ use crate::ui::textedit::{Edit, TextEdit};
 
 pub const PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: real fonts with depth blur in the pixel renderer, an album-coloured gradient, syllables that grow on their own and a page that glides as one. Rhylo is the default look.";
 pub const CELL_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics brings the Spicy Lyrics look to text: an album-coloured gradient, glowing words and a page that glides as one. Rhylo is the default look.";
+pub const DESKTOP_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: glowing words, syllables that grow on their own and a page that glides as one. Rhylo is the default look.";
+
+pub fn desktop_preset_item() -> Item {
+    setting(PRESET_KEY, "Preset", DESKTOP_PRESET_DESC, Kind::Preset { pixel: false })
+}
 
 const PIXEL_ONLY: [&str; 7] = [
     "Renderer",

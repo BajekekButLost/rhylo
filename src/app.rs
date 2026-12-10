@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{Config, MatchTier, PlayerMode, Renderer, VisualStyle};
+use crate::config::{Config, MatchTier, PlayerMode, Preset, Renderer, VisualStyle};
 use crate::library::{self, Entry, Library, Source};
 use crate::lyrics::process::{self, ItemKind, PrepareOptions, Prepared};
 use crate::lyrics::{Lyrics, SyncKind};
@@ -2209,6 +2209,21 @@ impl App {
         if idle && g.editing.is_none() && now.saturating_duration_since(at) >= onboarding::ADVANCE_AFTER {
             self.guide_go(Step::Customize);
         }
+    }
+
+    pub fn guide_preset(&mut self, i: usize, preset: Preset) {
+        self.dirty = true;
+        let Some((rows, sel, _, editing)) = self.guide_state() else { return };
+        if !matches!(rows.get(i).and_then(|r| r.kind()), Some(Kind::Preset { .. })) {
+            return;
+        }
+        if editing && sel != i {
+            self.guide_press(KeyCode::Enter);
+        }
+        self.guide_select(i);
+        let old = self.cfg.clone();
+        preset.apply(&mut self.cfg);
+        self.apply_config(&old);
     }
 
     fn guide_state(&self) -> Option<(Vec<GuideRow>, usize, Step, bool)> {

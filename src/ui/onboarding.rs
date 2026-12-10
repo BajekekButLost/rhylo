@@ -243,6 +243,7 @@ impl Onboarding {
             }
             Step::Song => rows.extend([Row::Next, Row::Back, Row::Skip]),
             Step::Customize if crate::front::desktop() => {
+                rows.push(Row::Setting(settings::desktop_preset_item()));
                 rows.extend(setting("Appearance", "Style"));
                 rows.extend(setting("Scenery", "Background"));
                 rows.extend(setting("Appearance", "Album art theming"));
@@ -645,7 +646,7 @@ pub fn intro(step: Step, app: &App, side: bool) -> String {
     let place = if side { "on the right" } else { "below" };
     let pixel = app.pixel_supported();
     match step {
-        Step::Customize if crate::front::desktop() => format!("Try the main looks while the song plays; the lyrics {place} change as you go."),
+        Step::Customize if crate::front::desktop() => format!("Start from a preset, then try the main looks while the song plays; the lyrics {place} change as you go."),
         Step::Done if crate::front::desktop() => "You're ready. A few things worth knowing:".into(),
         Step::Lyrminal => "Rhylo is the new name of Lyrminal, and your Lyrminal files are still here. Bring over what you want to keep, or start from scratch. Either way, Lyrminal's own files are left as they are.".into(),
         Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Rhylo draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),

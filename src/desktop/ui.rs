@@ -50,6 +50,7 @@ pub enum Hit {
     GuideArea,
     RowKey(usize, crossterm::event::KeyCode),
     GuideKey(usize, crossterm::event::KeyCode),
+    GuidePreset(usize, crate::config::Preset),
     GuideSave,
     Menu(usize),
     MenuButton(usize, usize),
