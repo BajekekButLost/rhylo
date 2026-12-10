@@ -265,11 +265,11 @@ pub fn scroll_duration(silence: f64) -> f64 {
 pub fn ripple_delay(rows_below: usize) -> f64 {
     match rows_below {
         0 => 0.0,
-        1 => 0.025,
-        2 => 0.044,
-        3 => 0.056,
-        4 => 0.063,
-        n => 0.063 + 0.007 * (n - 4) as f64,
+        1 => 0.055,
+        2 => 0.1,
+        3 => 0.135,
+        4 => 0.16,
+        n => 0.16 + 0.018 * (n - 4) as f64,
     }
 }
 
