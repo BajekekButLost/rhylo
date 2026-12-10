@@ -14,7 +14,7 @@ use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
 use crate::config::{SongSide, ToastPosition, VisualStyle, WindowLayout};
 use crate::player::Status;
-use crate::ui::draw::{Target, album_line, fmt_time, source_line};
+use crate::ui::draw::{Target, fmt_time, source_line};
 use crate::ui::keys::Action;
 
 pub const BRAND: Rgb = Rgb::new(0.97, 0.45, 0.52);
@@ -783,7 +783,7 @@ impl Ui {
     fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
-        let below = 26.0 * s + 112.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
+        let below = 26.0 * s + 92.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
         let art = r.w.min(r.h - below).max(120.0 * s);
         let block_h = art + below;
         let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
@@ -805,11 +805,6 @@ impl Ui {
         y += title.height + 4.0 * s;
         pen.fitted(&track.artists.join(", "), r.x, y, width, 17.0, 500, ink.t(0.74));
         y += 24.0 * s;
-        let album = album_line(track);
-        if !album.is_empty() {
-            pen.fitted(&album, r.x, y, width, 14.5, 500, ink.t(0.5));
-            y += 21.0 * s;
-        }
         let source = source_line(app);
         if !source.is_empty() {
             pen.fitted(&source, r.x, y + 2.0 * s, width, 13.0, 600, ink.a(0.9));
