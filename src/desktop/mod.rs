@@ -14,6 +14,7 @@ mod scroll;
 mod settings_view;
 mod syncs_view;
 mod text;
+mod tour;
 mod ui;
 
 use std::sync::Arc;
@@ -511,6 +512,8 @@ impl Shell {
             Some(Hit::Action(a)) => self.app().on_action(a),
             Some(Hit::Guide(Target::Row(i))) => self.app().guide_key(i, crossterm::event::KeyCode::Enter),
             Some(Hit::GuideKey(i, code)) => self.app().guide_key(i, code),
+            Some(Hit::GuideSave) => self.app().guide_press(crossterm::event::KeyCode::Enter),
+            Some(Hit::GuideArea) if self.app().guide.as_ref().is_some_and(|g| g.editing.is_some()) => self.app().guide_press(crossterm::event::KeyCode::Enter),
             Some(Hit::Seek) => {
                 if let Some(bar) = self.ui.bar {
                     self.ui.scrub = Some(((x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);

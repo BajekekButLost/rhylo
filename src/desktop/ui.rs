@@ -46,6 +46,7 @@ pub enum Hit {
     GuideArea,
     RowKey(usize, crossterm::event::KeyCode),
     GuideKey(usize, crossterm::event::KeyCode),
+    GuideSave,
     Menu(usize),
     MenuButton(usize, usize),
     MenuArea,
@@ -619,7 +620,7 @@ impl Ui {
                 let r = Rect::new(0.0, 0.0, guide_w, h);
                 self.guide_rect = Some(r);
                 self.hits.push((r, Hit::GuideArea));
-                animating |= super::dialogs::guide(self, &mut pen, app, r, &ink);
+                animating |= super::tour::draw(self, &mut pen, app, r, &ink);
                 pen.chunk();
             }
             if modal > 0.001 {
