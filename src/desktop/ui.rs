@@ -510,6 +510,7 @@ impl Ui {
                 text,
                 layer: &mut frame.scene,
                 clip: NO_CLIP,
+                edge: [0.0; 2],
                 family: &ctx.family,
                 scale: s,
             };
@@ -571,8 +572,12 @@ impl Ui {
                         stroke: [0.0; 4],
                         shade: [0.0; 4],
                         clip,
-                        extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in), (lyrics_area.h * 0.14).min(110.0 * s), 0.0],
+                        extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in), 0.0, 0.0],
                         mat: [0.0; 4],
+                        edge: {
+                            let f = (lyrics_area.h * 0.14).min(110.0 * s);
+                            [f, f, 0.0, 0.0]
+                        },
                     });
                 }
                 out
@@ -597,6 +602,7 @@ impl Ui {
                 text,
                 layer: &mut frame.scene,
                 clip: NO_CLIP,
+                edge: [0.0; 2],
                 family: &ctx.family,
                 scale: s,
             };
@@ -608,6 +614,7 @@ impl Ui {
                 text,
                 layer: &mut frame.scene,
                 clip: NO_CLIP,
+                edge: [0.0; 2],
                 family: &ctx.family,
                 scale: s,
             };
@@ -628,6 +635,7 @@ impl Ui {
                 text,
                 layer: &mut frame.overlay,
                 clip: NO_CLIP,
+                edge: [0.0; 2],
                 family: &ctx.family,
                 scale: s,
             };

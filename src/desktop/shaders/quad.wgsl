@@ -18,6 +18,7 @@ struct Inst {
     @location(5) clip: vec4<f32>,
     @location(6) extra: vec4<f32>,
     @location(7) mat: vec4<f32>,
+    @location(8) edge: vec4<f32>,
 }
 
 struct Out {
@@ -31,6 +32,7 @@ struct Out {
     @location(6) clip: vec4<f32>,
     @location(7) extra: vec4<f32>,
     @location(8) mat: vec4<f32>,
+    @location(9) edge: vec4<f32>,
 }
 
 const LIGHT: vec2<f32> = vec2<f32>(-0.5, -0.866);
@@ -51,6 +53,7 @@ fn vs(@builtin(vertex_index) vi: u32, i: Inst) -> Out {
     o.clip = i.clip;
     o.extra = i.extra;
     o.mat = i.mat;
+    o.edge = i.edge;
     return o;
 }
 
@@ -161,10 +164,11 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let shadow_alpha = o.shade.w * clamp(ambient * 0.8 + contact * 0.45, 0.0, 1.0) * (1.0 - inside) * step(0.001, o.shape.z);
     let shadow = vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
     var clip_in = step(o.clip.x, o.screen.x) * step(o.clip.y, o.screen.y) * step(o.screen.x, o.clip.z) * step(o.screen.y, o.clip.w);
-    if o.extra.x > 1.5 && o.extra.z > 0.0 {
-        let top = smoothstep(o.clip.y, o.clip.y + o.extra.z, o.screen.y);
-        let bottom = 1.0 - smoothstep(o.clip.w - o.extra.z, o.clip.w, o.screen.y);
-        clip_in = clip_in * top * bottom;
+    if o.edge.x > 0.0 {
+        clip_in = clip_in * smoothstep(o.clip.y, o.clip.y + o.edge.x, o.screen.y);
+    }
+    if o.edge.y > 0.0 {
+        clip_in = clip_in * (1.0 - smoothstep(o.clip.w - o.edge.y, o.clip.w, o.screen.y));
     }
     let filled = body * inside;
     let out = edge + filled * (1.0 - edge.a);

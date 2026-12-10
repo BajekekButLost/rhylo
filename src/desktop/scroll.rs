@@ -76,6 +76,15 @@ impl Scrolls {
         pos
     }
 
+    pub fn edges(&self, key: u64, fade: f32) -> [f32; 2] {
+        let Some(t) = self.tracks.get(&key) else { return [0.0; 2] };
+        if t.max <= 0.5 {
+            return [0.0; 2];
+        }
+        let pos = t.pos.clamp(0.0, t.max);
+        [pos.min(fade), (t.max - pos).min(fade)]
+    }
+
     pub fn reveal(&mut self, key: u64, top: f32, bottom: f32, view_h: f32) {
         let t = self.track(key);
         if top < t.goal {

@@ -121,6 +121,7 @@ pub struct Pen<'a> {
     pub text: &'a mut Text,
     pub layer: &'a mut Layer,
     pub clip: [f32; 4],
+    pub edge: [f32; 2],
     pub family: &'a str,
     pub scale: f32,
 }
@@ -140,6 +141,7 @@ impl Pen<'_> {
             clip: self.clip,
             extra: [0.0; 4],
             mat: [p.rim, p.sheen, p.cap, p.inset],
+            edge: [self.edge[0], self.edge[1], 0.0, 0.0],
         });
     }
 
@@ -155,6 +157,7 @@ impl Pen<'_> {
             clip: self.clip,
             extra: [0.0, 0.0, turn, 3.0],
             mat: [0.0; 4],
+            edge: [self.edge[0], self.edge[1], 0.0, 0.0],
         });
     }
 
@@ -172,6 +175,7 @@ impl Pen<'_> {
             clip: self.clip,
             extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 0.0],
             mat: [0.0; 4],
+            edge: [self.edge[0], self.edge[1], 0.0, 0.0],
         });
     }
 
@@ -187,7 +191,7 @@ impl Pen<'_> {
             dim: [1.0, 1.0, 1.0, alpha],
             params: [1.0e6, 1.0, 0.0, 0.0],
             clip: self.clip,
-            flags: [1.0, 0.0, 0.0, 0.0],
+            flags: [1.0, self.edge[0], self.edge[1], 0.0],
         });
     }
 
@@ -234,7 +238,7 @@ impl Pen<'_> {
                 dim: color,
                 params: [1.0e6, 1.0, 0.0, 0.0],
                 clip: self.clip,
-                flags: [if tile.color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+                flags: [if tile.color { 1.0 } else { 0.0 }, self.edge[0], self.edge[1], 0.0],
             });
         }
     }
@@ -307,7 +311,7 @@ impl Pen<'_> {
             dim: color,
             params: [1.0e6, 1.0, 0.0, 0.0],
             clip: self.clip,
-            flags: [0.0; 4],
+            flags: [0.0, self.edge[0], self.edge[1], 0.0],
         });
     }
 

@@ -247,6 +247,7 @@ fn draw_credits(layer: &mut Layer, text: &mut Text, lines: &[CreditLine], x: f32
                     clip,
                     extra: [0.0; 4],
                     mat: [0.0; 4],
+                    edge: [0.0; 4],
                 });
             }
         }

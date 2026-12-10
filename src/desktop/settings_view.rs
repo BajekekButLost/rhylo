@@ -42,6 +42,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let nav_off = ui.scroll.view(nav_key, nav, nav_total);
     let nav_keep = ui.hits.len();
     pen.clip = nav.clip();
+    pen.edge = ui.scroll.edges(nav_key, 28.0 * s);
     let mut hots = Vec::with_capacity(secs.len());
     for i in 0..secs.len() {
         let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
@@ -67,6 +68,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         pen.label_mid(sec.title, r.x + 44.0 * s, r.y + r.h / 2.0, 14.0, if on { 600 } else { 500 }, color);
     }
     pen.clip = NO_CLIP;
+    pen.edge = [0.0; 2];
     ui.clip_hits(nav_keep, nav);
     ui.scroll.indicator(pen, nav_key, nav, nav.right() + 5.0 * s, ink, fade);
     pen.fill(Rect::new(nav.right() + 14.0 * s, f.inner.y, s.max(1.0), f.inner.h - 30.0 * s), ink.t(0.08 * fade), 0.0);
@@ -137,6 +139,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let card = Rect::new(list.x, list.y - offset + lead, list.w, total);
     let clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
     pen.clip = clip;
+    pen.edge = ui.scroll.edges(scroll_key, 28.0 * s);
     if about {
         hero(ui, pen, Rect::new(list.x, list.y - offset, list.w, lead), ink, fade);
     }
@@ -208,6 +211,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         }
     }
     pen.clip = NO_CLIP;
+    pen.edge = [0.0; 2];
     pen.layer.fade(mark, sec_in.min(page_in));
     let shift = ((1.0 - page_in) * page_dir * 28.0 * s, (1.0 - sec_in) * sec_dir * 16.0 * s);
     pen.layer.slide(mark, shift);

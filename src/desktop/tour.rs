@@ -332,6 +332,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
     let off = ui.scroll.offset(key, view);
     let keep = ui.hits.len();
     pen.clip = view.clip();
+    pen.edge = ui.scroll.edges(key, 28.0 * s);
     let mark_at = pen.layer.mark();
     let (step_in, step_dir) = ui.motion.enter(motion::key("guide-step", 0), index as i64, motion::OPEN * 1.3);
     let origin = view.y - off;
@@ -500,6 +501,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
         ui.scroll.reveal(key, a - 8.0 * s, b + 8.0 * s, view.h);
     }
     pen.clip = NO_CLIP;
+    pen.edge = [0.0; 2];
     pen.layer.fade(mark_at, step_in);
     pen.layer.slide(mark_at, ((1.0 - step_in) * step_dir * 32.0 * s, 0.0));
     ui.clip_hits(keep, view);

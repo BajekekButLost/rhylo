@@ -113,6 +113,8 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, f: Field, ink: &Ink) -> Rect {
     ui.field_scroll.insert(f.id, off);
     let origin = tx - off;
     let keep = pen.clip;
+    let keep_edge = pen.edge;
+    pen.edge = [0.0; 2];
     pen.clip = [area.x - 1.0 * s, area.y, area.right() + 2.0 * s, area.bottom()];
     if let Some((x0, x1)) = edit.selection() {
         let (sx0, sx1) = (x_of(&stops, x0), x_of(&stops, x1));
@@ -125,6 +127,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, f: Field, ink: &Ink) -> Rect {
     }
     pen.fill(Rect::new(origin + caret - 1.0 * s, cy - 9.0 * s, 2.0 * s, 18.0 * s), ink.a(a), 1.0 * s);
     pen.clip = keep;
+    pen.edge = keep_edge;
     ui.placed_fields.push(Placed { area: Rect::new(r.x, r.y, area.right() - r.x, r.h), origin, stops });
     if let Some(hit) = f.save {
         let hot = ui.hover("field-save", f.id as usize, save);

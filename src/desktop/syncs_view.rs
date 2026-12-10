@@ -94,6 +94,12 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let origin = list.y - off;
     let clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
     pen.clip = clip;
+    let edges = ui.scroll.edges(key, 28.0 * s);
+    pen.edge = edges;
+    let card_edge = |c: Option<Rect>| match c {
+        Some(c) => [if c.y < list.y + 0.5 { edges[0] } else { 0.0 }, if c.bottom() > list.bottom() - 0.5 { edges[1] } else { 0.0 }],
+        None => edges,
+    };
 
     let auto = Rect::new(list.x, origin, list.w, AUTO * s);
     let auto_hot = ui.hover("sync-auto", 0, auto);
@@ -145,6 +151,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         }
         let card = cards.iter().find(|(_, c)| r.y >= c.y - 0.5 && r.y < c.bottom()).map(|(_, c)| *c);
         pen.clip = card.map(|c| intersect(clip, c)).unwrap_or(clip);
+        pen.edge = card_edge(card);
         let first = card.is_some_and(|c| (r.y - c.y).abs() < 0.5);
         if !first {
             pen.fill(Rect::new(r.x + 18.0 * s, r.y, r.w - 36.0 * s, s.max(1.0)), ink.t(0.06 * fade * shown), 0.0);
@@ -155,6 +162,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
             pen.panel(pane, &Panel { inset: 0.35 * down, ..ink.pane(14.0 * s, s, 0.0) }.faded(hot * dim * fade * shown));
         }
         pen.clip = clip;
+        pen.edge = edges;
     }
 
     if ui.focus > 0.0 && !rows.is_empty() {
@@ -189,6 +197,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let SyncRow::Candidate(c) = &rows[*i] else { continue };
         let card = cards.iter().find(|(_, cr)| r.y >= cr.y - 0.5 && r.y < cr.bottom()).map(|(_, cr)| *cr);
         pen.clip = card.map(|cr| intersect(clip, cr)).unwrap_or(clip);
+        pen.edge = card_edge(card);
         let mark = pen.layer.mark();
         let chosen = current.as_ref().is_some_and(|(p, id, _)| *p == c.provider && *id == c.id);
         let loading = picker.applying.as_ref().is_some_and(|a| a.provider == c.provider && a.id == c.id);
@@ -197,9 +206,11 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         pen.layer.slide(mark, (0.0, (1.0 - shown) * 10.0 * s));
         ui.hits.push((visible_part(*r, list), Hit::Target(Target::Row(*i))));
         pen.clip = clip;
+        pen.edge = edges;
     }
 
     pen.clip = NO_CLIP;
+    pen.edge = [0.0; 2];
     ui.clip_hits(keep, list);
     ui.scroll.indicator(pen, key, list, list.right() + 4.0 * s, ink, fade);
 

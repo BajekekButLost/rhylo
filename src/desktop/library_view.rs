@@ -101,6 +101,7 @@ fn library_page(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, body: 
     let elapsed = ui.motion.toward(motion::key("library-cards-in", 0), true, span, 0.1, LINEAR) * span;
     let keep = ui.hits.len();
     pen.clip = grid.clip();
+    pen.edge = ui.scroll.edges(key, 28.0 * s);
     for (i, e) in d.entries.iter().enumerate() {
         let base = Rect::new(grid.x + pad + (i % cols) as f32 * (cw + gap), grid.y + pad - off + (i / cols) as f32 * (card_h + gap), cw, card_h);
         if base.bottom() < grid.y || base.y > grid.bottom() {
@@ -119,6 +120,7 @@ fn library_page(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, body: 
         pen.layer.slide(mark, (0.0, (1.0 - k) * 14.0 * s));
     }
     pen.clip = NO_CLIP;
+    pen.edge = [0.0; 2];
     ui.clip_hits(keep, grid);
     ui.scroll.indicator(pen, key, grid, grid.right() + 2.0 * s, ink, fade);
     elapsed < span
@@ -400,6 +402,7 @@ fn import_page(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, body: R
     let off = ui.scroll.view(key, list, total + 4.0 * s);
     let keep = ui.hits.len();
     pen.clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
+    pen.edge = ui.scroll.edges(key, 28.0 * s);
     let card = Rect::new(list.x, list.y - off, list.w, total);
     pen.panel(card, &ink.pane(18.0 * s, s, 0.0).faded(fade));
     if let Some((top, h)) = sel_box {
@@ -458,6 +461,7 @@ fn import_page(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, body: R
         }
     }
     pen.clip = NO_CLIP;
+    pen.edge = [0.0; 2];
     ui.clip_hits(keep, list);
     ui.scroll.indicator(pen, key, list, list.right() + 8.0 * s, ink, fade);
 

@@ -62,6 +62,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let off = ui.scroll.view(key, list, total);
     let keep = ui.hits.len();
     pen.clip = list.clip();
+    pen.edge = ui.scroll.edges(key, 28.0 * s);
     let x = list.x + pad;
     let w = list.w - pad * 2.0;
     let origin = list.y - off;
@@ -166,6 +167,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         });
     }
     pen.clip = NO_CLIP;
+    pen.edge = [0.0; 2];
     ui.clip_hits(keep, list);
     ui.scroll.indicator(pen, key, list, list.right() + 2.0 * s, ink, fade);
     false

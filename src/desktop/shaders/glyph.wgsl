@@ -50,8 +50,9 @@ fn vs(@builtin(vertex_index) vi: u32, i: Inst) -> Out {
 fn fs(o: Out) -> @location(0) vec4<f32> {
     let s = textureSample(atlas_tex, atlas_samp, o.uv);
     let inside = step(o.clip.x, o.screen.x) * step(o.clip.y, o.screen.y) * step(o.screen.x, o.clip.z) * step(o.screen.y, o.clip.w);
-    let edge_fade = clamp((o.screen.y - o.clip.y) / max(o.flags.y, 0.001), 0.0, 1.0) * clamp((o.clip.w - o.screen.y) / max(o.flags.y, 0.001), 0.0, 1.0);
-    let fade = select(1.0, edge_fade, o.flags.y > 0.0) * inside;
+    let top_fade = select(1.0, smoothstep(o.clip.y, o.clip.y + o.flags.y, o.screen.y), o.flags.y > 0.0);
+    let bottom_fade = select(1.0, 1.0 - smoothstep(o.clip.w - o.flags.z, o.clip.w, o.screen.y), o.flags.z > 0.0);
+    let fade = top_fade * bottom_fade * inside;
     let feather = select(o.params.y, 0.001, abs(o.params.y) < 0.001);
     let t = clamp((o.params.x - o.local.x) / feather + 0.5, 0.0, 1.0);
     let col = mix(o.dim, o.lit, t);
