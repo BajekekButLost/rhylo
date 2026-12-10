@@ -170,7 +170,7 @@ From a shell, `rhylo update` does the same, and `rhylo update --from-source` bui
    - ordering the lyrics providers and, optionally, adding your own Spicy Lyrics key,
    - picking a folder for your own syncs,
    - playing a song,
-   - changing the look live,
+   - changing the look live, starting from a look preset,
    - the most useful keys.
 
    You can skip it at any time and run it again from Settings → About → Welcome tour.
