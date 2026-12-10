@@ -3,7 +3,7 @@ pub mod raster;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use cosmic_text::{Align, Attrs, Buffer, CacheKey, Family, FontSystem, LayoutGlyph, Metrics, Shaping, SubpixelBin, SwashCache, SwashContent, Weight, Wrap};
+use cosmic_text::{Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, LayoutGlyph, Metrics, Shaping, SubpixelBin, SwashCache, SwashContent, Weight, Wrap};
 use ratatui::layout::Rect;
 
 use self::raster::{Canvas, Mask};
@@ -102,8 +102,7 @@ impl Part {
                 };
                 let total: f32 = (0..seg.len()).map(|pos| extent(pos) * out[seg[pos]].1).sum();
                 let mut cursor = (lo + hi) / 2.0 - total / 2.0;
-                for pos in 0..seg.len() {
-                    let k = seg[pos];
+                for (pos, &k) in seg.iter().enumerate() {
                     let s = out[k].1;
                     out[k].0 = cursor - self.syl_boxes[k].0 * s;
                     cursor += extent(pos) * s;
@@ -184,6 +183,7 @@ impl SylAnim {
 }
 
 type AnimKey = (usize, PartKind, usize);
+type HitBox = (f32, f32, f32, f32, f64);
 type LetterKey = (usize, PartKind, usize, usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -253,9 +253,9 @@ fn push_glued(text: &mut String, syllable: &str) {
     text.push_str(tail);
 }
 
-const WORD_JOINER: char = '\u{2060}';
+pub const WORD_JOINER: char = '\u{2060}';
 
-fn group_text(group: &VocalGroup, roman: bool, glue: bool) -> (String, Vec<Range<usize>>) {
+pub fn group_text(group: &VocalGroup, roman: bool, glue: bool) -> (String, Vec<Range<usize>>) {
     let mut text = String::new();
     let mut ranges = Vec::new();
     let n = group.syllables.len();
@@ -627,7 +627,7 @@ impl PixelRenderer {
             });
             let group = line.and_then(|line| part_group(part.kind, line));
             let spring_idle = idle
-                && input.style() == VisualStyle::Spring
+                && input.style() == VisualStyle::Rise
                 && input.prepared.lyrics.kind == SyncKind::Syllable
                 && group.is_some();
             let rest_scale = effects::SPLINES.word_scale.at(0.0) as f32;
@@ -672,7 +672,7 @@ impl PixelRenderer {
         let k = scale / raster;
         let pen_x = origin.0 + glyph.font_size * glyph.x_offset * scale;
         let pen_y = origin.1 + (glyph.y - glyph.font_size * glyph.y_offset) * scale;
-        let (mut cache_key, _, _) = CacheKey::new(glyph.font_id, glyph.glyph_id, glyph.font_size * raster, (0.0, 0.0), glyph.font_weight, glyph.cache_key_flags);
+        let (mut cache_key, _, _) = CacheKey::new(glyph.font_id, glyph.glyph_id, glyph.font_size * raster, (0.0, 0.0), glyph.font_weight, glyph.cache_key_flags | CacheKeyFlags::DISABLE_HINTING);
         cache_key.x_bin = SubpixelBin::new(pen_x).1;
         cache_key.y_bin = SubpixelBin::new(-pen_y).1;
         let img = self.fonts.swash.get_image(&mut self.fonts.system, cache_key).as_ref()?;
@@ -684,11 +684,11 @@ impl PixelRenderer {
         match img.content {
             SwashContent::Mask => layer.stamp_resampled(&img.data, w, h, left, top, k, shade),
             SwashContent::SubpixelMask => {
-                let a: Vec<u8> = img.data.chunks_exact(4).map(|p| p[1]).collect();
+                let a: Vec<u8> = img.data.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
                 layer.stamp_resampled(&a, w, h, left, top, k, shade)
             }
             SwashContent::Color => {
-                let a: Vec<u8> = img.data.chunks_exact(4).map(|p| p[3]).collect();
+                let a: Vec<u8> = img.data.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
                 layer.stamp_resampled(&a, w, h, left, top, k, shade)
             }
         }
@@ -703,7 +703,7 @@ impl PixelRenderer {
         let (w, h) = (img.placement.width as usize, img.placement.height as usize);
         let alpha: Vec<u8> = match img.content {
             SwashContent::Mask => img.data.clone(),
-            _ => img.data.chunks_exact(4).map(|p| p[3].max(p[1])).collect(),
+            _ => img.data.as_chunks::<4>().0.iter().map(|p| p[3].max(p[1])).collect(),
         };
         let m = Mask {
             w,
@@ -775,7 +775,7 @@ impl PixelRenderer {
             translation: input.lyrics.translation,
             background: input.lyrics.background_vocals,
             center: input.appearance.alignment == Alignment::Center,
-            bloom: style == VisualStyle::Bloom,
+            bloom: style == VisualStyle::Flow,
             spacing: input.appearance.syllable_spacing,
         };
         if self.layout.as_ref().is_none_or(|l| l.key != key) {
@@ -785,7 +785,7 @@ impl PixelRenderer {
         }
         let prepared = input.prepared;
         let kind = prepared.lyrics.kind;
-        let t = if style == VisualStyle::Bloom { input.t - bloom::CLOCK_LAG } else { input.t };
+        let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
         let anchor = (lh * 0.4) as f64;
         let (target, silence) = input.scroll_target(t);
         let (total, credits_top) = {
@@ -855,7 +855,7 @@ impl PixelRenderer {
             let distance = item_idx.abs_diff(target);
             if let ItemKind::Interlude { start, end } = it.kind {
                 if state == State::Active {
-                    let dots = if style == VisualStyle::Bloom { effects::bloom_dots(t, start, end) } else { effects::spring_dots(t, start, end) };
+                    let dots = if style == VisualStyle::Flow { effects::bloom_dots(t, start, end) } else { effects::spring_dots(t, start, end) };
                     let spacing = size * 0.62;
                     let r0 = size * 0.17;
                     let total_w = spacing * 2.0;
@@ -871,7 +871,7 @@ impl PixelRenderer {
                         let cx = bx + spacing + (i as f32 - 1.0) * spacing * d.spread as f32;
                         let r = r0 * d.scale as f32;
                         let dy = d.lift as f32 * size;
-                        let alpha = if style == VisualStyle::Bloom { d.opacity as f32 } else { (d.opacity * (0.55 + 0.4 * d.fill)) as f32 };
+                        let alpha = if style == VisualStyle::Flow { d.opacity as f32 } else { (d.opacity * (0.55 + 0.4 * d.fill)) as f32 };
                         if input.appearance.glow && d.glow > 0.01 {
                             self.canvas.disc(cx, cy + dy, r, r * 1.6, glow_color, (d.glow * 0.35) as f32 * alpha, clip);
                         }
@@ -893,7 +893,7 @@ impl PixelRenderer {
                         _ => None,
                     };
                     let words_mode = input.scroll.click_seek == ClickSeek::Words && kind == SyncKind::Syllable && group.is_some();
-                    let mut boxes: HashMap<(i32, usize), (f32, f32, f32, f32, f64)> = HashMap::new();
+                    let mut boxes: HashMap<(i32, usize), HitBox> = HashMap::new();
                     for g in part.glyphs.iter().filter(|g| !g.blank) {
                         let key = (g.baseline as i32, if words_mode { g.word } else { 0 });
                         let gx0 = x0 + part.x + g.glyph.x;
@@ -923,7 +923,7 @@ impl PixelRenderer {
             let active_target = if !static_kind && state == State::Active { 1.0 } else { 0.0 };
             let look = self.lines.step(item_idx, active_target, blur_target, input.dt);
             let line = &prepared.lyrics.lines[li];
-            let bloom_settling = style == VisualStyle::Bloom && state == State::Sung && t - line.full_end() < 1.5;
+            let bloom_settling = style == VisualStyle::Flow && state == State::Sung && t - line.full_end() < 1.5;
             let springs_busy = !self.springs_settled.get(&bi).copied().unwrap_or(true);
             let live = !static_kind && (state == State::Active || !look.settled || springs_busy || bloom_settling);
             let fade = if input.appearance.fade_previous && !manual && state == State::Sung && item_idx < target {
@@ -1059,16 +1059,16 @@ impl PixelRenderer {
         let Some(group) = part_group(part.kind, line).filter(|_| kind == SyncKind::Syllable) else {
             let act = match (part.kind, kind, style) {
                 (PartKind::Translation | PartKind::Roman { .. }, _, _) => 0.62,
-                (_, SyncKind::Line, VisualStyle::Bloom) => {
+                (_, SyncKind::Line, VisualStyle::Flow) => {
                     lerp(bloom::UNLIT as f64, bloom::LIT as f64, effects::bloom_line_tone(t, line.start, line.end)) as f32
                 }
-                (_, SyncKind::Line, VisualStyle::Spring) => {
+                (_, SyncKind::Line, VisualStyle::Rise) => {
                     let p = process::progress(t, line.start, line.end);
                     lerp(spring::LINE_UNLIT as f64, spring::ACTIVE_LIT as f64, p) as f32
                 }
                 _ => 0.6,
             };
-            let glow = if kind == SyncKind::Line && style == VisualStyle::Spring {
+            let glow = if kind == SyncKind::Line && style == VisualStyle::Rise {
                 effects::SPLINES.line_glow.at(process::progress(t, line.start, line.end)) as f32 * 0.4 * active
             } else {
                 0.0
@@ -1086,17 +1086,17 @@ impl PixelRenderer {
         };
 
         let (unlit, lit) = match style {
-            VisualStyle::Spring if background => (spring::BG_UNLIT, spring::BG_LIT),
-            VisualStyle::Spring => (spring::ACTIVE_UNLIT, spring::ACTIVE_LIT),
-            VisualStyle::Bloom if background => (bloom::BG_UNLIT, bloom::BG_LIT),
-            VisualStyle::Bloom => (bloom::UNLIT, bloom::LIT),
+            VisualStyle::Rise if background => (spring::BG_UNLIT, spring::BG_LIT),
+            VisualStyle::Rise => (spring::ACTIVE_UNLIT, spring::ACTIVE_LIT),
+            VisualStyle::Flow if background => (bloom::BG_UNLIT, bloom::BG_LIT),
+            VisualStyle::Flow => (bloom::UNLIT, bloom::LIT),
         };
         let words = process::words(group);
         let line_done = if state == State::Sung { Some(line.full_end()) } else { None };
         let emphasis_on = input.appearance.emphasis && !matches!(part.kind, PartKind::Roman { .. });
         let mut settled = true;
 
-        if style == VisualStyle::Spring {
+        if style == VisualStyle::Rise {
             let dt = input.dt;
             let rest_scale = effects::SPLINES.letter_scale.at(0.0);
             let rest_lift = effects::SPLINES.letter_lift.at(0.0);
@@ -1152,15 +1152,17 @@ impl PixelRenderer {
             }
         }
 
+        let merge_words = input.appearance.flow_merge_words;
+        let units = if style == VisualStyle::Flow && !merge_words { process::syllable_spans(group) } else { Vec::new() };
         let mut edges: HashMap<i32, f64> = HashMap::new();
-        if style == VisualStyle::Bloom && state == State::Active {
+        if style == VisualStyle::Flow && state == State::Active {
             let fade = 0.882 * size as f64;
-            for (row, ws) in edge_rows(part, group, &words) {
+            for (row, ws) in edge_rows(part, group, if merge_words { &words } else { &units }) {
                 edges.insert(row, effects::bloom_row_edge(&ws, t, fade));
             }
         }
 
-        let chain = if style == VisualStyle::Spring {
+        let chain = if style == VisualStyle::Rise {
             let anims = &self.anims;
             part.syllable_chain(input.appearance.syllable_spacing, |si| {
                 anims
@@ -1183,7 +1185,7 @@ impl PixelRenderer {
             let origin0 = (gx0, baseline);
             let (ul, l) = (unlit, lit);
             match style {
-                VisualStyle::Spring => {
+                VisualStyle::Rise => {
                     let syl = self.anims.get(&(bi, part.kind, si)).copied().unwrap_or_else(SylAnim::new);
                     let (ca, cs) = chain[si.min(chain.len() - 1)];
                     let place = |x: f32| px + ca + (x - px) * cs;
@@ -1228,9 +1230,10 @@ impl PixelRenderer {
                         glows.push((key, gx, gy, glow, size * scale));
                     }
                 }
-                VisualStyle::Bloom => {
+                VisualStyle::Flow => {
                     let w = &words[g.word.min(words.len() - 1)];
-                    let mut lift = bloom_lift(t - w.start) * 0.0588;
+                    let lift_from = if merge_words { w.start } else { s.start };
+                    let mut lift = bloom_lift(t - lift_from) * 0.0588;
                     if let Some(done) = line_done {
                         lift *= 1.0 - bloom_lift(t - done);
                     }
@@ -1302,16 +1305,16 @@ fn rest_alpha(input: &FrameInput, rest: State, part: &Part, line: &LyricLine, t:
         return if rest == State::Sung { 0.32 } else { 0.26 };
     }
     let mut a = match (style, rest) {
-        (VisualStyle::Bloom, State::Sung) => {
+        (VisualStyle::Flow, State::Sung) => {
             let (lit, unlit) = if part.background { (bloom::BG_LIT, bloom::BG_UNLIT) } else { (bloom::LIT, bloom::UNLIT) };
             lerp(lit as f64, unlit as f64, effects::bloom_sung_dim(t - line.full_end())) as f32
         }
-        (VisualStyle::Bloom, _) if part.background => bloom::BG_UNLIT,
-        (VisualStyle::Bloom, _) => bloom::UNLIT,
-        (VisualStyle::Spring, State::Sung) => spring::SUNG,
+        (VisualStyle::Flow, _) if part.background => bloom::BG_UNLIT,
+        (VisualStyle::Flow, _) => bloom::UNLIT,
+        (VisualStyle::Rise, State::Sung) => spring::SUNG,
         _ => spring::NOT_SUNG,
     };
-    if part.background && style == VisualStyle::Spring {
+    if part.background && style == VisualStyle::Rise {
         a *= spring::BG_REST;
     }
     if matches!(part.kind, PartKind::Roman { timed: true, .. }) {
@@ -1397,7 +1400,7 @@ mod tests {
         let mut renderer = PixelRenderer::new(load_fonts());
         let (glyphs, _) = shape(
             &mut renderer.fonts,
-            ShapeSpec { text: "o", ranges: &[0..1], words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700 },
+            ShapeSpec { text: "o", ranges: std::slice::from_ref(&(0..1)), words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700 },
         );
         let glyph = glyphs[0].glyph.clone();
         let mut last: Option<(f64, f64)> = None;
@@ -1518,10 +1521,9 @@ mod tests {
     fn render_preview_pngs() {
         let lyrics = sample();
         let mut renderer = PixelRenderer::new(load_fonts());
-        for (name, style, t) in [("spring", VisualStyle::Spring, 4.6), ("spring-held", VisualStyle::Spring, 6.4), ("bloom", VisualStyle::Bloom, 4.6)] {
-            let mut appearance = AppearanceConfig::default();
-            appearance.style = style;
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Bloom, join_split_words: false, fix_background: false });
+        for (name, style, t) in [("spring", VisualStyle::Rise, 4.6), ("spring-held", VisualStyle::Rise, 6.4), ("bloom", VisualStyle::Flow, 4.6)] {
+            let appearance = AppearanceConfig { style, ..Default::default() };
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false, background_interludes: true });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();
@@ -1547,7 +1549,7 @@ mod tests {
                 renderer.render(&input, 1 + name.len(), screen, area, (10.0, 22.0));
             }
             println!("{name}: {:.1} ms/frame", started.elapsed().as_secs_f64() * 1000.0 / 30.0);
-            renderer.save_png(&format!("/tmp/lyrminal-{name}.png"));
+            renderer.save_png(&format!("/tmp/rhylo-{name}.png"));
         }
     }
 
@@ -1555,16 +1557,16 @@ mod tests {
     #[ignore]
     fn render_transition_strips() {
         let lyrics = sample();
-        let strips: [(&str, VisualStyle, &[f64], (u32, u32, u32, u32)); 3] = [
-            ("held", VisualStyle::Spring, &[6.25, 6.45, 6.65, 6.85, 7.05, 7.25, 7.45, 7.75, 8.3], (440, 320, 360, 90)),
-            ("handover", VisualStyle::Spring, &[3.6, 3.85, 3.95, 4.05, 4.2, 4.35, 4.6, 5.2], (60, 230, 760, 250)),
-            ("bloom-handover", VisualStyle::Bloom, &[3.6, 3.85, 4.0, 4.2, 4.4, 4.7, 5.2], (60, 230, 760, 250)),
+        type Strip<'a> = (&'a str, VisualStyle, &'a [f64], (u32, u32, u32, u32));
+        let strips: [Strip; 3] = [
+            ("held", VisualStyle::Rise, &[6.25, 6.45, 6.65, 6.85, 7.05, 7.25, 7.45, 7.75, 8.3], (440, 320, 360, 90)),
+            ("handover", VisualStyle::Rise, &[3.6, 3.85, 3.95, 4.05, 4.2, 4.35, 4.6, 5.2], (60, 230, 760, 250)),
+            ("bloom-handover", VisualStyle::Flow, &[3.6, 3.85, 4.0, 4.2, 4.4, 4.7, 5.2], (60, 230, 760, 250)),
         ];
         for (name, style, times, (cx, cy, cw, chh)) in strips {
             let mut renderer = PixelRenderer::new(load_fonts());
-            let mut appearance = AppearanceConfig::default();
-            appearance.style = style;
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Bloom, join_split_words: false, fix_background: false });
+            let appearance = AppearanceConfig { style, ..Default::default() };
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false, background_interludes: true });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();
@@ -1604,7 +1606,7 @@ mod tests {
                     out.put_pixel(x, i as u32 * chh, image::Rgba([255, 255, 255, 60]));
                 }
             }
-            out.save(format!("/tmp/lyrminal-strip-{name}.png")).unwrap();
+            out.save(format!("/tmp/rhylo-strip-{name}.png")).unwrap();
         }
     }
 }

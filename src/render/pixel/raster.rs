@@ -78,26 +78,56 @@ impl Mask {
         }
         let r = box_radius(sigma);
         let pad = (sigma * 3.0).ceil() as usize + 1;
-        let w = self.w + pad * 2;
-        let h = self.h + pad * 2;
+        let Some((x0, y0, x1, y1)) = self.ink() else {
+            return Mask::new(self.x, self.y, 0, 0);
+        };
+        let reach = 3 * (r.floor() as usize + 1);
+        let (bx0, by0) = ((x0 + pad).saturating_sub(reach), (y0 + pad).saturating_sub(reach));
+        let bx1 = (x1 + pad + reach).min(self.w + pad * 2);
+        let by1 = (y1 + pad + reach).min(self.h + pad * 2);
+        let (w, h) = (bx1 - bx0, by1 - by0);
         let mut buf = vec![0f32; w * h];
-        for y in 0..self.h {
-            for x in 0..self.w {
-                buf[(y + pad) * w + x + pad] = self.data[y * self.w + x] as f32;
+        for y in y0..y1 {
+            let src = &self.data[y * self.w + x0..y * self.w + x1];
+            let at = (y + pad - by0) * w + x0 + pad - bx0;
+            for (d, s) in buf[at..at + src.len()].iter_mut().zip(src) {
+                *d = *s as f32;
             }
         }
         let mut tmp = vec![0f32; w * h];
+        let mut acc = vec![0f32; w];
         for _ in 0..3 {
-            box_pass(&buf, &mut tmp, h, w, w, 1, r);
-            box_pass(&tmp, &mut buf, w, h, 1, w, r);
+            for (src, dst) in buf.chunks_exact(w).zip(tmp.chunks_exact_mut(w)) {
+                box_row(src, dst, r);
+            }
+            box_columns(&tmp, &mut buf, w, h, r, &mut acc);
         }
         Mask {
             w,
             h,
-            x: self.x - pad as i32,
-            y: self.y - pad as i32,
-            data: buf.iter().map(|v| v.round().clamp(0.0, 255.0) as u8).collect(),
+            x: self.x - pad as i32 + bx0 as i32,
+            y: self.y - pad as i32 + by0 as i32,
+            data: buf.iter().map(|v| (v + 0.5).clamp(0.0, 255.0) as u8).collect(),
         }
+    }
+
+    fn ink(&self) -> Option<(usize, usize, usize, usize)> {
+        if self.w == 0 {
+            return None;
+        }
+        let rows: Vec<usize> = (0..self.h).filter(|y| self.data[y * self.w..(y + 1) * self.w].iter().any(|v| *v != 0)).collect();
+        let (&y0, &y1) = (rows.first()?, rows.last()?);
+        let (mut x0, mut x1) = (self.w, 0);
+        for &y in &rows {
+            let row = &self.data[y * self.w..(y + 1) * self.w];
+            if let Some(a) = row.iter().position(|v| *v != 0) {
+                x0 = x0.min(a);
+            }
+            if let Some(b) = row.iter().rposition(|v| *v != 0) {
+                x1 = x1.max(b + 1);
+            }
+        }
+        Some((x0, y0, x1, y1 + 1))
     }
 }
 
@@ -116,31 +146,78 @@ fn box_radius(sigma: f32) -> f32 {
     }
 }
 
-fn box_pass(src: &[f32], dst: &mut [f32], lines: usize, len: usize, line_step: usize, step: usize, r: f32) {
+fn box_row(src: &[f32], dst: &mut [f32], r: f32) {
+    let len = src.len();
     let p = r.floor() as usize;
     let f = r - p as f32;
     let div = 2.0 * r + 1.0;
-    for l in 0..lines {
-        let base = l * line_step;
-        let at = |i: usize| src[base + i * step];
-        let mut acc = 0.0;
-        for i in 0..=p.min(len - 1) {
-            acc += at(i);
+    let mut acc = 0.0;
+    for v in &src[..=p.min(len - 1)] {
+        acc += v;
+    }
+    for x in 0..len {
+        let mut edge = 0.0;
+        if x > p {
+            edge += src[x - p - 1];
         }
-        for x in 0..len {
-            let mut edge = 0.0;
-            if x > p {
-                edge += at(x - p - 1);
+        if x + p + 1 < len {
+            edge += src[x + p + 1];
+        }
+        dst[x] = (acc + f * edge) / div;
+        if x + p + 1 < len {
+            acc += src[x + p + 1];
+        }
+        if x >= p {
+            acc -= src[x - p];
+        }
+    }
+}
+
+fn box_columns(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: f32, acc: &mut [f32]) {
+    let p = r.floor() as usize;
+    let f = r - p as f32;
+    let div = 2.0 * r + 1.0;
+    let row = |y: usize| &src[y * w..(y + 1) * w];
+    acc.fill(0.0);
+    for y in 0..=p.min(h - 1) {
+        for (a, v) in acc.iter_mut().zip(row(y)) {
+            *a += v;
+        }
+    }
+    for y in 0..h {
+        let out = &mut dst[y * w..(y + 1) * w];
+        let below = (y > p).then(|| row(y - p - 1));
+        let above = (y + p + 1 < h).then(|| row(y + p + 1));
+        match (below, above) {
+            (Some(b), Some(a)) => {
+                for c in 0..w {
+                    out[c] = (acc[c] + f * (0.0 + b[c] + a[c])) / div;
+                }
             }
-            if x + p + 1 < len {
-                edge += at(x + p + 1);
+            (Some(b), None) => {
+                for c in 0..w {
+                    out[c] = (acc[c] + f * (0.0 + b[c])) / div;
+                }
             }
-            dst[base + x * step] = (acc + f * edge) / div;
-            if x + p + 1 < len {
-                acc += at(x + p + 1);
+            (None, Some(a)) => {
+                for c in 0..w {
+                    out[c] = (acc[c] + f * (0.0 + a[c])) / div;
+                }
             }
-            if x >= p {
-                acc -= at(x - p);
+            (None, None) => {
+                for c in 0..w {
+                    out[c] = (acc[c] + f * 0.0) / div;
+                }
+            }
+        }
+        if let Some(a) = above {
+            for (s, v) in acc.iter_mut().zip(a) {
+                *s += v;
+            }
+        }
+        if y >= p {
+            for (s, v) in acc.iter_mut().zip(row(y - p)) {
+                *s -= v;
             }
         }
     }
@@ -178,7 +255,7 @@ impl Canvas {
             let t = if self.h > 1 { y as f32 / (self.h - 1) as f32 } else { 0.0 };
             let [r, g, b] = top.mix(bottom, t).to_u8();
             let row = &mut self.px[y * self.w * 4..(y + 1) * self.w * 4];
-            for p in row.chunks_exact_mut(4) {
+            for p in row.as_chunks_mut::<4>().0 {
                 p[0] = r;
                 p[1] = g;
                 p[2] = b;
@@ -202,6 +279,7 @@ impl Canvas {
         p[3] = (255.0 * a + p[3] as f32 * inv).round() as u8;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_alpha(
         &mut self,
         data: &[u8],
@@ -238,6 +316,7 @@ impl Canvas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn disc(&mut self, cx: f32, cy: f32, radius: f32, softness: f32, color: Rgb, alpha: f32, clip: (i32, i32, i32, i32)) {
         if radius <= 0.0 || alpha <= 0.0 {
             return;
@@ -261,12 +340,12 @@ impl Canvas {
     }
 
     pub fn is_opaque(&self) -> bool {
-        self.px.chunks_exact(4).all(|p| p[3] == 255)
+        self.px.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
     }
 
     pub fn straight_rgba(&self) -> Vec<u8> {
         let mut out = self.px.clone();
-        for p in out.chunks_exact_mut(4) {
+        for p in out.as_chunks_mut::<4>().0 {
             let a = p[3];
             if a != 0 && a != 255 {
                 let k = 255.0 / a as f32;
@@ -282,6 +361,90 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn strided_pass(src: &[f32], dst: &mut [f32], lines: usize, len: usize, line_step: usize, step: usize, r: f32) {
+        let p = r.floor() as usize;
+        let f = r - p as f32;
+        let div = 2.0 * r + 1.0;
+        for l in 0..lines {
+            let base = l * line_step;
+            let at = |i: usize| src[base + i * step];
+            let mut acc = 0.0;
+            for i in 0..=p.min(len - 1) {
+                acc += at(i);
+            }
+            for x in 0..len {
+                let mut edge = 0.0;
+                if x > p {
+                    edge += at(x - p - 1);
+                }
+                if x + p + 1 < len {
+                    edge += at(x + p + 1);
+                }
+                dst[base + x * step] = (acc + f * edge) / div;
+                if x + p + 1 < len {
+                    acc += at(x + p + 1);
+                }
+                if x >= p {
+                    acc -= at(x - p);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn row_and_column_passes_match_the_strided_blur_exactly() {
+        let (w, h) = (37, 23);
+        let src: Vec<f32> = (0..w * h).map(|i| ((i * 7919) % 256) as f32).collect();
+        for r in [0.4f32, 1.0, 2.6, 5.3, 30.0] {
+            let mut want = vec![0f32; w * h];
+            strided_pass(&src, &mut want, h, w, w, 1, r);
+            let mut got = vec![0f32; w * h];
+            for (s, d) in src.chunks_exact(w).zip(got.chunks_exact_mut(w)) {
+                box_row(s, d, r);
+            }
+            assert_eq!(got, want);
+            strided_pass(&src, &mut want, w, h, 1, w, r);
+            box_columns(&src, &mut got, w, h, r, &mut vec![0f32; w]);
+            assert_eq!(got, want);
+        }
+    }
+
+    #[test]
+    fn cropped_blur_matches_blurring_the_whole_layer() {
+        let mut m = Mask::new(-12, -9, 160, 70);
+        for y in 20..44 {
+            for x in 40..105 {
+                m.data[y * 160 + x] = ((x * 31 + y * 17) % 256) as u8;
+            }
+        }
+        for sigma in [0.3f32, 1.7, 4.2, 9.0] {
+            let r = box_radius(sigma);
+            let pad = (sigma * 3.0).ceil() as usize + 1;
+            let (w, h) = (m.w + pad * 2, m.h + pad * 2);
+            let mut buf = vec![0f32; w * h];
+            for y in 0..m.h {
+                for x in 0..m.w {
+                    buf[(y + pad) * w + x + pad] = m.data[y * m.w + x] as f32;
+                }
+            }
+            let mut tmp = vec![0f32; w * h];
+            for _ in 0..3 {
+                strided_pass(&buf, &mut tmp, h, w, w, 1, r);
+                strided_pass(&tmp, &mut buf, w, h, 1, w, r);
+            }
+            let want: Vec<u8> = buf.iter().map(|v| v.round().clamp(0.0, 255.0) as u8).collect();
+            let got = m.blurred(sigma);
+            for y in 0..h {
+                for x in 0..w {
+                    let (gx, gy) = (x as i32 + m.x - pad as i32 - got.x, y as i32 + m.y - pad as i32 - got.y);
+                    let inside = gx >= 0 && gy >= 0 && (gx as usize) < got.w && (gy as usize) < got.h;
+                    let v = if inside { got.data[gy as usize * got.w + gx as usize] } else { 0 };
+                    assert_eq!(v, want[y * w + x], "sigma {sigma} at {x},{y}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn blur_spreads_and_preserves_mass() {

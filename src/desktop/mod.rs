@@ -1,0 +1,842 @@
+mod dialogs;
+mod field;
+mod gpu;
+mod icons;
+mod input;
+mod library_view;
+mod logo;
+mod lyrics;
+mod menu;
+mod motion;
+mod paint;
+mod players_view;
+mod renderer;
+mod scenery;
+mod scroll;
+mod settings_view;
+mod syncs_view;
+mod text;
+mod tour;
+mod ui;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
+
+use self::gpu::Gpu;
+use self::menu::Command;
+use self::renderer::{Frame, Renderer};
+use self::scenery::Scenery;
+use self::text::Text;
+use self::ui::{Ctx, Hit, Ui};
+use crate::app::{AppMsg, Overlay};
+use crate::config::ClickSeek;
+use crate::ipc::Incoming;
+use crate::launch::{self, Channels, Core, Launch};
+use crate::player::PlayerEvent;
+use crate::ui::draw::Target;
+use crate::ui::keys::Action;
+
+pub const APP_ID: &str = "rhylo";
+const IDLE_TICK: Duration = Duration::from_millis(250);
+const CHROME_IDLE: Duration = Duration::from_millis(2600);
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+const DEFAULT_INTERVAL: f64 = 1.0 / 60.0;
+
+pub enum UserEvent {
+    Player(PlayerEvent),
+    Msg(AppMsg),
+    Ipc(Incoming),
+    Paste(String),
+    Notice(String),
+}
+
+pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
+    crate::front::set_desktop();
+    let _guard = runtime.enter();
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build().context("opening a connection to the display")?;
+    let proxy = event_loop.create_proxy();
+    let start_fullscreen = launch.effective().desktop.start_fullscreen;
+    let (core, channels) = launch::start(launch, crate::term::TermCaps::default());
+    forward(channels, proxy.clone());
+    let mut shell = Shell::new(core, event_loop.owned_display_handle(), proxy, start_fullscreen);
+    event_loop.run_app(&mut shell).context("running the window")?;
+    if let Some(e) = shell.error.take() {
+        return Err(e);
+    }
+    if let Some(core) = shell.core.take() {
+        core.finish(&[]);
+    }
+    Ok(())
+}
+
+fn forward(channels: Channels, proxy: EventLoopProxy<UserEvent>) {
+    let Channels {
+        mut player_rx,
+        mut msg_rx,
+        mut ipc_rx,
+    } = channels;
+    tokio::spawn(async move {
+        loop {
+            let ev = tokio::select! {
+                Some(ev) = player_rx.recv() => UserEvent::Player(ev),
+                Some(m) = msg_rx.recv() => UserEvent::Msg(m),
+                Some(m) = ipc_rx.recv() => UserEvent::Ipc(m),
+                else => break,
+            };
+            if proxy.send_event(ev).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+struct Shell {
+    core: Option<Core>,
+    display: OwnedDisplayHandle,
+    proxy: EventLoopProxy<UserEvent>,
+    window: Option<Arc<Window>>,
+    gpu: Option<Gpu>,
+    renderer: Option<Renderer>,
+    text: Option<Text>,
+    scenery: Scenery,
+    ui: Ui,
+    frame: Frame,
+    mods: ModifiersState,
+    cursor: Option<(f32, f32)>,
+    last_motion: Instant,
+    fullscreen: bool,
+    start_fullscreen: bool,
+    start: Instant,
+    last_frame: Instant,
+    animating: bool,
+    occluded: bool,
+    art_url: Option<String>,
+    art_lightness: Option<f32>,
+    icon: Option<logo::Variant>,
+    cursor_hidden: bool,
+    cursor_icon: CursorIcon,
+    last_click: Option<(Instant, (f32, f32))>,
+    field_drag: Option<field::Placed>,
+    field_clicks: Option<(Instant, u8, usize)>,
+    title: String,
+    interval: f64,
+    error: Option<anyhow::Error>,
+}
+
+impl Shell {
+    fn new(core: Core, display: OwnedDisplayHandle, proxy: EventLoopProxy<UserEvent>, start_fullscreen: bool) -> Self {
+        let now = Instant::now();
+        Self {
+            core: Some(core),
+            display,
+            proxy,
+            window: None,
+            gpu: None,
+            renderer: None,
+            text: None,
+            scenery: Scenery::default(),
+            ui: Ui::default(),
+            frame: Frame::default(),
+            mods: ModifiersState::empty(),
+            cursor: None,
+            last_motion: now,
+            fullscreen: false,
+            start_fullscreen,
+            start: now,
+            last_frame: now,
+            animating: true,
+            occluded: false,
+            art_url: None,
+            art_lightness: None,
+            icon: None,
+            cursor_hidden: false,
+            cursor_icon: CursorIcon::Default,
+            last_click: None,
+            field_drag: None,
+            field_clicks: None,
+            title: "Rhylo".to_string(),
+            interval: DEFAULT_INTERVAL,
+            error: None,
+        }
+    }
+
+    fn app(&mut self) -> &mut crate::app::App {
+        &mut self.core.as_mut().expect("core").app
+    }
+
+    fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let size = self.core.as_ref().and_then(|c| c.app.state.window).unwrap_or([1180, 760]);
+        let maximized = self.core.as_ref().is_some_and(|c| c.app.state.maximized);
+        let mut attrs = Window::default_attributes()
+            .with_title("Rhylo")
+            .with_transparent(true)
+            .with_maximized(maximized)
+            .with_min_inner_size(LogicalSize::new(420.0, 320.0))
+            .with_inner_size(LogicalSize::new(size[0].max(420) as f64, size[1].max(320) as f64));
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, APP_ID);
+        }
+        if self.start_fullscreen {
+            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
+            self.fullscreen = true;
+        }
+        let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
+        let gpu = Gpu::new(window.clone(), self.display.clone())?;
+        let renderer = Renderer::new(&gpu);
+        self.ui.lyrics.preload();
+        self.text = Some(Text::new());
+        self.gpu = Some(gpu);
+        self.renderer = Some(renderer);
+        window.request_redraw();
+        self.window = Some(window);
+        self.icon = None;
+        self.measure_refresh();
+        Ok(())
+    }
+
+    fn measure_refresh(&mut self) {
+        let hz = self.window.as_ref().and_then(|w| w.current_monitor()).and_then(|m| m.refresh_rate_millihertz());
+        self.interval = hz.filter(|mhz| *mhz >= 20_000).map(|mhz| 1000.0 / mhz as f64).unwrap_or(DEFAULT_INTERVAL);
+    }
+
+    fn scale(&self) -> f32 {
+        self.window.as_ref().map(|w| w.scale_factor() as f32).unwrap_or(1.0)
+    }
+
+    fn sync_artwork(&mut self) {
+        let (url, image) = {
+            let app = &self.core.as_ref().expect("core").app;
+            match &app.artwork {
+                Some(a) => (Some(a.url.clone()), Some(a.image.clone())),
+                None => (None, None),
+            }
+        };
+        if url == self.art_url {
+            return;
+        }
+        self.art_url = url.clone();
+        self.art_lightness = image.as_deref().and_then(logo::lightness);
+        let slot = self.ui.art.change(image.is_some());
+        if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
+            r.set_cover(gpu, image.as_deref(), slot);
+        }
+        let colors = match image.as_deref() {
+            Some(img) => scenery::extract(img),
+            None => scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
+        };
+        self.scenery.set_palette(url, colors);
+    }
+
+    fn sync_logo(&mut self) {
+        let Some(core) = self.core.as_ref() else { return };
+        let app = &core.app;
+        let themed = app.cfg.appearance.album_theming && app.track.is_some() && app.artwork.is_some();
+        self.ui.logo = self.ui.logo.pick(self.art_lightness.filter(|_| themed));
+        if self.icon != Some(self.ui.logo)
+            && let Some(window) = self.window.as_ref()
+        {
+            window.set_window_icon(self.ui.logo.window_icon());
+            self.icon = Some(self.ui.logo);
+        }
+    }
+
+    fn redraw(&mut self) {
+        let now = Instant::now();
+        self.sync_artwork();
+        self.sync_logo();
+        let scale = self.scale();
+        let Some(core) = self.core.as_mut() else { return };
+        let app = &mut core.app;
+        let dt = app.begin_frame(now);
+        let dt = if self.animating { dt.max(self.interval) } else { dt.min(self.interval) };
+        let (Some(gpu), Some(renderer), Some(text)) = (self.gpu.as_mut(), self.renderer.as_mut(), self.text.as_mut()) else { return };
+        let (w, h) = gpu.size();
+        let playing = app.clock.is_playing();
+        let family = text::ui_family(&app.cfg.desktop.ui_font_family);
+        let ctx = Ctx {
+            size: (w as f32, h as f32),
+            scale,
+            now,
+            dt,
+            wall: now.saturating_duration_since(self.start).as_secs_f64(),
+            fullscreen: self.fullscreen,
+            cursor: self.cursor,
+            family,
+        };
+        let moving = self.scenery.update(dt, playing, &app.cfg.desktop);
+        let built = self.ui.build(app, text, &mut self.frame, &ctx);
+        let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
+        self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
+        self.animating = built.animating || moving || app.needs_animation();
+        app.dirty = false;
+        let surface = match gpu.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                gpu.reconfigure();
+                self.animating = true;
+                return;
+            }
+            _ => {
+                self.animating = true;
+                return;
+            }
+        };
+        let view = surface.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        renderer.render(gpu, &self.frame, text, &view);
+        if let Some(window) = self.window.as_ref() {
+            window.pre_present_notify();
+        }
+        gpu.queue.present(surface);
+        self.last_frame = now;
+    }
+
+    fn sync_title(&mut self) {
+        let Some(core) = self.core.as_ref() else { return };
+        let title = match core.app.track.as_ref() {
+            Some(t) if !t.artists.is_empty() => format!("{} — {} · Rhylo", t.title, t.artists.join(", ")),
+            Some(t) if !t.title.is_empty() => format!("{} · Rhylo", t.title),
+            _ => "Rhylo".to_string(),
+        };
+        if title != self.title {
+            if let Some(w) = self.window.as_ref() {
+                w.set_title(&title);
+            }
+            self.title = title;
+        }
+    }
+
+    fn update_cursor(&mut self) {
+        let Some((x, y)) = self.cursor else { return };
+        let seek = self.core.as_ref().is_some_and(|c| c.app.cfg.scroll.click_seek != ClickSeek::Off);
+        let icon = self.ui.cursor_icon(x, y, seek);
+        if icon != self.cursor_icon {
+            self.cursor_icon = icon;
+            if let Some(w) = self.window.as_ref() {
+                w.set_cursor(icon);
+            }
+        }
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        let Some(window) = self.window.as_ref() else { return };
+        self.fullscreen = !self.fullscreen;
+        window.set_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)));
+        self.last_motion = Instant::now();
+    }
+
+    fn open_menu(&mut self) {
+        let Some(at) = self.cursor else { return };
+        if !matches!(self.app().overlay, Overlay::None) || self.ui.guide_rect.is_some_and(|r| r.contains(at.0, at.1)) {
+            return;
+        }
+        let line = self.current_line();
+        let fullscreen = self.fullscreen;
+        let app = self.app();
+        let track = app.track.is_some();
+        let offset = track && app.track_offset_ms() != 0;
+        let shift = |label: &str, sign: i64| {
+            let steps = [50, 250].map(|ms| menu::button(&format!("{ms} ms"), Command::App(Action::Offset(sign * ms)), false, true));
+            menu::row(label, steps.into())
+        };
+        let mut entries = vec![
+            menu::entry("Choose a sync", Command::App(Action::Syncs)),
+            menu::entry("Local library", Command::App(Action::Library)),
+            menu::entry("Choose a player", Command::App(Action::Players)),
+            None,
+        ];
+        if track {
+            entries.push(shift("Lyrics earlier", 1));
+            entries.push(shift("Lyrics later", -1));
+            if offset {
+                entries.push(menu::entry("Reset this song's timing", Command::App(Action::OffsetReset)));
+            }
+            entries.push(menu::entry("Fetch lyrics again", Command::App(Action::Refetch)));
+            entries.push(None);
+        }
+        if let crate::app::LyricsState::Ready { prepared, .. } = &app.lyrics {
+            let lyrics = &prepared.lyrics;
+            let rise = app.cfg.appearance.style == crate::config::VisualStyle::Rise;
+            entries.push(menu::row("Lyric style", vec![
+                menu::button("Rise", Command::App(Action::ToggleStyle), rise, false),
+                menu::button("Flow", Command::App(Action::ToggleStyle), !rise, false),
+            ]));
+            let toggle = |on: bool, what: &str, action: Action| menu::entry(&format!("{} {what}", if on { "Hide" } else { "Show" }), Command::App(action));
+            if lyrics.has_translation() {
+                entries.push(toggle(app.cfg.lyrics.translation, "translation", Action::ToggleTranslation));
+            }
+            if lyrics.has_romanization() {
+                entries.push(toggle(app.cfg.lyrics.romanization, "romanization", Action::ToggleRomanization));
+            }
+            if lyrics.lines.iter().any(|l| !l.background.is_empty()) {
+                entries.push(toggle(app.cfg.lyrics.background_vocals, "background vocals", Action::ToggleBackgroundVocals));
+            }
+        }
+        if track {
+            entries.push(menu::entry(if app.cfg.appearance.show_header { "Hide track info" } else { "Show track info" }, Command::App(Action::ToggleHeader)));
+        }
+        if app.follow.manual {
+            entries.push(menu::entry("Follow the song", Command::App(Action::Follow)));
+        }
+        entries.push(None);
+        if line.is_some() {
+            entries.push(menu::entry("Copy lyric line", Command::CopyLine));
+        }
+        if track {
+            entries.push(menu::entry("Copy song title", Command::CopyTitle));
+        }
+        entries.push(None);
+        entries.push(menu::entry(if fullscreen { "Exit fullscreen" } else { "Fullscreen" }, Command::Fullscreen));
+        entries.push(menu::entry("Settings", Command::App(Action::Settings)));
+        entries.push(menu::entry("Quit Rhylo", Command::App(Action::Quit)));
+        self.ui.menu = Some(menu::Menu::new(at, entries));
+        self.app().dirty = true;
+    }
+
+    fn close_menu(&mut self) -> bool {
+        let Some(m) = self.ui.menu.as_mut().filter(|m| m.open) else { return false };
+        m.open = false;
+        self.app().dirty = true;
+        true
+    }
+
+    fn current_line(&self) -> Option<String> {
+        let app = &self.core.as_ref()?.app;
+        let (prepared, _) = app.prepared()?;
+        let item = prepared.items.get(self.ui.last_item?)?;
+        let crate::lyrics::process::ItemKind::Line(i) = item.kind else { return None };
+        let text = prepared.lyrics.lines.get(i)?.lead.text();
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+
+    fn run_command(&mut self, command: Command) {
+        match command {
+            Command::App(action) => self.app().on_action(action),
+            Command::Fullscreen => self.toggle_fullscreen(),
+            Command::CopyLine => {
+                if let Some(text) = self.current_line() {
+                    self.copy(text, "Copied the lyric line");
+                }
+            }
+            Command::CopyTitle => {
+                let title = self.app().track.as_ref().map(|t| {
+                    if t.artists.is_empty() {
+                        t.title.clone()
+                    } else {
+                        format!("{} — {}", t.title, t.artists.join(", "))
+                    }
+                });
+                if let Some(text) = title {
+                    self.copy(text, "Copied the song title");
+                }
+            }
+        }
+    }
+
+    fn copy(&mut self, text: String, done: &'static str) {
+        let proxy = self.proxy.clone();
+        tokio::task::spawn_blocking(move || {
+            let msg = match input::copy(&text) {
+                Ok(()) => done.to_string(),
+                Err(e) => e,
+            };
+            let _ = proxy.send_event(UserEvent::Notice(msg));
+        });
+    }
+
+    fn click(&mut self, event_loop: &ActiveEventLoop) {
+        let Some((x, y)) = self.cursor else { return };
+        let hit = self.ui.hit_at(x, y);
+        if self.ui.menu.as_ref().is_some_and(|m| m.open) {
+            match hit {
+                Some(Hit::Menu(i)) => {
+                    let command = self.ui.menu.as_ref().and_then(|m| m.command(i));
+                    self.close_menu();
+                    if let Some(c) = command {
+                        self.run_command(c);
+                    }
+                }
+                Some(Hit::MenuButton(i, j)) => {
+                    let button = self.ui.menu.as_ref().and_then(|m| m.button(i, j)).map(|b| (b.command, b.keep_open));
+                    if let Some((command, keep_open)) = button {
+                        if !keep_open {
+                            self.close_menu();
+                        }
+                        self.run_command(command);
+                        self.app().dirty = true;
+                    }
+                }
+                Some(Hit::MenuArea) => {}
+                _ => {
+                    self.close_menu();
+                }
+            }
+            return;
+        }
+        if !matches!(hit, Some(Hit::GuideSave | Hit::Key(..) | Hit::RowKey(..)))
+            && let Some(p) = self.ui.placed_fields.iter().find(|p| p.area.contains(x, y)).cloned()
+        {
+            let at = p.index_at(x);
+            let now = Instant::now();
+            let count = match self.field_clicks {
+                Some((t, n, last)) if now.saturating_duration_since(t) < Duration::from_millis(450) && last == at => n % 3 + 1,
+                _ => 1,
+            };
+            self.field_clicks = Some((now, count, at));
+            let shift = self.mods.shift_key();
+            if let Some(e) = self.app().edit_mut() {
+                match count {
+                    2 => e.select_word_at(at),
+                    3 => e.select_all(),
+                    _ => e.place(at, shift),
+                }
+            }
+            self.field_drag = (count == 1).then_some(p);
+            return;
+        }
+        let overlay = !matches!(self.app().overlay, Overlay::None);
+        if overlay {
+            match hit {
+                Some(Hit::Target(Target::Row(i))) => self.app().overlay_activate(i),
+                Some(Hit::Target(t)) => self.app().overlay_click(Some(t), true),
+                Some(Hit::Modal) => self.app().overlay_click(None, true),
+                Some(Hit::Close) => self.app().overlay_click(None, false),
+                Some(Hit::Dock) => {
+                    self.ui.docked = !self.ui.docked;
+                    self.app().dirty = true;
+                }
+                Some(Hit::Backdrop) if self.ui.docked && matches!(self.app().overlay, Overlay::Settings(_)) => {}
+                Some(Hit::Key(row, code)) => self.app().settings_key(row, code),
+                Some(Hit::RowKey(row, code)) => self.app().overlay_key(row, code),
+                Some(Hit::Set(row, value)) => self.app().settings_direct(row, value),
+                Some(Hit::Slider(row, track)) => {
+                    self.ui.dragging = Some((row, track));
+                    let f = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;
+                    self.app().settings_direct(row, crate::ui::settings::Direct::Fraction(f));
+                }
+                _ => self.app().overlay_click(None, false),
+            }
+            return;
+        }
+        match hit {
+            Some(Hit::Action(a)) => self.app().on_action(a),
+            Some(Hit::Guide(Target::Row(i))) => self.app().guide_key(i, crossterm::event::KeyCode::Enter),
+            Some(Hit::GuideKey(i, code)) => self.app().guide_key(i, code),
+            Some(Hit::GuideSave) => self.app().guide_press(crossterm::event::KeyCode::Enter),
+            Some(Hit::GuideArea) if self.app().guide.as_ref().is_some_and(|g| g.editing.is_some()) => self.app().guide_press(crossterm::event::KeyCode::Enter),
+            Some(Hit::Seek) => {
+                if let Some(bar) = self.ui.bar {
+                    self.ui.scrub = Some(((x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);
+                }
+            }
+            Some(Hit::Lyric(time)) => {
+                if self.app().cfg.scroll.click_seek != ClickSeek::Off {
+                    self.app().seek_lyric(time);
+                }
+            }
+            Some(Hit::Link(url)) => input::open_url(&url),
+            Some(Hit::Drag) => {
+                if let Some(w) = self.window.as_ref() {
+                    let _ = w.drag_window();
+                }
+            }
+            None => {
+                let now = Instant::now();
+                let double = self
+                    .last_click
+                    .is_some_and(|(at, (px, py))| now.saturating_duration_since(at) < DOUBLE_CLICK && (px - x).abs() + (py - y).abs() < 8.0 * self.scale());
+                if double {
+                    self.last_click = None;
+                    self.toggle_fullscreen();
+                    return;
+                }
+                self.last_click = Some((now, (x, y)));
+            }
+            _ => {}
+        }
+        if self.app().fullscreen_toggle {
+            self.app().fullscreen_toggle = false;
+            self.toggle_fullscreen();
+        }
+        let _ = event_loop;
+    }
+
+    fn shortcut(&mut self, key: &Key) -> bool {
+        let ctrl = self.mods.control_key();
+        if matches!(key, Key::Named(NamedKey::Escape)) && self.close_menu() {
+            return true;
+        }
+        let is = |c: &str| matches!(key, Key::Character(s) if s.eq_ignore_ascii_case(c));
+        let overlay = !matches!(self.app().overlay, Overlay::None);
+        if ctrl && (is("q") || is("w") && !self.app().editing()) {
+            self.app().on_action(Action::Quit);
+            return true;
+        }
+        if ctrl && is(",") {
+            if matches!(self.app().overlay, Overlay::Settings(_)) {
+                self.app().close_overlay();
+            } else {
+                self.app().on_action(Action::Settings);
+            }
+            return true;
+        }
+        match key {
+            Key::Named(NamedKey::F11) => {
+                self.app().on_action(Action::Fullscreen);
+                true
+            }
+            Key::Named(NamedKey::Escape) if !overlay && self.app().guide.is_none() => {
+                self.app().on_action(Action::Settings);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn wheel(&mut self, delta: MouseScrollDelta) {
+        let scale = self.scale();
+        let (x, y) = self.cursor.unwrap_or((0.0, 0.0));
+        self.ui.keyboard = false;
+        self.close_menu();
+        let (dy, smooth) = match delta {
+            MouseScrollDelta::LineDelta(_, l) => (-l * scroll::LINE * scale, true),
+            MouseScrollDelta::PixelDelta(p) => (-p.y as f32, false),
+        };
+        self.app().dirty = true;
+        if self.ui.scroll.wheel(x, y, dy, smooth).is_some() {
+            return;
+        }
+        let overlay = !matches!(self.app().overlay, Overlay::None);
+        if overlay || self.ui.guide_rect.is_some_and(|r| r.contains(x, y)) {
+            return;
+        }
+        let rows = match delta {
+            MouseScrollDelta::LineDelta(_, l) => -l as f64 * 3.0,
+            MouseScrollDelta::PixelDelta(p) => -p.y / lyrics::row_height(&self.app().cfg, scale) as f64,
+        };
+        self.app().scroll_by(rows);
+    }
+}
+
+impl ApplicationHandler<UserEvent> for Shell {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        if let Err(e) = self.create(event_loop) {
+            self.error = Some(e);
+            event_loop.exit();
+        }
+    }
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+        let app = self.app();
+        match event {
+            UserEvent::Player(ev) => app.on_player(ev),
+            UserEvent::Msg(m) => app.on_msg(m),
+            UserEvent::Ipc(m) => app.on_ipc(m),
+            UserEvent::Paste(text) => app.paste(&text),
+            UserEvent::Notice(text) => {
+                app.notify(text);
+                app.dirty = true;
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.resize(size.width, size.height);
+                }
+                if !self.fullscreen {
+                    let maximized = self.window.as_ref().is_some_and(|w| w.is_maximized());
+                    let scale = self.scale() as f64;
+                    let logical = size.to_logical::<f64>(scale);
+                    self.app().state.maximized = maximized;
+                    if !maximized {
+                        self.app().state.window = Some([logical.width.round() as u32, logical.height.round() as u32]);
+                    }
+                }
+                self.measure_refresh();
+                self.app().dirty = true;
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.measure_refresh();
+                self.app().dirty = true;
+            }
+            WindowEvent::Moved(_) => self.measure_refresh(),
+            WindowEvent::Occluded(o) => {
+                self.occluded = o;
+                self.app().dirty = true;
+            }
+            WindowEvent::RedrawRequested => {
+                self.redraw();
+                self.update_cursor();
+            }
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state != ElementState::Pressed {
+                    return;
+                }
+                self.last_motion = Instant::now();
+                self.ui.keyboard = true;
+                if input::is_paste(&event.logical_key, self.mods) {
+                    let proxy = self.proxy.clone();
+                    tokio::spawn(async move {
+                        if let Ok(text) = crate::library::read_clipboard().await {
+                            let _ = proxy.send_event(UserEvent::Paste(text));
+                        }
+                    });
+                    return;
+                }
+                if self.shortcut(&event.logical_key) {
+                    return;
+                }
+                if let Some(key) = input::key_event(&event.logical_key, self.mods) {
+                    self.app().key(key);
+                }
+                if let Some(text) = self.app().clipboard_out.take() {
+                    std::thread::spawn(move || {
+                        let _ = input::copy(&text);
+                    });
+                }
+                if self.app().fullscreen_toggle {
+                    self.app().fullscreen_toggle = false;
+                    self.toggle_fullscreen();
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = (position.x as f32, position.y as f32);
+                if self.cursor.is_some_and(|c| (c.0 - p.0).abs() + (c.1 - p.1).abs() > 1.0) {
+                    self.ui.keyboard = false;
+                }
+                self.cursor = Some(p);
+                self.last_motion = Instant::now();
+                if let (Some(_), Some(bar)) = (self.ui.scrub, self.ui.bar) {
+                    self.ui.scrub = Some(((p.0 - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);
+                    self.app().dirty = true;
+                }
+                if let Some((row, track)) = self.ui.dragging {
+                    let f = ((p.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;
+                    self.app().settings_direct(row, crate::ui::settings::Direct::Fraction(f));
+                }
+                if let Some(at) = self.field_drag.as_ref().map(|f| f.index_at(p.0))
+                    && let Some(e) = self.app().edit_mut()
+                {
+                    e.place(at, true);
+                }
+                let hover = self.ui.hit_at(p.0, p.1);
+                if hover != self.ui.hover {
+                    self.ui.hover = hover;
+                    self.app().dirty = true;
+                }
+                if self.cursor_hidden {
+                    if let Some(w) = self.window.as_ref() {
+                        w.set_cursor_visible(true);
+                    }
+                    self.cursor_hidden = false;
+                }
+                self.update_cursor();
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                self.ui.hover = None;
+                self.app().dirty = true;
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
+                ElementState::Pressed => {
+                    self.ui.keyboard = false;
+                    self.ui.pressed = self.cursor;
+                    self.app().dirty = true;
+                    self.click(event_loop);
+                    self.update_cursor();
+                }
+                ElementState::Released => {
+                    self.ui.pressed = None;
+                    self.ui.dragging = None;
+                    self.field_drag = None;
+                    self.app().dirty = true;
+                    if let Some(frac) = self.ui.scrub.take() {
+                        self.app().seek_fraction(frac);
+                    }
+                    self.update_cursor();
+                }
+            },
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => {
+                if !self.close_menu() {
+                    self.app().press(crossterm::event::KeyCode::Esc);
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
+                self.ui.keyboard = false;
+                self.open_menu();
+            }
+            WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
+            WindowEvent::DroppedFile(path) => self.app().drop_file(&path),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        let Some(core) = self.core.as_mut() else { return };
+        let app = &mut core.app;
+        app.tick(now);
+        if app.quit {
+            if let Some(w) = self.window.as_ref() {
+                w.set_visible(false);
+            }
+            app.state.save();
+            event_loop.exit();
+            return;
+        }
+        if app.fullscreen_toggle {
+            app.fullscreen_toggle = false;
+            self.toggle_fullscreen();
+        }
+        self.sync_title();
+        let app = &mut self.core.as_mut().expect("core").app;
+        let hide_cursor = self.fullscreen
+            && app.cfg.desktop.hide_cursor
+            && now.saturating_duration_since(self.last_motion) > CHROME_IDLE
+            && matches!(app.overlay, Overlay::None);
+        if hide_cursor && !self.cursor_hidden {
+            if let Some(w) = self.window.as_ref() {
+                w.set_cursor_visible(false);
+            }
+            self.cursor_hidden = true;
+        }
+        let wants = app.dirty || self.animating || app.needs_animation();
+        let max_fps = app.cfg.desktop.max_fps;
+        let mut wake = now + IDLE_TICK;
+        if wants && !self.occluded {
+            let due = if max_fps > 0 { self.last_frame + Duration::from_secs_f64(1.0 / max_fps.clamp(10, 480) as f64) } else { now };
+            if now >= due {
+                if let Some(w) = self.window.as_ref() {
+                    w.request_redraw();
+                }
+            } else {
+                wake = wake.min(due);
+            }
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(core) = self.core.as_mut() {
+            core.app.state.save();
+        }
+    }
+}

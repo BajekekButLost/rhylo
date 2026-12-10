@@ -1,42 +1,47 @@
 # Command line
 
-Run `lyrminal` with no command to start the app. The commands below change Lyrminal from a shell or a script, and `lyrminal <command> --help` shows the options of each one.
+Run `rhylo` with no command to open the lyrics window, or `rhylo tui` to show them in the terminal. The other commands change Rhylo from a shell or a script, and `rhylo <command> --help` shows the options of each one.
 
 - [Starting the app](#starting-the-app)
 - [Global options](#global-options)
 - [Reading from stdin](#reading-from-stdin)
 - [Setting keys](#setting-keys)
-- [`lyrminal paths`](#lyrminal-paths)
-- [`lyrminal settings`](#lyrminal-settings)
-- [`lyrminal providers`](#lyrminal-providers)
-- [`lyrminal library`](#lyrminal-library)
-- [`lyrminal now-playing`](#lyrminal-now-playing)
-- [`lyrminal update`](#lyrminal-update)
+- [`rhylo paths`](#rhylo-paths)
+- [`rhylo settings`](#rhylo-settings)
+- [`rhylo providers`](#rhylo-providers)
+- [`rhylo library`](#rhylo-library)
+- [`rhylo now-playing`](#rhylo-now-playing)
+- [`rhylo update`](#rhylo-update)
 - [Talking to the running app](#talking-to-the-running-app)
 
 ## Starting the app
 
 ```text
-lyrminal [global options] [temporary settings]
+rhylo [global options] [temporary settings]       open the lyrics window
+rhylo tui [global options] [temporary settings]   show the lyrics in this terminal
 ```
+
+Both start the same app with the same settings, library and socket. The window uses its own Scenery and Window settings in place of the terminal's renderer, style, background and pixel font settings, which only matter in `rhylo tui`.
+
+The first time Rhylo starts with its default paths and no config file of its own, it copies your Lyrminal settings, sync choices, offsets and library over from `~/.config/lyrminal`, `~/.local/state/lyrminal` and `~/.local/share/lyrminal`. Lyrminal's own files are left as they are.
 
 ### Temporary settings
 
-These change a setting for one session only. The app shows such a setting with a 🔒 in Settings and won't let you change it. It is never written to the config file: when the app saves, the file keeps its own value, and a live reload or a `lyrminal settings` command doesn't override it either.
+These change a setting for one session only. The app shows such a setting with a 🔒 in Settings and won't let you change it. It is never written to the config file: when the app saves, the file keeps its own value, and a live reload or a `rhylo settings` command doesn't override it either.
 
 | Option | What it does |
 | --- | --- |
-| `--set <KEY=VALUE>` | Set any [setting key](#setting-keys), e.g. `--set appearance.style=bloom`. Repeat it for more. `--set providers.order=lrclib,spicy-lyrics` sets the provider order. |
-| `--renderer <cell\|pixel>` | Use this renderer |
-| `--style <spring\|bloom>` | Use this animation style |
-| `--preset <lyrminal\|spicy-lyrics>` | Use this look preset. Every setting the preset changes is locked |
+| `--set <KEY=VALUE>` | Set any [setting key](#setting-keys), e.g. `--set desktop.scenery=still`. Repeat it for more. `--set providers.order=lrclib,spicy-lyrics` sets the provider order. |
+| `--renderer <cell\|pixel>` | Use this renderer in `rhylo tui` |
+| `--style <spring\|bloom>` | Use this animation style in `rhylo tui` |
+| `--preset <rhylo\|spicy-lyrics>` | Use this look preset. Every setting the preset changes is locked. Presets are made for `rhylo tui`, but the settings they share with the window, such as glow and scrolling, change there too |
 | `--player <NAME>` | Only follow this player: a process name, MPRIS bus name or player identity |
 | `--offset <MS>` | Use this global sync offset. Positive shows lines earlier |
 | `--no-controls` | Stay read-only: no play, pause, seek or skip |
 
 On/off settings need `on` or `off` here; `toggle` isn't accepted. A temporary Spicy Lyrics `apiKey` also locks "Use your own key", which it turns on.
 
-Temporary settings only work when starting the app, not with a command. When the in-app updater restarts Lyrminal, they are passed on to the new version.
+Temporary settings only work when starting the app, not with a command. When the in-app updater restarts Rhylo, they are passed on to the new version.
 
 ## Global options
 
@@ -44,7 +49,7 @@ These work for the app and for every command, and can go before or after the com
 
 | Option | What it does |
 | --- | --- |
-| `--base-directory <DIR>` | Use `DIR` as the home folder for Lyrminal's files (`DIR/.config/lyrminal`, `DIR/.cache/lyrminal` and so on). It is created if it doesn't exist |
+| `--base-directory <DIR>` | Use `DIR` as the home folder for Rhylo's files (`DIR/.config/rhylo`, `DIR/.cache/rhylo` and so on). It is created if it doesn't exist |
 | `--temp-base-directory` | The same, in a new randomly named folder in the system temp directory. Its path is printed when you quit, and it is not deleted |
 | `--config <FILE>` | Read and save the settings in `FILE` instead of `config.json` |
 | `--state-file <FILE>` | Keep per-track offsets, chosen syncs and the tour status in `FILE` instead of `state.json` |
@@ -61,18 +66,18 @@ A path option wins over `--base-directory` for that one path. `~` means your hom
 Every command that changes something can take its value from stdin instead of an argument. Leave the value out, or give `-`:
 
 ```sh
-echo bloom | lyrminal settings set appearance.style
-pass show spicy-key | lyrminal providers set spicy-lyrics apiKey
-printf 'lrclib\nspicy-lyrics\n' | lyrminal providers order
-lyrminal library list | grep Kendrick | cut -c1-8 | lyrminal library remove
-curl -s https://example.com/song.lrc | lyrminal library add
+echo bloom | rhylo settings set appearance.style
+pass show spicy-key | rhylo providers set spicy-lyrics apiKey
+printf 'lrclib\nspicy-lyrics\n' | rhylo providers order
+rhylo library list | grep Kendrick | cut -c1-8 | rhylo library remove
+curl -s https://example.com/song.lrc | rhylo library add
 ```
 
 A single value is read whole, without the trailing newline. Lists (setting keys, provider ids, sync ids) take one item per line.
 
 ## Setting keys
 
-Settings are named by their place in `config.json`, such as `appearance.fontScale` or `sync.offsetMs`. Case, `-` and `_` don't matter, so `appearance.font-scale` works too. `lyrminal settings list` shows every key, and `lyrminal settings info <key>` explains one.
+Settings are named by their place in `config.json`, such as `appearance.fontScale` or `sync.offsetMs`. Case, `-` and `_` don't matter, so `appearance.font-scale` works too. `rhylo settings list` shows every key, and `rhylo settings info <key>` explains one.
 
 Values are checked the same way as in the settings screen:
 
@@ -81,19 +86,21 @@ Values are checked the same way as in the settings screen:
 - **Numbers** must be inside the setting's range. A unit after the number is allowed (`250ms`).
 - **Text** is taken as typed. `player.preferred` is a comma-separated list.
 
-`appearance.preset` is a key of its own that applies a look preset (`lyrminal` or `spicy-lyrics`). It reads `custom` when the look matches neither.
+The window's own settings live under `desktop`, such as `desktop.scenery`, `desktop.textSize` or `desktop.windowOpacity`, and are listed in the `scenery` and `window` tabs. They work from the shell even while you use `rhylo tui`.
 
-## `lyrminal paths`
+`appearance.preset` is a key of its own that applies a look preset (`rhylo` or `spicy-lyrics`). It reads `custom` when the look matches neither.
+
+## `rhylo paths`
 
 ```text
-lyrminal paths [config|state|cache|library|socket]
+rhylo paths [config|state|cache|library|socket]
 ```
 
-Prints where Lyrminal keeps its files, after any path options are applied. Give one name to print only that path, e.g. `cd "$(lyrminal paths library)"`.
+Prints where Rhylo keeps its files, after any path options are applied. Give one name to print only that path, e.g. `cd "$(rhylo paths library)"`.
 
-## `lyrminal settings`
+## `rhylo settings`
 
-Covers every setting except the lyrics providers, which have [their own commands](#lyrminal-providers).
+Covers every setting except the lyrics providers, which have [their own commands](#rhylo-providers).
 
 | Command | What it does |
 | --- | --- |
@@ -110,13 +117,14 @@ Covers every setting except the lyrics providers, which have [their own commands
 `--reveal` shows secret values such as API keys, which are masked otherwise.
 
 ```sh
-lyrminal settings set sync.offsetMs -120
-lyrminal settings toggle lyrics.translation lyrics.romanization
-lyrminal settings set appearance.preset spicy-lyrics
-lyrminal settings list appearance --json
+rhylo settings set sync.offsetMs -120
+rhylo settings toggle lyrics.translation lyrics.romanization
+rhylo settings set desktop.scenery still
+rhylo settings set appearance.preset spicy-lyrics
+rhylo settings list window --json
 ```
 
-## `lyrminal providers`
+## `rhylo providers`
 
 Providers are named by id: `local-library`, `spicy-lyrics`, `lrc-red`, `unison`, `lrcmux` and `lrclib`. Their names (`LRCLIB`, `lrc.red`, `Better Lyrics`) and any unambiguous start (`spicy`, `local`) work too.
 
@@ -145,12 +153,12 @@ Options of each provider (case, `-` and `_` don't matter here either):
 As setting keys these are `providers.<provider>.<option>`, e.g. `providers.spicyLyrics.minTier`, which is what `--set` takes.
 
 ```sh
-lyrminal providers move lrclib top
-lyrminal providers set spicy-lyrics min-tier likely
-lyrminal providers disable unison lrcmux
+rhylo providers move lrclib top
+rhylo providers set spicy-lyrics min-tier likely
+rhylo providers disable unison lrcmux
 ```
 
-## `lyrminal library`
+## `rhylo library`
 
 Syncs are named by their id. `library list` shows the first 8 characters, and any unambiguous start of an id works.
 
@@ -183,9 +191,9 @@ By default `library add` saves the sync for the song the running app is playing.
 The other options can also be given together with the playing song, and then replace that part of it, e.g. `--album` to fix a missing album. A sync for a song that already has one replaces it, the same as in the app.
 
 ```sh
-lyrminal library add ~/syncs/song.ttml
-lyrminal library add https://example.com/lyrics.lrc --title "Song" --artist "Artist" --duration 3:45
-xclip -o | lyrminal library add --temporary
+rhylo library add ~/syncs/song.ttml
+rhylo library add https://example.com/lyrics.lrc --title "Song" --artist "Artist" --duration 3:45
+xclip -o | rhylo library add --temporary
 ```
 
 ### Changing a sync
@@ -203,12 +211,12 @@ Changing the song (title, artist, Spotify id and so on) gives the sync a new id.
 
 When the app is running, it is told about every change to the library and loads the playing song's lyrics again if the change affects them.
 
-## `lyrminal now-playing`
+## `rhylo now-playing`
 
 Shows what the running app is playing and where it is in the lyrics. The position is worked out when you ask, with the global and per-track offsets applied.
 
 ```text
-$ lyrminal now-playing
+$ rhylo now-playing
 playing · Childish Gambino · III. Telegraph Ave. · 1:23/4:47 · Oakland, Oakland
 ```
 
@@ -247,12 +255,12 @@ A waybar module, for example:
 
 ```json
 "custom/lyrics": {
-    "exec": "lyrminal now-playing --watch --fields text",
+    "exec": "rhylo now-playing --watch --fields text",
     "format": "{}"
 }
 ```
 
-## `lyrminal update`
+## `rhylo update`
 
 Checks GitHub for a newer release and installs it over the running binary, the same way as the in-app updater. The download is checked with `--version` before it replaces anything. It asks before installing.
 
@@ -264,12 +272,12 @@ Checks GitHub for a newer release and installs it over the running binary, the s
 | `--version <vX.Y.Z>` | Install this release instead of the latest, even an older one |
 | `--force` | Install even when that version is already installed |
 
-Builds running from a `cargo build` `target/` folder don't update themselves. A running Lyrminal keeps the old version until you restart it.
+Builds running from a `cargo build` `target/` folder don't update themselves. A running Rhylo keeps the old version until you restart it.
 
 ## Talking to the running app
 
-While the app runs, it listens on a socket. By default this is `$XDG_RUNTIME_DIR/lyrminal.sock`, or `lyrminal.sock` in the state folder when there's no runtime folder or a base directory is in use. `now-playing`, `library use` and `library add --temporary` ask the app through it. After `settings`, `providers` and `library` commands, the app is told to reload, so changes show up right away. Use `--socket`, or the same `--base-directory`, to talk to an app started with another one.
+While the app runs, it listens on a socket. By default this is `$XDG_RUNTIME_DIR/rhylo.sock`, or `rhylo.sock` in the state folder when there's no runtime folder or a base directory is in use. `now-playing`, `library use` and `library add --temporary` ask the app through it. After `settings`, `providers` and `library` commands, the app is told to reload, so changes show up right away. Use `--socket`, or the same `--base-directory`, to talk to an app started with another one.
 
-When a second Lyrminal starts while one is running, the first keeps the socket. A leftover socket from an app that crashed is replaced, but anything else at that path, such as a regular file, is left alone, and the app then doesn't listen at all.
+When a second Rhylo starts while one is running, the first keeps the socket. A leftover socket from an app that crashed is replaced, but anything else at that path, such as a regular file, is left alone, and the app then doesn't listen at all.
 
 The app also reloads `config.json` on its own when the file changes, for example after you save it in an editor. Turn that off in Settings → About → Live reload config (`general.liveReload`). A file with a mistake is ignored, and the app keeps its current settings until you fix it.

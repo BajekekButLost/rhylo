@@ -19,7 +19,7 @@ use crate::config::{Config, MatchTier};
 use crate::lyrics::{Lyrics, SyncKind};
 
 pub const USER_AGENT: &str = concat!(
-    "Lyrminal v",
+    "Rhylo v",
     env!("CARGO_PKG_VERSION"),
     " (https://bajekek.com; me@bajekek.com)"
 );

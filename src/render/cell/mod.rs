@@ -50,7 +50,7 @@ impl Ink {
     }
 }
 
-fn group_of<'a>(prepared: &'a Prepared, line: usize, group: Group) -> Option<&'a VocalGroup> {
+fn group_of(prepared: &Prepared, line: usize, group: Group) -> Option<&VocalGroup> {
     let l = prepared.lyrics.lines.get(line)?;
     match group {
         Group::Lead => Some(&l.lead),
@@ -58,13 +58,14 @@ fn group_of<'a>(prepared: &'a Prepared, line: usize, group: Group) -> Option<&'a
     }
 }
 
-fn row_edge_words(row: &Row, group: &VocalGroup) -> Vec<EdgeWord> {
+fn row_edge_words(row: &Row, group: &VocalGroup, merge_words: bool) -> Vec<EdgeWord> {
     let mut words: Vec<EdgeWord> = Vec::new();
     let mut current: Option<(usize, EdgeWord)> = None;
     for g in row.glyphs.iter().filter(|g| !g.space) {
         let s = &group.syllables[g.syl.min(group.syllables.len() - 1)];
+        let unit = if merge_words { g.word } else { g.syl };
         match current.as_mut() {
-            Some((w, ew)) if *w == g.word => {
+            Some((w, ew)) if *w == unit => {
                 ew.w = (g.col + g.width) as f64 - ew.x;
                 ew.start = ew.start.min(s.start);
                 ew.end = ew.end.max(s.end);
@@ -75,7 +76,7 @@ fn row_edge_words(row: &Row, group: &VocalGroup) -> Vec<EdgeWord> {
                     words.push(ew);
                 }
                 current = Some((
-                    g.word,
+                    unit,
                     EdgeWord {
                         x: g.col as f64,
                         w: g.width as f64,
@@ -169,7 +170,7 @@ impl CellRenderer {
         let prepared = input.prepared;
         let kind = prepared.lyrics.kind;
         let style = input.style();
-        let t = if style == VisualStyle::Bloom { input.t - bloom::CLOCK_LAG } else { input.t };
+        let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
         let anchor = (area.height as f64 * 0.4).floor();
         let (target, silence) = input.scroll_target(t);
         let mut spacing = self.space.settle(
@@ -307,7 +308,7 @@ impl CellRenderer {
                         && item_state == State::Active
                         && let ItemKind::Interlude { start, end } = it.kind
                     {
-                        let dots = if style == VisualStyle::Bloom {
+                        let dots = if style == VisualStyle::Flow {
                             effects::bloom_dots(t, start, end)
                         } else {
                             effects::spring_dots(t, start, end)
@@ -322,7 +323,7 @@ impl CellRenderer {
                             } else {
                                 "●"
                             };
-                            let alpha = if style == VisualStyle::Bloom {
+                            let alpha = if style == VisualStyle::Flow {
                                 d.opacity as f32
                             } else {
                                 (d.opacity * (0.55 + 0.4 * d.fill)) as f32
@@ -346,13 +347,13 @@ impl CellRenderer {
                 let mut link_text = vec![String::new(); row.links.len()];
                 let mut link_ink: Vec<Option<Ink>> = vec![None; row.links.len()];
 
-                let bloom_edge = if style == VisualStyle::Bloom
+                let bloom_edge = if style == VisualStyle::Flow
                     && active_amount > 0.0
                     && kind == SyncKind::Syllable
                     && let (Some(li), RowKind::Lyric(g) | RowKind::Roman { group: g, timed: true }) = (line_idx, &row.kind)
                     && let Some(group) = group_of(prepared, li, *g)
                 {
-                    Some(effects::bloom_row_edge(&row_edge_words(row, group), t, BLOOM_FADE_COLS))
+                    Some(effects::bloom_row_edge(&row_edge_words(row, group, input.appearance.flow_merge_words), t, BLOOM_FADE_COLS))
                 } else {
                     None
                 };
@@ -533,7 +534,7 @@ impl CellRenderer {
         let (_, it) = item.unwrap();
 
         match style {
-            VisualStyle::Spring => {
+            VisualStyle::Rise => {
                 let (unlit, lit) = if background {
                     (spring::BG_UNLIT, spring::BG_LIT)
                 } else {
@@ -585,7 +586,7 @@ impl CellRenderer {
                     }
                 }
             }
-            VisualStyle::Bloom => {
+            VisualStyle::Flow => {
                 let lit_tone = if background { bloom::BG_LIT } else { bloom::LIT };
                 let unlit = if background { bloom::BG_UNLIT } else { bloom::UNLIT };
                 match item_state {
@@ -683,7 +684,7 @@ mod tests {
             ..Default::default()
         };
         let lyrics = crate::lyrics::formats::plain("only line", credits).unwrap();
-        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: false, join_split_words: false, fix_background: false });
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: false, join_split_words: false, fix_background: false, background_interludes: true });
         let appearance = AppearanceConfig::default();
         let theme = Theme::build(&appearance, None, None);
         let lyrics_cfg = LyricsConfig::default();

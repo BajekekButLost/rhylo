@@ -11,6 +11,7 @@ use crate::anim::Rgb;
 use crate::app::{App, LyricsState};
 use crate::config::{PlayerMode, Preset, VisualStyle};
 use crate::lyrics::SyncKind;
+use crate::migrate::Parts;
 use crate::providers::{ordered_ids, provider_name};
 use crate::theme::Theme;
 use crate::ui::draw::{Target, UiHits, panel, panel_ink, row_rect, spinner, truncate};
@@ -21,6 +22,7 @@ const WIDE_FROM: u16 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    Lyrminal,
     Terminal,
     Player,
     Providers,
@@ -44,6 +46,7 @@ const CELL_STEPS: [Step; 7] = [
 impl Step {
     pub fn title(self) -> &'static str {
         match self {
+            Step::Lyrminal => "Coming from Lyrminal",
             Step::Terminal => "Your terminal",
             Step::Player => "Your music player",
             Step::Providers => "Lyrics providers",
@@ -61,6 +64,9 @@ pub enum Row {
     Setting(Item),
     Provider(String),
     Answer(bool),
+    Import(Part),
+    ImportNow,
+    Fresh,
     Next,
     Back,
     Skip,
@@ -87,21 +93,59 @@ impl Row {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Config,
+    State,
+    Library,
+    Cache,
+}
+
+impl Part {
+    pub const ALL: [Part; 4] = [Part::Config, Part::State, Part::Library, Part::Cache];
+
+    pub fn get(self, p: &Parts) -> bool {
+        match self {
+            Part::Config => p.config,
+            Part::State => p.state,
+            Part::Library => p.library,
+            Part::Cache => p.cache,
+        }
+    }
+
+    pub fn flip(self, p: &mut Parts) {
+        match self {
+            Part::Config => p.config = !p.config,
+            Part::State => p.state = !p.state,
+            Part::Library => p.library = !p.library,
+            Part::Cache => p.cache = !p.cache,
+        }
+    }
+}
+
 pub struct Onboarding {
     pub step: Step,
     pub selected: usize,
-    pub editing: Option<String>,
+    pub editing: Option<crate::ui::textedit::TextEdit>,
     pub found_at: Option<Instant>,
     pub auto_advance: bool,
     pub stores_syncs: Option<bool>,
     pub pixel: bool,
-    steps: &'static [Step],
+    pub available: Parts,
+    pub import: Parts,
+    steps: Vec<Step>,
 }
 
 impl Onboarding {
-    pub fn new(pixel: bool) -> Self {
-        let steps: &'static [Step] = if pixel { &PIXEL_STEPS } else { &CELL_STEPS };
+    pub fn new(pixel: bool, legacy: Option<Parts>) -> Self {
+        let mut steps: Vec<Step> = if pixel { PIXEL_STEPS.to_vec() } else { CELL_STEPS.to_vec() };
+        if legacy.is_some() {
+            steps.insert(0, Step::Lyrminal);
+        }
+        let available = legacy.unwrap_or_default();
         Self {
+            available,
+            import: available,
             step: steps[0],
             selected: 0,
             editing: None,
@@ -117,8 +161,8 @@ impl Onboarding {
         self.steps[0]
     }
 
-    pub fn steps(&self) -> &'static [Step] {
-        self.steps
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
     }
 
     fn index_of(&self, step: Step) -> usize {
@@ -149,6 +193,9 @@ impl Onboarding {
         if self.step == Step::Customize || (self.step == Step::Library && self.stores_syncs.is_none()) {
             return 0;
         }
+        if self.step == Step::Lyrminal {
+            return rows.iter().position(|r| matches!(r, Row::ImportNow)).unwrap_or(0);
+        }
         rows.iter().position(|r| matches!(r, Row::Next)).unwrap_or(0)
     }
 
@@ -157,6 +204,10 @@ impl Onboarding {
         let setting = |section: &str, label: &str| settings::find_item(cfg, self.pixel, section, label).map(Row::Setting);
         let mut rows = Vec::new();
         match self.step {
+            Step::Lyrminal => {
+                rows.extend(Part::ALL.into_iter().filter(|p| p.get(&self.available)).map(Row::Import));
+                rows.extend([Row::ImportNow, Row::Fresh, Row::Skip]);
+            }
             Step::Terminal => rows.extend([Row::Next, Row::Skip]),
             Step::Player => {
                 rows.push(Row::Auto);
@@ -175,7 +226,7 @@ impl Onboarding {
                     .find(|i| matches!(i.kind, Kind::Text { .. }))
                 {
                     key.label = "Spicy Lyrics API key".into();
-                    key.desc = "Optional. Spicy Lyrics already works with Lyrminal's built-in key. A secret key of your own from developers.spicylyrics.org → Dashboard → Applications gets a rate limit of its own, and entering it switches Spicy Lyrics over to it.".into();
+                    key.desc = "Optional. Spicy Lyrics already works with Rhylo's built-in key. A secret key of your own from developers.spicylyrics.org → Dashboard → Applications gets a rate limit of its own, and entering it switches Spicy Lyrics over to it.".into();
                     rows.push(Row::Setting(key));
                 }
                 rows.extend([Row::Next, Row::Back, Row::Skip]);
@@ -191,6 +242,19 @@ impl Onboarding {
                 rows.extend([Row::Next, Row::Back, Row::Skip]);
             }
             Step::Song => rows.extend([Row::Next, Row::Back, Row::Skip]),
+            Step::Customize if crate::front::desktop() => {
+                rows.extend(setting("Appearance", "Style"));
+                rows.extend(setting("Scenery", "Background"));
+                rows.extend(setting("Appearance", "Album art theming"));
+                rows.extend(setting("Appearance", "Alignment"));
+                rows.extend(setting("Window", "Lyrics size"));
+                rows.extend(setting("Window", "Depth of field"));
+                rows.extend(setting("Appearance", "Glow"));
+                rows.extend(setting("Appearance", "Fade sung lines"));
+                rows.extend(setting("Scrolling", "Animation"));
+                rows.extend(lyric_extras(app, &setting));
+                rows.extend([Row::Next, Row::Back]);
+            }
             Step::Customize if !self.pixel => {
                 for label in [
                     "Preset",
@@ -215,7 +279,7 @@ impl Onboarding {
                 }
                 if app.use_pixel() {
                     rows.extend(setting("Appearance", "Pixel font size"));
-                    if cfg.appearance.style == VisualStyle::Spring {
+                    if cfg.appearance.style == VisualStyle::Rise {
                         rows.extend(setting("Appearance", "Syllable spacing"));
                     }
                 } else {
@@ -290,7 +354,7 @@ fn player_name(app: &App) -> String {
     }
 }
 
-fn row_label(row: &Row, step: Step, app: &App) -> String {
+pub fn row_label(row: &Row, step: Step, app: &App) -> String {
     match row {
         Row::Auto => "Auto · whichever is playing".into(),
         Row::Player(i) => app
@@ -302,6 +366,9 @@ fn row_label(row: &Row, step: Step, app: &App) -> String {
         Row::Provider(id) => provider_name(id).to_string(),
         Row::Answer(true) => "Yes, I keep sync files".into(),
         Row::Answer(false) => "No, I don't".into(),
+        Row::Import(p) => part_label(*p).into(),
+        Row::ImportNow => "Import and continue".into(),
+        Row::Fresh => "Start from scratch".into(),
         Row::Next => match step {
             Step::Terminal => "Continue with the text look".into(),
             Step::Song if !lyrics_ready(app) => "Skip this step".into(),
@@ -314,7 +381,7 @@ fn row_label(row: &Row, step: Step, app: &App) -> String {
     }
 }
 
-fn row_value(row: &Row, app: &App, editing: Option<&str>) -> String {
+pub fn row_value(row: &Row, app: &App, editing: Option<&crate::ui::textedit::TextEdit>) -> String {
     match row {
         Row::Auto => if app.cfg.player.mode == PlayerMode::Auto { "✓" } else { "" }.into(),
         Row::Player(i) => {
@@ -328,17 +395,18 @@ fn row_value(row: &Row, app: &App, editing: Option<&str>) -> String {
             }
         }
         Row::Setting(it) => match (editing, &it.kind) {
-            (Some(buf), Kind::Text { secret: true, .. }) => format!("{}▏", "•".repeat(buf.chars().count())),
-            (Some(buf), _) => format!("{buf}▏"),
+            (Some(buf), Kind::Text { secret: true, .. }) => format!("{}▏", "•".repeat(buf.text().chars().count())),
+            (Some(buf), _) => buf.with_caret("▏"),
             _ => settings::value_text(&app.cfg, &it.kind),
         },
         Row::Provider(id) => settings::value_text(&app.cfg, &Kind::Provider(id.clone())),
         Row::Answer(b) => if app.guide.as_ref().and_then(|g| g.stores_syncs) == Some(*b) { "✓" } else { "" }.into(),
-        Row::Next | Row::Back | Row::Skip => String::new(),
+        Row::Import(p) => if app.guide.as_ref().is_some_and(|g| p.get(&g.import)) { "On" } else { "Off" }.into(),
+        Row::ImportNow | Row::Fresh | Row::Next | Row::Back | Row::Skip => String::new(),
     }
 }
 
-fn row_desc(row: &Row, step: Step, app: &App) -> String {
+pub fn row_desc(row: &Row, step: Step, app: &App) -> String {
     let cfg = &app.cfg;
     match row {
         Row::Auto => format!(
@@ -355,22 +423,48 @@ fn row_desc(row: &Row, step: Step, app: &App) -> String {
             .unwrap_or_default(),
         Row::Setting(it) => it.desc.clone(),
         Row::Provider(id) => {
-            let mut s = format!(
-                "Space or Enter turns {} on or off. K and J, or Shift+↑↓, move it: lyrics come from the first provider that has them.",
-                provider_name(id)
-            );
+            let desktop = crate::front::desktop();
+            let mut s = if desktop {
+                format!(
+                    "Click to turn {} on or off. The arrows move it: lyrics come from the first provider that has them.",
+                    provider_name(id)
+                )
+            } else {
+                format!(
+                    "Space or Enter turns {} on or off. K and J, or Shift+↑↓, move it: lyrics come from the first provider that has them.",
+                    provider_name(id)
+                )
+            };
             if id == crate::providers::local::ID {
-                s.push_str(" Add your own lyrics to it any time with L.");
+                s.push_str(if desktop { " Add your own lyrics to it any time from the Library." } else { " Add your own lyrics to it any time with L." });
             }
             if id == crate::providers::spicy::ID {
                 s.push_str(" It works without an API key; adding your own below is optional.");
             }
             s
         }
+        Row::Answer(true) if crate::front::desktop() => "Pick the folder where your sync files live, so importing one from the Library starts right there.".into(),
+        Row::Answer(false) if crate::front::desktop() => {
+            "Go on. You can still add lyrics any time from the Library, and set a folder later in Settings → Providers → Local library.".into()
+        }
         Row::Answer(true) => "Pick the folder where your sync files live, so importing one with L starts right there.".into(),
         Row::Answer(false) => "Go on. You can still add lyrics any time with L, and set a folder later in Settings → Providers → Local library.".into(),
+        Row::Import(p) => part_desc(*p).into(),
+        Row::ImportNow => {
+            let picked = app.guide.as_ref().is_some_and(|g| g.import.any());
+            if picked {
+                "Copy what is switched on into Rhylo and go on with the tour. Lyrminal's own files stay where they are.".into()
+            } else {
+                "Nothing is switched on, so this goes on without importing anything.".into()
+            }
+        }
+        Row::Fresh => "Ignore Lyrminal and set Rhylo up from the start. Settings → About → Welcome tour brings this choice back.".into(),
         Row::Next => match step {
+            Step::Lyrminal => "Go on with the tour.".into(),
             Step::Terminal => "Go on and pick your music player.".into(),
+            Step::Player if app.snapshot.is_none() && crate::front::desktop() => {
+                "No player is followed yet. You can go on and choose one later from the player button in the status bar.".into()
+            }
             Step::Player if app.snapshot.is_none() => "No player is followed yet. You can go on and choose one later with p.".into(),
             Step::Player => "Go on to the lyrics providers.".into(),
             Step::Providers if ordered_ids(cfg).iter().all(|id| !cfg.providers.is_enabled(id)) => {
@@ -380,6 +474,8 @@ fn row_desc(row: &Row, step: Step, app: &App) -> String {
             Step::Library => "Go on and play a song.".into(),
             Step::Song if lyrics_ready(app) => "Go on and try out the looks.".into(),
             Step::Song => "Go on without lyrics. The looks are easier to judge with a song that has them.".into(),
+            Step::Customize if crate::front::desktop() => "Keep these settings and see what is worth knowing.".into(),
+            Step::Done if crate::front::desktop() => "Close the tour. Settings → About runs it again.".into(),
             Step::Customize => "Keep these settings and see the keys worth knowing.".into(),
             Step::Done => "Close the tour. Esc opens every setting, and Settings → About runs this tour again.".into(),
         },
@@ -388,7 +484,25 @@ fn row_desc(row: &Row, step: Step, app: &App) -> String {
     }
 }
 
-enum Tone {
+fn part_label(p: Part) -> &'static str {
+    match p {
+        Part::Config => "Settings",
+        Part::State => "Sync choices and offsets",
+        Part::Library => "Local library",
+        Part::Cache => "Lyrics cache",
+    }
+}
+
+fn part_desc(p: Part) -> &'static str {
+    match p {
+        Part::Config => "Your look, providers and their API keys, player and every other setting.",
+        Part::State => "The syncs you picked for songs and the timing offsets you set for them.",
+        Part::Library => "The syncs you imported, with a copy of each file.",
+        Part::Cache => "Lyrics Lyrminal already fetched, so those songs load without asking the providers again.",
+    }
+}
+
+pub enum Tone {
     Good,
     Wait,
     Bad,
@@ -399,17 +513,23 @@ fn truecolor() -> bool {
     std::env::var("COLORTERM").is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "truecolor" | "24bit"))
 }
 
-fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String)> {
+pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String)> {
     let cfg = &app.cfg;
     let mut out = Vec::new();
     let spin = spinner(app);
     match step {
+        Step::Lyrminal => {
+            if let Some(g) = app.guide.as_ref() {
+                let found: Vec<&str> = Part::ALL.into_iter().filter(|p| p.get(&g.available)).map(part_label).collect();
+                out.push((Tone::Good, format!("✓ Found: {}", found.join(", ").to_lowercase())));
+            }
+        }
         Step::Terminal => {
             out.push((Tone::Good, "✓ The text renderer is ready".into()));
             if app.caps.multiplexed {
                 out.push((
                     Tone::Bad,
-                    "tmux or screen is hiding kitty graphics. Run Lyrminal straight in kitty, Ghostty or WezTerm for the pixel look.".into(),
+                    "tmux or screen is hiding kitty graphics. Run Rhylo straight in kitty, Ghostty or WezTerm for the pixel look.".into(),
                 ));
             } else if app.caps.kitty_graphics {
                 out.push((
@@ -458,6 +578,7 @@ fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String
                 Some(true) if dir.is_empty() => out.push((Tone::Note, "Setting a folder is optional; you can add one later in Settings → Providers → Local library.".into())),
                 Some(true) if cfg.providers.local_library.import_start().is_none() => out.push((Tone::Bad, format!("✗ {dir} is not a folder"))),
                 Some(true) => out.push((Tone::Good, format!("✓ Imports start in {dir}"))),
+                Some(false) if crate::front::desktop() => out.push((Tone::Note, "No problem. The Library still adds lyrics whenever you need them.".into())),
                 Some(false) => out.push((Tone::Note, "No problem. L still adds lyrics whenever you need them.".into())),
                 None => {}
             }
@@ -475,7 +596,15 @@ fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String
                 LyricsState::Waiting | LyricsState::Loading => out.push((Tone::Wait, format!("{spin} Looking for lyrics for “{title}”…"))),
                 LyricsState::NotFound => {
                     out.push((Tone::Bad, format!("✗ No lyrics found for “{title}”")));
-                    out.push((Tone::Note, "Try another song, press s to search every provider, or L to add your own lyrics.".into()));
+                    out.push((
+                        Tone::Note,
+                        if crate::front::desktop() {
+                            "Try another song, pick another sync from Syncs, or add your own lyrics from the Library."
+                        } else {
+                            "Try another song, press s to search every provider, or L to add your own lyrics."
+                        }
+                        .into(),
+                    ));
                 }
                 LyricsState::Ready { resolution, prepared, .. } => {
                     out.push((
@@ -493,6 +622,8 @@ fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String
         Step::Customize => {
             if !lyrics_ready(app) {
                 out.push((Tone::Bad, "Play a song with lyrics to see the changes.".into()));
+            } else if crate::front::desktop() {
+                out.push((Tone::Note, "Tip: Settings → Scenery and Window hold more looks, such as glass blur, window opacity and fonts.".into()));
             } else if Preset::detect(cfg, app.pixel_supported()) != Some(Preset::SpicyLyrics) {
                 out.push((
                     Tone::Note,
@@ -510,17 +641,20 @@ fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, String
     out
 }
 
-fn intro(step: Step, app: &App, side: bool) -> String {
+pub fn intro(step: Step, app: &App, side: bool) -> String {
     let place = if side { "on the right" } else { "below" };
     let pixel = app.pixel_supported();
     match step {
-        Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Lyrminal draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),
+        Step::Customize if crate::front::desktop() => format!("Try the main looks while the song plays; the lyrics {place} change as you go."),
+        Step::Done if crate::front::desktop() => "You're ready. A few things worth knowing:".into(),
+        Step::Lyrminal => "Rhylo is the new name of Lyrminal, and your Lyrminal files are still here. Bring over what you want to keep, or start from scratch. Either way, Lyrminal's own files are left as they are.".into(),
+        Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Rhylo draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),
         Step::Customize if !pixel => format!("Try the looks while the song plays; the lyrics {place} change as you go. Everything is drawn with text, so your terminal's font shapes the look. ←→ changes the selected setting."),
-        Step::Done if !pixel => "You're ready. These keys are worth knowing, and ? lists every one. Open Lyrminal in kitty, Ghostty or WezTerm any time for album covers and real fonts.".into(),
-        Step::Player => "Lyrminal shows synced lyrics for whatever your music player is playing. It finds players through MPRIS, so open Spotify, spotifast, a browser or any other MPRIS player and it shows up here.".into(),
+        Step::Done if !pixel => "You're ready. These keys are worth knowing, and ? lists every one. Open Rhylo in kitty, Ghostty or WezTerm any time for album covers and real fonts.".into(),
+        Step::Player => "Rhylo shows synced lyrics for whatever your music player is playing. It finds players through MPRIS, so open Spotify, spotifast, a browser or any other MPRIS player and it shows up here.".into(),
         Step::Providers => "Lyrics come from the first provider in this list that has them. lrc.red, Better Lyrics, lrcmux and LRCLIB work without any setup.".into(),
-        Step::Library => "Lyrminal can also use sync files you keep yourself, such as LRC, TTML or SRT, from its local library. Do you store syncs for your songs?".into(),
-        Step::Song => format!("Play a song in {}. Lyrminal looks it up and the lyrics appear {place}.", player_name(app)),
+        Step::Library => "Rhylo can also use sync files you keep yourself, such as LRC, TTML or SRT, from its local library. Do you store syncs for your songs?".into(),
+        Step::Song => format!("Play a song in {}. Rhylo looks it up and the lyrics appear {place}.", player_name(app)),
         Step::Customize => format!("Try the main looks while the song plays; the lyrics {place} change as you go. ←→ changes the selected setting."),
         Step::Done => "You're ready. These keys are worth knowing, and ? lists every one.".into(),
     }
@@ -547,6 +681,24 @@ const CELL_DONE_KEYS: [(&str, &str); 8] = [
     ("p", "choose the player"),
     ("[ ]", "nudge the timing"),
 ];
+
+const DESKTOP_DONE_KEYS: [(&str, &str); 5] = [
+    ("Syncs", "choose another sync"),
+    ("Library", "add your own lyrics"),
+    ("Settings", "every setting"),
+    ("Right-click", "more, like nudging the timing"),
+    ("Double-click", "fullscreen"),
+];
+
+pub fn done_keys(pixel: bool) -> &'static [(&'static str, &'static str)] {
+    if crate::front::desktop() {
+        &DESKTOP_DONE_KEYS
+    } else if pixel {
+        &DONE_KEYS
+    } else {
+        &CELL_DONE_KEYS
+    }
+}
 
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
@@ -600,7 +752,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect, hits: &mut UiHits) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme.accent.to_color()).bg(bg.to_color()))
-        .title(Span::styled(" Welcome to Lyrminal ", strong(theme, bg)))
+        .title(Span::styled(" Welcome to Rhylo ", strong(theme, bg)))
         .title_bottom(Line::from(Span::styled(format!(" {} / {} ", index + 1, steps.len()), panel_ink(theme, bg, 0.5))).right_aligned())
         .style(style);
     let inner = block.inner(area);
@@ -690,7 +842,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect, hits: &mut UiHits) {
     }
     if guide.step == Step::Done {
         display.push((None, Line::default()));
-        for (k, d) in if guide.pixel { DONE_KEYS } else { CELL_DONE_KEYS } {
+        for &(k, d) in done_keys(guide.pixel) {
             display.push((
                 None,
                 Line::from(vec![
@@ -726,7 +878,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect, hits: &mut UiHits) {
         nav_started |= nav;
         let is_sel = i == selected;
         let row_bg = if is_sel { sel_bg } else { bg };
-        let editing = guide.editing.as_deref().filter(|_| is_sel);
+        let editing = guide.editing.as_ref().filter(|_| is_sel);
         let label = row_label(row, guide.step, app);
         let mut value = row_value(row, app, editing);
         if is_sel && editing.is_none() && row.adjustable() {
@@ -848,7 +1000,7 @@ mod tests {
 
     #[test]
     fn steps_go_in_order() {
-        let mut g = Onboarding::new(true);
+        let mut g = Onboarding::new(true, None);
         assert_eq!(g.step, Step::Player);
         assert_eq!(g.prev(), None);
         assert_eq!(g.next(), Some(Step::Providers));
@@ -858,7 +1010,7 @@ mod tests {
 
     #[test]
     fn text_only_terminals_start_with_the_terminal_step() {
-        let mut g = Onboarding::new(false);
+        let mut g = Onboarding::new(false, None);
         assert_eq!(g.first(), Step::Terminal);
         assert_eq!(g.next(), Some(Step::Player));
         g.go(Step::Player);

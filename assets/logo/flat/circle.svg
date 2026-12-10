@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Rhylo</title>
+  <defs>
+    <linearGradient id="tile" x1="16" y1="16" x2="496" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF8A8F"/>
+      <stop offset="0.55" stop-color="#F77385"/>
+      <stop offset="1" stop-color="#C9478E"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="112" y1="0" x2="408" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0.62" stop-color="#FFFFFF"/>
+      <stop offset="0.62" stop-color="#FFFFFF" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+  <circle cx="256" cy="256" r="240" fill="url(#tile)"/>
+  <rect x="112" y="128" width="228" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.5"/>
+  <rect x="112" y="204" width="296" height="48" rx="24" fill="url(#sweep)"/>
+  <rect x="112" y="294" width="188" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.42"/>
+  <rect x="112" y="362" width="112" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.28"/>
+</svg>

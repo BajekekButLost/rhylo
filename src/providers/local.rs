@@ -127,7 +127,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_only_offers_matching_entries() {
-        let dir = std::env::temp_dir().join(format!("lyrminal-local-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-local-{}", std::process::id()));
         let library = Library::new(dir.clone());
         for (title, artist) in [("Song", "Artist"), ("Other Tune", "Artist"), ("Song", "Someone Else")] {
             let t = track(title, artist);

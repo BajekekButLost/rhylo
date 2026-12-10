@@ -1,8 +1,9 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::library::{Entry, Source, expand_path};
 use crate::lyrics::formats::Format;
 use crate::providers::TrackQuery;
+use crate::ui::textedit::{Edit, TextEdit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
@@ -88,14 +89,16 @@ pub enum Outcome {
     Import(ImportRequest),
     Apply(Entry),
     Remove(Entry),
+    Copy(String),
 }
 
+#[derive(Clone)]
 pub struct LibraryDialog {
     pub track: Option<(TrackQuery, String)>,
     pub view: View,
     pub form: Form,
     pub pasted: Option<String>,
-    pub editing: Option<String>,
+    pub editing: Option<TextEdit>,
     pub selected: usize,
     pub columns: usize,
     pub entries: Vec<Entry>,
@@ -303,36 +306,28 @@ pub fn complete_path(input: &str, dirs_only: bool) -> Option<String> {
     (len > prefix.len()).then(|| format!("{dir_part}{}", &first[..len]))
 }
 
-fn edit_key(d: &mut LibraryDialog, key: KeyEvent) {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let Some(buf) = d.editing.as_mut() else { return };
+fn edit_key(d: &mut LibraryDialog, key: KeyEvent) -> Option<String> {
+    let buf = d.editing.as_mut()?;
     match key.code {
         KeyCode::Esc => d.editing = None,
         KeyCode::Enter => {
-            let value = buf.trim().to_string();
+            let value = buf.text().trim().to_string();
             d.editing = None;
             d.set_location(value);
             d.error = None;
         }
         KeyCode::Tab if d.form.source == SourceKind::File => {
-            if let Some(done) = complete_path(buf, false) {
-                *buf = done;
+            if let Some(done) = complete_path(buf.text(), false) {
+                buf.set(done);
             }
         }
-        KeyCode::Backspace => {
-            buf.pop();
-        }
-        KeyCode::Char('u') if ctrl => buf.clear(),
-        KeyCode::Char('w') if ctrl => {
-            let trimmed = buf.trim_end_matches('/').trim_end().len();
-            buf.truncate(trimmed);
-            while buf.chars().last().is_some_and(|c| !c.is_whitespace() && c != '/') {
-                buf.pop();
+        _ => {
+            if let Edit::Copy(s) = buf.key(key) {
+                return Some(s);
             }
         }
-        KeyCode::Char(c) if !ctrl => buf.push(c),
-        _ => {}
     }
+    None
 }
 
 fn change(d: &mut LibraryDialog, row: Row, dir: i32) -> bool {
@@ -351,8 +346,7 @@ fn change(d: &mut LibraryDialog, row: Row, dir: i32) -> bool {
 
 pub fn handle_key(d: &mut LibraryDialog, key: KeyEvent) -> Outcome {
     if d.editing.is_some() {
-        edit_key(d, key);
-        return Outcome::None;
+        return edit_key(d, key).map_or(Outcome::None, Outcome::Copy);
     }
     if let Some(id) = d.confirm_remove.take() {
         if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter)
@@ -389,7 +383,7 @@ pub fn handle_key(d: &mut LibraryDialog, key: KeyEvent) -> Outcome {
             change(d, row, 1);
         }
         KeyCode::Enter | KeyCode::Char(' ') => match row {
-            Row::Location => d.editing = Some(d.location().to_string()),
+            Row::Location => d.editing = Some(TextEdit::new(d.location())),
             Row::Import => {
                 if d.busy.is_some() {
                     return Outcome::None;
@@ -453,7 +447,7 @@ fn library_key(d: &mut LibraryDialog, key: KeyEvent, row: Row) -> Outcome {
 
 pub fn paste(d: &mut LibraryDialog, text: &str) {
     if let Some(buf) = d.editing.as_mut() {
-        buf.push_str(text.trim_matches(['\n', '\r']));
+        buf.paste(text);
         return;
     }
     if d.view == View::Library {
@@ -493,7 +487,7 @@ mod tests {
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent {
             code,
-            modifiers: KeyModifiers::NONE,
+            modifiers: crossterm::event::KeyModifiers::NONE,
             kind: KeyEventKind::Press,
             state: crossterm::event::KeyEventState::NONE,
         }
@@ -574,7 +568,7 @@ mod tests {
 
     #[test]
     fn imports_start_in_the_default_folder() {
-        let dir = std::env::temp_dir().join(format!("lyrminal-start-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-start-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("song.lrc"), "").unwrap();
         let start = format!("{}/", dir.display());
@@ -656,7 +650,7 @@ mod tests {
 
     #[test]
     fn completes_paths() {
-        let dir = std::env::temp_dir().join(format!("lyrminal-complete-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-complete-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("songs")).unwrap();
         std::fs::write(dir.join("song-one.lrc"), "").unwrap();
         std::fs::write(dir.join("song-two.lrc"), "").unwrap();

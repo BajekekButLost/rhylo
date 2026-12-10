@@ -1,0 +1,299 @@
+use std::ops::Range;
+
+use cosmic_text::Align;
+
+use super::paint::{Color, Rect};
+use super::renderer::{GlyphInst, Layer, Quad};
+use super::text::{Glyph, Shaped, Style, Text};
+use crate::anim::Rgb;
+use crate::config::{Alignment, Background, Config, Renderer, VisualStyle};
+use crate::lyrics::Credits;
+use crate::lyrics::process::Prepared;
+use crate::render::pixel::{Fonts, PixelRenderer, load_fonts};
+use crate::render::{Follow, FrameInput};
+use crate::theme::Theme;
+
+const ROWS_PER_LINE: f32 = 2.0;
+const STYLE_FADE: f32 = 0.32;
+
+pub fn row_height(cfg: &Config, scale: f32) -> f32 {
+    (cfg.desktop.text_size * scale).max(8.0) / ROWS_PER_LINE
+}
+
+pub struct Input<'a> {
+    pub prepared: &'a Prepared,
+    pub prepared_id: usize,
+    pub credits_in_header: bool,
+    pub t: f64,
+    pub length: f64,
+    pub wall: f64,
+    pub dt: f64,
+    pub cfg: &'a Config,
+    pub theme: &'a Theme,
+    pub follow: &'a Follow,
+    pub area: Rect,
+    pub scale: f32,
+    pub text: Rgb,
+    pub reveal: f32,
+    pub playing: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Output {
+    pub animating: bool,
+    pub base: f64,
+    pub total: f64,
+    pub viewport: f64,
+    pub cursor_item: Option<usize>,
+    pub hits: Vec<(Rect, f64)>,
+    pub links: Vec<(Rect, String)>,
+}
+
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+struct CreditLine {
+    shaped: Shaped,
+    links: Vec<(Range<usize>, String)>,
+    emphasis: bool,
+}
+
+#[derive(Default)]
+pub struct LyricsView {
+    pixel: Option<PixelRenderer>,
+    loading: Option<std::thread::JoinHandle<Fonts>>,
+    pub image: Option<Image>,
+    pub placed: Option<(Rect, f32)>,
+    style: Option<VisualStyle>,
+    fade: Fade,
+    last_hash: Option<u64>,
+}
+
+fn fonts() -> Fonts {
+    let mut fonts = load_fonts();
+    super::text::prefer_sans(&mut fonts.system);
+    fonts
+}
+
+impl LyricsView {
+    pub fn preload(&mut self) {
+        if self.pixel.is_none() && self.loading.is_none() {
+            self.loading = std::thread::Builder::new().name("lyric-fonts".into()).spawn(fonts).ok();
+        }
+    }
+
+    pub fn restyled(&self, cfg: &Config) -> bool {
+        self.style.is_some_and(|s| s != cfg.appearance.style)
+    }
+
+    fn begin_fade(&mut self, input: &Input) {
+        let style = input.cfg.appearance.style;
+        if self.style.is_some_and(|s| s != style)
+            && let Some(img) = self.image.as_ref()
+        {
+            self.fade = Some((img.pixels.clone(), img.width, img.height, 0.0));
+        }
+        self.style = Some(style);
+    }
+
+    fn unchanged(&mut self, placed: Rect) -> bool {
+        let Some(img) = self.image.as_ref() else { return false };
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (placed.x.to_bits() as u64) << 32 ^ placed.y.to_bits() as u64;
+        for chunk in img.pixels.chunks_exact(8) {
+            h = (h ^ u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8]))).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let same = self.last_hash == Some(h);
+        self.last_hash = Some(h);
+        same
+    }
+
+    pub fn frame(&mut self, input: &Input, text: &mut Text, layer: &mut Layer) -> Output {
+        self.begin_fade(input);
+        let loading = self.loading.take();
+        let pixel = self.pixel.get_or_insert_with(|| PixelRenderer::new(loading.and_then(|h| h.join().ok()).unwrap_or_else(fonts)));
+        let d = &input.cfg.desktop;
+        let area = input.area;
+        let size = (d.text_size * input.scale).max(8.0);
+        let ch = row_height(input.cfg, input.scale);
+        let cw = ch * 0.5;
+        let cols = ((area.w / cw).floor() as u16).max(1);
+        let rows = ((area.h / ch).floor() as u16).max(1);
+        let cells = ratatui::layout::Rect::new(0, 0, cols, rows);
+        let mut appearance = input.cfg.appearance.clone();
+        appearance.renderer = Renderer::Pixel;
+        appearance.font_scale = ROWS_PER_LINE;
+        appearance.font_family = d.font_family.clone();
+        appearance.font_weight = d.font_weight;
+        appearance.depth_dimming = d.depth_blur;
+        let mut theme = *input.theme;
+        theme.paint = Background::None;
+        let frame_input = FrameInput {
+            prepared: input.prepared,
+            t: input.t,
+            length: input.length,
+            wall: input.wall,
+            dt: input.dt,
+            theme: &theme,
+            appearance: &appearance,
+            lyrics: &input.cfg.lyrics,
+            scroll: &input.cfg.scroll,
+            follow: input.follow,
+            screen_height: rows,
+            show_cursor: input.cfg.controls.enabled,
+        };
+        let out = pixel.render(&frame_input, input.prepared_id, cells, cells, (cw, ch));
+        let canvas = &pixel.canvas;
+        let mut pixels = self.image.take().map(|i| i.pixels).unwrap_or_default();
+        pixels.clear();
+        pixels.extend_from_slice(&canvas.px);
+        self.image = Some(Image {
+            width: canvas.w as u32,
+            height: canvas.h as u32,
+            pixels,
+        });
+        let fading = blend_fade(&mut self.fade, &mut self.image, input);
+        let placed = Rect::new(area.x.round(), area.y.round(), canvas.w as f32, canvas.h as f32);
+        self.placed = Some((placed, input.reveal.clamp(0.0, 1.0)));
+        let info = out.info;
+        let still = !input.playing && !fading && self.unchanged(placed);
+        let mut result = Output {
+            animating: (info.animating && !still) || fading,
+            base: info.base,
+            total: info.total,
+            viewport: info.viewport,
+            cursor_item: info.cursor_item,
+            hits: info
+                .hits
+                .iter()
+                .map(|h| (Rect::new(placed.x + h.x0 as f32 * cw, placed.y + h.y as f32 * ch, (h.x1 - h.x0) as f32 * cw, ch), h.time))
+                .collect(),
+            links: Vec::new(),
+        };
+        if let Some(cy) = out.credits_y {
+            let center = input.cfg.appearance.alignment == Alignment::Center;
+            let content_w = (area.right() - placed.x - out.content_x).min(area.w).max(cw * 10.0);
+            let x = if center { area.x } else { placed.x + out.content_x };
+            let width = if center { area.w } else { content_w - cw };
+            let family = d.font_family.trim().to_string();
+            let lines = credit_lines(text, &input.prepared.lyrics.credits, input.credits_in_header, size * 0.4, width, &family, center);
+            let all_sung = input.prepared.all_sung(input.t);
+            let alpha = input.reveal * if all_sung { 1.0 } else { 0.75 };
+            draw_credits(layer, text, &lines, x, placed.y + cy, area, input.text, alpha, input.scale, &mut result.links);
+        }
+        result
+    }
+}
+
+type Fade = Option<(Vec<u8>, u32, u32, f32)>;
+
+fn blend_fade(fade: &mut Fade, image: &mut Option<Image>, input: &Input) -> bool {
+    let Some((old, w, h, t)) = fade.as_mut() else { return false };
+    let Some(img) = image.as_mut() else { return false };
+    let speed = super::motion::pace(input.cfg.desktop.animation_speed);
+    *t = (*t + input.dt as f32 * speed / STYLE_FADE).min(1.0);
+    if *w != img.width || *h != img.height || old.len() != img.pixels.len() || *t >= 1.0 {
+        *fade = None;
+        return false;
+    }
+    let k = super::motion::EASE.ease(*t);
+    let keep = ((1.0 - k) * 256.0) as u32;
+    for (p, o) in img.pixels.iter_mut().zip(old.iter()) {
+        *p = ((*p as u32 * (256 - keep) + *o as u32 * keep) >> 8) as u8;
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_credits(layer: &mut Layer, text: &mut Text, lines: &[CreditLine], x: f32, top: f32, area: Rect, ink: Rgb, alpha: f32, scale: f32, links: &mut Vec<(Rect, String)>) {
+    let clip = [area.x, area.y, area.right(), area.bottom()];
+    let mut cy = top;
+    for c in lines {
+        if cy > area.bottom() || cy + c.shaped.height < area.y {
+            cy += c.shaped.height;
+            continue;
+        }
+        let a = if c.emphasis { 0.7 } else { 0.5 } * alpha;
+        let color: Color = [ink.r, ink.g, ink.b, a];
+        for g in &c.shaped.glyphs {
+            let (key, px, py) = g.place(x, cy);
+            let Some(tile) = text.tile(key, false) else { continue };
+            let gx = px + tile.left;
+            let gy = py - tile.top;
+            layer.glyphs.push(GlyphInst {
+                rect: [gx, gy, tile.width, tile.height],
+                uv: tile.uv,
+                lit: color,
+                dim: color,
+                params: [1.0e6, 1.0, 0.0, 0.0],
+                clip,
+                flags: [if tile.color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            });
+        }
+        for (range, url) in &c.links {
+            let gl: Vec<&Glyph> = c.shaped.glyphs_in(range.clone()).collect();
+            if let (Some(first), Some(last)) = (gl.first(), gl.last()) {
+                let x0 = x + first.x;
+                let x1 = x + last.x + last.advance;
+                links.push((Rect::new(x0, cy, x1 - x0, c.shaped.line_height), url.clone()));
+                layer.quads.push(Quad {
+                    rect: [x0, cy + c.shaped.line_height * 0.92, x1 - x0, scale.max(1.0)],
+                    shape: [0.0; 4],
+                    fill: [ink.r, ink.g, ink.b, a * 0.35],
+                    stroke: [0.0; 4],
+                    shade: [0.0; 4],
+                    clip,
+                    extra: [0.0; 4],
+                    mat: [0.0; 4],
+                    edge: [0.0; 4],
+                });
+            }
+        }
+        cy += c.shaped.height;
+    }
+}
+
+fn credit_lines(text: &mut Text, credits: &Credits, header: bool, size: f32, width: f32, family: &str, center: bool) -> Vec<CreditLine> {
+    let parts = crate::render::cell::layout::credit_parts(credits, header);
+    let align = if center { Align::Center } else { Align::Left };
+    let style = Style::new(size, 500, family).wrap(width).align(align);
+    let mut out = Vec::new();
+    if let Some(w) = parts.written {
+        out.push(CreditLine {
+            shaped: text.shape(&w, &style),
+            links: Vec::new(),
+            emphasis: false,
+        });
+    }
+    if let Some((short, url)) = parts.provided {
+        let s = format!("Lyrics provided by {short}");
+        let links = url.map(|u| vec![(0..s.len(), u)]).unwrap_or_default();
+        out.push(CreditLine {
+            shaped: text.shape(&s, &style),
+            links,
+            emphasis: true,
+        });
+    }
+    if !parts.segments.is_empty() {
+        let mut s = String::new();
+        let mut links = Vec::new();
+        for (i, (seg, url)) in parts.segments.iter().enumerate() {
+            if i > 0 {
+                s.push_str(" · ");
+            }
+            let start = s.len();
+            s.push_str(seg);
+            if let Some(u) = url {
+                links.push((start..s.len(), u.clone()));
+            }
+        }
+        out.push(CreditLine {
+            shaped: text.shape(&s, &style),
+            links,
+            emphasis: true,
+        });
+    }
+    out
+}

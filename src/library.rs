@@ -413,7 +413,7 @@ mod tests {
     use super::*;
 
     fn temp_library() -> Library {
-        let dir = std::env::temp_dir().join(format!("lyrminal-lib-{}", fnv(&format!("{:?}", SystemTime::now()))));
+        let dir = std::env::temp_dir().join(format!("rhylo-lib-{}", fnv(&format!("{:?}", SystemTime::now()))));
         Library::new(dir)
     }
 

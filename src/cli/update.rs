@@ -31,7 +31,7 @@ async fn pick(client: &reqwest::Client, args: &UpdateArgs) -> Result<Option<Rele
     }
     match update::fetch(client, Some(&tag)).await? {
         Some(r) if r.version == CURRENT && !args.force => {
-            println!("Lyrminal v{CURRENT} is already installed");
+            println!("Rhylo v{CURRENT} is already installed");
             Ok(None)
         }
         Some(r) => Ok(Some(r)),
@@ -40,7 +40,7 @@ async fn pick(client: &reqwest::Client, args: &UpdateArgs) -> Result<Option<Rele
 }
 
 async fn build(client: &reqwest::Client, release: &Release) -> Result<std::path::PathBuf, String> {
-    eprintln!("Downloading and building Lyrminal v{} from source, this can take a few minutes", release.version);
+    eprintln!("Downloading and building Rhylo v{} from source, this can take a few minutes", release.version);
     update::build_from_source(client, release, |_, _| {}).await
 }
 
@@ -51,11 +51,11 @@ async fn check_only() -> i32 {
             1
         }
         Ok(None) => {
-            println!("Lyrminal v{CURRENT} is up to date");
+            println!("Rhylo v{CURRENT} is up to date");
             0
         }
         Err(e) => {
-            eprintln!("lyrminal: could not check for updates: {e}");
+            eprintln!("rhylo: could not check for updates: {e}");
             2
         }
     }
@@ -76,7 +76,7 @@ fn ask(release: &Release, yes: bool) -> bool {
     if super::stdin_piped() {
         super::fail("pass -y to install without being asked");
     }
-    super::confirm(&format!("Install Lyrminal v{}?", release.version))
+    super::confirm(&format!("Install Rhylo v{}?", release.version))
 }
 
 async fn install_binary(client: &reqwest::Client, release: &Release) -> Result<std::path::PathBuf, String> {
@@ -95,11 +95,11 @@ async fn install_binary(client: &reqwest::Client, release: &Release) -> Result<s
 
 fn describe(release: &Release) {
     if update::is_newer(&release.version, CURRENT) {
-        println!("Lyrminal v{} is out (you have v{CURRENT})", release.version);
+        println!("Rhylo v{} is out (you have v{CURRENT})", release.version);
     } else if release.version == CURRENT {
-        println!("Lyrminal v{CURRENT} again");
+        println!("Rhylo v{CURRENT} again");
     } else {
-        println!("Lyrminal v{} (you have v{CURRENT})", release.version);
+        println!("Rhylo v{} (you have v{CURRENT})", release.version);
     }
     if !release.summary.is_empty() {
         println!("{}", release.summary);
@@ -120,7 +120,7 @@ pub async fn run(args: UpdateArgs) -> i32 {
         Ok(None) if args.version.is_some() => return 0,
         Ok(None) if args.force => super::fail("there is no release yet"),
         Ok(None) => {
-            println!("Lyrminal v{CURRENT} is up to date");
+            println!("Rhylo v{CURRENT} is up to date");
             return 0;
         }
         Err(e) => super::fail(format!("could not check for updates: {e}")),
@@ -128,7 +128,7 @@ pub async fn run(args: UpdateArgs) -> i32 {
     describe(&release);
     let from_source = args.from_source || release.asset.is_none();
     if !args.from_source && from_source {
-        eprintln!("lyrminal: there is no prebuilt binary for this system, so it will be built from source");
+        eprintln!("rhylo: there is no prebuilt binary for this system, so it will be built from source");
     }
     if from_source && !update::has_cargo() {
         super::fail("building needs cargo, install Rust from https://rustup.rs");
@@ -140,8 +140,8 @@ pub async fn run(args: UpdateArgs) -> i32 {
     let installed = if from_source { build(&client, &release).await } else { install_binary(&client, &release).await };
     match installed {
         Ok(path) => {
-            println!("Installed Lyrminal v{} at {}", release.version, path.display());
-            println!("A running Lyrminal keeps the old version until you restart it");
+            println!("Installed Rhylo v{} at {}", release.version, path.display());
+            println!("A running Rhylo keeps the old version until you restart it");
             0
         }
         Err(e) => super::fail(format!("the update failed: {e}")),

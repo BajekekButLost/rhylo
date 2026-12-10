@@ -28,6 +28,7 @@ pub enum Action {
     Next,
     Previous,
     SeekToCursor,
+    Fullscreen,
 }
 
 pub struct Binding {
@@ -61,7 +62,7 @@ pub const HELP: &[BindingGroup] = &[
     BindingGroup {
         title: "View",
         bindings: &[
-            Binding { keys: "v", desc: "Switch style (Spring / Bloom)" },
+            Binding { keys: "v", desc: "Switch style (Rise / Flow)" },
             Binding { keys: RENDERER_KEY, desc: "Switch renderer (cell / pixel)" },
             Binding { keys: "t", desc: "Toggle translation" },
             Binding { keys: "r", desc: "Toggle romanization" },
@@ -100,6 +101,32 @@ pub const HELP: &[BindingGroup] = &[
 ];
 
 pub fn map(key: KeyEvent) -> Option<Action> {
+    if crate::front::desktop() {
+        return desktop(key);
+    }
+    terminal(key)
+}
+
+fn desktop(key: KeyEvent) -> Option<Action> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Char(_) if ctrl => None,
+        KeyCode::Esc
+        | KeyCode::Char('?')
+        | KeyCode::F(1)
+        | KeyCode::Char('j' | 'k' | 'g' | 'G')
+        | KeyCode::Up
+        | KeyCode::Down
+        | KeyCode::PageUp
+        | KeyCode::PageDown
+        | KeyCode::Home
+        | KeyCode::End
+        | KeyCode::Enter => None,
+        _ => terminal(key),
+    }
+}
+
+fn terminal(key: KeyEvent) -> Option<Action> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     Some(match key.code {
         KeyCode::Char('c') if ctrl => Action::Quit,
@@ -112,7 +139,7 @@ pub fn map(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('R') | KeyCode::F(5) => Action::Refetch,
         KeyCode::Char('U') => Action::Updates,
         KeyCode::Char('v') => Action::ToggleStyle,
-        KeyCode::Char('m') => Action::ToggleRenderer,
+        KeyCode::Char('m') if !crate::front::desktop() => Action::ToggleRenderer,
         KeyCode::Char('t') => Action::ToggleTranslation,
         KeyCode::Char('r') => Action::ToggleRomanization,
         KeyCode::Char('b') => Action::ToggleBackgroundVocals,

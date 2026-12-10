@@ -169,10 +169,8 @@ pub async fn load_artwork(client: &reqwest::Client, url: &str) -> Result<Artwork
     };
     let (image, palette) = tokio::task::spawn_blocking(move || -> Result<(RgbaImage, Palette)> {
         let img = image::load_from_memory(&bytes)?;
-        let mut img = img.resize(512, 512, FilterType::Triangle).to_rgba8();
+        let img = img.resize(512, 512, FilterType::Triangle).to_rgba8();
         let palette = extract_palette(&img);
-        let radius = img.width().min(img.height()) as f32 * COVER_RADIUS;
-        round_corners(&mut img, radius);
         Ok((img, palette))
     })
     .await??;
@@ -184,6 +182,13 @@ pub async fn load_artwork(client: &reqwest::Client, url: &str) -> Result<Artwork
 }
 
 const COVER_RADIUS: f32 = 0.08;
+
+pub fn rounded_cover(img: &RgbaImage) -> RgbaImage {
+    let mut img = img.clone();
+    let radius = img.width().min(img.height()) as f32 * COVER_RADIUS;
+    round_corners(&mut img, radius);
+    img
+}
 
 pub fn round_corners(img: &mut RgbaImage, radius: f32) {
     let (w, h) = (img.width() as f32, img.height() as f32);

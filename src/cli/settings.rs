@@ -140,7 +140,7 @@ fn list(args: ListArgs) -> i32 {
 pub fn find(key: &str) -> Setting {
     let s = setting_keys::find(key).unwrap_or_else(|e| super::fail(e));
     if s.is_provider() {
-        super::fail(format!("{} is a provider setting, use lyrminal providers", s.key()));
+        super::fail(format!("{} is a provider setting, use rhylo providers", s.key()));
     }
     s
 }
@@ -261,8 +261,8 @@ fn edit() -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("lyrminal: {e:#}");
-            eprintln!("Run lyrminal settings edit again to fix it.");
+            eprintln!("rhylo: {e:#}");
+            eprintln!("Run rhylo settings edit again to fix it.");
             1
         }
     }

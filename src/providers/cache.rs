@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn roundtrips_and_negative_caches() {
-        let dir = std::env::temp_dir().join(format!("lyrminal-test-{}", fnv(&format!("{:?}", SystemTime::now()))));
+        let dir = std::env::temp_dir().join(format!("rhylo-test-{}", fnv(&format!("{:?}", SystemTime::now()))));
         let cache = Cache::new(dir.clone(), 1, true);
         assert!(cache.get_lookup("p", "k").is_none());
         cache.put_lookup("p", "k", &None);

@@ -22,6 +22,102 @@ pub struct Config {
     pub cache: CacheConfig,
     pub updates: UpdatesConfig,
     pub general: GeneralConfig,
+    pub desktop: DesktopConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Scenery {
+    #[serde(alias = "flow")]
+    Drift,
+    Still,
+    Solid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowLayout {
+    Auto,
+    Side,
+    Stacked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SongSide {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToastPosition {
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl ToastPosition {
+    pub const ALL: [ToastPosition; 6] = [Self::Top, Self::Bottom, Self::TopLeft, Self::TopRight, Self::BottomLeft, Self::BottomRight];
+
+    pub fn top(self) -> bool {
+        matches!(self, Self::Top | Self::TopLeft | Self::TopRight)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DesktopConfig {
+    pub scenery: Scenery,
+    pub scenery_motion: f32,
+    pub scenery_vibrance: f32,
+    pub scenery_dim: f32,
+    pub glass_blur: f32,
+    pub window_opacity: f32,
+    pub animation_speed: f32,
+    pub text_size: f32,
+    pub font_family: String,
+    pub ui_font_family: String,
+    pub font_weight: u16,
+    pub depth_blur: bool,
+    pub layout: WindowLayout,
+    pub song_side: SongSide,
+    pub toast_position: ToastPosition,
+    pub start_fullscreen: bool,
+    pub hide_cursor: bool,
+    pub max_fps: u32,
+    pub status_style: bool,
+    pub status_vocals: bool,
+}
+
+impl Default for DesktopConfig {
+    fn default() -> Self {
+        Self {
+            scenery: Scenery::Drift,
+            scenery_motion: 1.0,
+            scenery_vibrance: 0.7,
+            scenery_dim: 0.42,
+            glass_blur: 0.6,
+            window_opacity: 1.0,
+            animation_speed: 1.0,
+            text_size: 40.0,
+            font_family: String::new(),
+            ui_font_family: String::new(),
+            font_weight: 700,
+            depth_blur: true,
+            layout: WindowLayout::Auto,
+            song_side: SongSide::Left,
+            toast_position: ToastPosition::Bottom,
+            start_fullscreen: false,
+            hide_cursor: true,
+            max_fps: 0,
+            status_style: false,
+            status_vocals: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,8 +387,10 @@ pub enum Renderer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum VisualStyle {
-    Spring,
-    Bloom,
+    #[serde(alias = "spring")]
+    Rise,
+    #[serde(alias = "bloom")]
+    Flow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +440,7 @@ pub struct AppearanceConfig {
     pub glow: bool,
     pub emphasis: bool,
     pub syllable_spacing: SyllableSpacing,
+    pub flow_merge_words: bool,
     pub mouse: bool,
 }
 
@@ -349,7 +448,7 @@ impl Default for AppearanceConfig {
     fn default() -> Self {
         Self {
             renderer: Renderer::Pixel,
-            style: VisualStyle::Spring,
+            style: VisualStyle::Rise,
             album_theming: true,
             background: Background::Gradient,
             album_art: true,
@@ -369,6 +468,7 @@ impl Default for AppearanceConfig {
             glow: false,
             emphasis: true,
             syllable_spacing: SyllableSpacing::Joined,
+            flow_merge_words: false,
             mouse: true,
         }
     }
@@ -384,6 +484,7 @@ pub struct LyricsConfig {
     pub interludes: bool,
     pub interlude_threshold_secs: f64,
     pub reserve_interlude_space: bool,
+    pub interludes_over_background: bool,
     pub join_split_words: bool,
     pub resume_follow_secs: f64,
 }
@@ -398,6 +499,7 @@ impl Default for LyricsConfig {
             interludes: true,
             interlude_threshold_secs: 3.0,
             reserve_interlude_space: false,
+            interludes_over_background: false,
             join_split_words: false,
             resume_follow_secs: 5.0,
         }
@@ -461,16 +563,16 @@ impl Default for CacheConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
     SpicyLyrics,
-    Lyrminal,
+    Rhylo,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 2] = [Preset::SpicyLyrics, Preset::Lyrminal];
+    pub const ALL: [Preset; 2] = [Preset::SpicyLyrics, Preset::Rhylo];
 
     pub fn label(self) -> &'static str {
         match self {
             Preset::SpicyLyrics => "Spicy Lyrics",
-            Preset::Lyrminal => "Lyrminal",
+            Preset::Rhylo => "Rhylo",
         }
     }
 
@@ -573,8 +675,8 @@ pub fn socket_path() -> PathBuf {
         return path.clone();
     }
     match (base_dir(), dirs::runtime_dir()) {
-        (None, Some(run)) => run.join("lyrminal.sock"),
-        _ => state_dir().join("lyrminal.sock"),
+        (None, Some(run)) => run.join("rhylo.sock"),
+        _ => state_dir().join("rhylo.sock"),
     }
 }
 
@@ -596,11 +698,29 @@ pub fn relaunch_args() -> Vec<std::ffi::OsString> {
 }
 
 fn user_dir(base_rel: &str, system: Option<PathBuf>) -> PathBuf {
-    match base_dir() {
+    match base_dir().map(Path::to_path_buf).or_else(test_base_dir) {
         Some(base) => base.join(base_rel),
         None => system.unwrap_or_else(|| PathBuf::from(".")),
     }
-    .join("lyrminal")
+    .join("rhylo")
+}
+
+#[cfg(test)]
+fn test_base_dir() -> Option<PathBuf> {
+    Some(std::env::temp_dir().join(format!("rhylo-tests-{}", std::process::id())))
+}
+
+#[cfg(not(test))]
+fn test_base_dir() -> Option<PathBuf> {
+    None
+}
+
+pub fn uses_default_paths() -> bool {
+    test_base_dir().is_none()
+        && BASE_DIR.get().is_none()
+        && CONFIG_FILE.get().is_none()
+        && STATE_FILE.get().is_none()
+        && LIBRARY_DIR.get().is_none()
 }
 
 pub fn config_dir() -> PathBuf {
@@ -638,7 +758,7 @@ pub fn create_temp_base_dir() -> Result<PathBuf> {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
         h.write_u32(std::process::id());
-        let dir = root.join(format!("lyrminal-{:012x}", h.finish() & 0xffff_ffff_ffff));
+        let dir = root.join(format!("rhylo-{:012x}", h.finish() & 0xffff_ffff_ffff));
         match fs::create_dir(&dir) {
             Ok(()) => return prepare_base_dir(&dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -706,19 +826,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_match_the_lyrminal_preset() {
-        assert_eq!(Preset::detect(&Config::default(), true), Some(Preset::Lyrminal));
+    fn defaults_match_the_rhylo_preset() {
+        assert_eq!(Preset::detect(&Config::default(), true), Some(Preset::Rhylo));
     }
 
     #[test]
     fn creates_missing_and_temporary_base_directories() {
-        let root = std::env::temp_dir().join(format!("lyrminal-base-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rhylo-base-test-{}", std::process::id()));
         let nested = root.join("a/b");
         let made = prepare_base_dir(&nested).unwrap();
         assert!(made.is_dir() && made.is_absolute());
         let temp = create_temp_base_dir().unwrap();
         assert!(temp.is_dir());
-        assert!(temp.file_name().unwrap().to_string_lossy().starts_with("lyrminal-"));
+        assert!(temp.file_name().unwrap().to_string_lossy().starts_with("rhylo-"));
         let other = create_temp_base_dir().unwrap();
         assert_ne!(temp, other);
         let _ = fs::remove_dir_all(&root);
@@ -731,7 +851,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.appearance.renderer = Renderer::Cell;
         assert_eq!(Preset::detect(&cfg, true), None);
-        assert_eq!(Preset::detect(&cfg, false), Some(Preset::Lyrminal));
+        assert_eq!(Preset::detect(&cfg, false), Some(Preset::Rhylo));
     }
 
     #[test]
@@ -782,9 +902,9 @@ mod tests {
         assert!(cfg.appearance.glow);
         assert_eq!(cfg.providers.spicy_lyrics.api_key, "sl_sk_kept");
         assert_eq!(cfg.sync.offset_ms, 120);
-        cfg.appearance.style = VisualStyle::Bloom;
+        cfg.appearance.style = VisualStyle::Flow;
         assert_eq!(Preset::detect(&cfg, true), None);
-        Preset::Lyrminal.apply(&mut cfg);
-        assert_eq!(Preset::detect(&cfg, true), Some(Preset::Lyrminal));
+        Preset::Rhylo.apply(&mut cfg);
+        assert_eq!(Preset::detect(&cfg, true), Some(Preset::Rhylo));
     }
 }

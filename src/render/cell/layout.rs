@@ -293,18 +293,16 @@ pub fn text_rows(text: &str, width: u16, kind: RowKind, align: Align, link: Opti
     rows_from(wrap(plain_tokens(text), width), kind, align, link)
 }
 
-pub fn credit_rows(credits: &Credits, width: u16, align: Align, header: bool) -> Vec<Row> {
-    let mut rows = Vec::new();
-    if !credits.songwriters.is_empty() {
-        rows.extend(text_rows(
-            &format!("Written by {}", credits.songwriters.join(", ")),
-            width,
-            RowKind::Credit { emphasis: false },
-            align,
-            None,
-        ));
-    }
+pub struct CreditParts {
+    pub written: Option<String>,
+    pub provided: Option<(String, Option<String>)>,
+    pub segments: Vec<(String, Option<String>)>,
+}
+
+pub fn credit_parts(credits: &Credits, header: bool) -> CreditParts {
+    let written = (!credits.songwriters.is_empty()).then(|| format!("Written by {}", credits.songwriters.join(", ")));
     let mut segments: Vec<(String, Option<String>)> = Vec::new();
+    let mut provided = None;
     if let Some(credit) = &credits.provider_credit {
         segments.push((credit.clone(), credits.provider_url.clone()));
     } else if !(header && provider_in_header(credits)) {
@@ -312,15 +310,7 @@ pub fn credit_rows(credits: &Credits, width: u16, align: Align, header: bool) ->
         if let Some(src) = &credits.source {
             short.push_str(&format!(" · {src}"));
         }
-        let long = format!("Lyrics provided by {short}");
-        let provided = if UnicodeWidthStr::width(long.as_str()) <= width as usize { long } else { short };
-        rows.extend(text_rows(
-            &provided,
-            width,
-            RowKind::Credit { emphasis: true },
-            align,
-            credits.provider_url.clone(),
-        ));
+        provided = Some((short, credits.provider_url.clone()));
     }
     segments.extend(
         credits
@@ -328,6 +318,28 @@ pub fn credit_rows(credits: &Credits, width: u16, align: Align, header: bool) ->
             .iter()
             .map(|c| (format!("{} {}", c.role, c.name), c.url.clone())),
     );
+    CreditParts {
+        written,
+        provided,
+        segments,
+    }
+}
+
+pub fn credit_rows(credits: &Credits, width: u16, align: Align, header: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let CreditParts {
+        written,
+        provided,
+        segments,
+    } = credit_parts(credits, header);
+    if let Some(written) = written {
+        rows.extend(text_rows(&written, width, RowKind::Credit { emphasis: false }, align, None));
+    }
+    if let Some((short, url)) = provided {
+        let long = format!("Lyrics provided by {short}");
+        let provided = if UnicodeWidthStr::width(long.as_str()) <= width as usize { long } else { short };
+        rows.extend(text_rows(&provided, width, RowKind::Credit { emphasis: true }, align, url));
+    }
     if segments.is_empty() {
         return rows;
     }
@@ -572,6 +584,7 @@ mod tests {
                 extend_lines: false,
                 join_split_words: false,
                 fix_background: false,
+                background_interludes: true,
             },
         );
         let l = build(

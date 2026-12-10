@@ -1,0 +1,68 @@
+pub const FAMILY: &str = "lucide";
+
+pub const FONT: &[u8] = include_bytes!("../../assets/fonts/lucide/lucide.ttf");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Icon(pub char);
+
+impl Icon {
+    pub const PLAY: Icon = Icon('\u{e13c}');
+    pub const PAUSE: Icon = Icon('\u{e12e}');
+    pub const SKIP_BACK: Icon = Icon('\u{e15f}');
+    pub const SKIP_FORWARD: Icon = Icon('\u{e160}');
+    pub const SETTINGS: Icon = Icon('\u{e154}');
+    pub const LIBRARY: Icon = Icon('\u{e54e}');
+    pub const SYNCS: Icon = Icon('\u{e55a}');
+    pub const CLOSE: Icon = Icon('\u{e1b2}');
+    pub const CHECK: Icon = Icon('\u{e06c}');
+    pub const CHEVRON_RIGHT: Icon = Icon('\u{e06f}');
+    pub const CHEVRON_LEFT: Icon = Icon('\u{e06e}');
+    pub const PLUS: Icon = Icon('\u{e13d}');
+    pub const MUSIC: Icon = Icon('\u{e122}');
+    pub const VOCALS: Icon = Icon('\u{e349}');
+    pub const PALETTE: Icon = Icon('\u{e1dd}');
+    pub const SPARKLES: Icon = Icon('\u{e412}');
+    pub const WINDOW: Icon = Icon('\u{e426}');
+    pub const SCROLL: Icon = Icon('\u{e45f}');
+    pub const TIMER: Icon = Icon('\u{e1e0}');
+    pub const CONTROLS: Icon = Icon('\u{e0df}');
+    pub const DATABASE: Icon = Icon('\u{e0ad}');
+    pub const UPDATE: Icon = Icon('\u{e4e5}');
+    pub const INFO: Icon = Icon('\u{e0f9}');
+    pub const LAYERS: Icon = Icon('\u{e52a}');
+    pub const LOCK: Icon = Icon('\u{e10b}');
+    pub const PLAYER: Icon = Icon('\u{e0f1}');
+    pub const CHEVRON_UP: Icon = Icon('\u{e070}');
+    pub const CHEVRON_DOWN: Icon = Icon('\u{e06d}');
+    pub const TRASH: Icon = Icon('\u{e18d}');
+    pub const RESET: Icon = Icon('\u{e148}');
+    pub const TRANSLATION: Icon = Icon('\u{e0fe}');
+    pub const ROMANIZATION: Icon = Icon('\u{e3d9}');
+    pub const MAXIMIZE: Icon = Icon('\u{e112}');
+    pub const MINIMIZE: Icon = Icon('\u{e11a}');
+    pub const STOP: Icon = Icon('\u{e167}');
+    pub const RADAR: Icon = Icon('\u{e497}');
+    pub const DOCK_LEFT: Icon = Icon('\u{e21c}');
+    pub const UNDOCK: Icon = Icon('\u{e21d}');
+
+    pub fn section(title: &str) -> Icon {
+        match title {
+            "Providers" => Icon::LAYERS,
+            "Player" => Icon::PLAYER,
+            "Appearance" => Icon::PALETTE,
+            "Scenery" => Icon::SPARKLES,
+            "Window" => Icon::WINDOW,
+            "Scrolling" => Icon::SCROLL,
+            "Lyrics" => Icon::VOCALS,
+            "Sync" => Icon::TIMER,
+            "Controls" => Icon::CONTROLS,
+            "Cache" => Icon::DATABASE,
+            "Updates" => Icon::UPDATE,
+            _ => Icon::INFO,
+        }
+    }
+
+    pub fn text(self) -> String {
+        self.0.to_string()
+    }
+}

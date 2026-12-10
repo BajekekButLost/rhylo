@@ -3,14 +3,15 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, ClickSeek, Config, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEY_ENV, ScrollAnimation,
-    SyllableSpacing, VisualStyle,
+    Alignment, Background, ClickSeek, Config, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEY_ENV, Scenery, ScrollAnimation,
+    SongSide, SyllableSpacing, ToastPosition, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
+use crate::ui::textedit::{Edit, TextEdit};
 
-pub const PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: real fonts with depth blur in the pixel renderer, an album-coloured gradient, syllables that grow on their own and a page that glides as one. Lyrminal is the default look.";
-pub const CELL_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics brings the Spicy Lyrics look to text: an album-coloured gradient, glowing words and a page that glides as one. Lyrminal is the default look.";
+pub const PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: real fonts with depth blur in the pixel renderer, an album-coloured gradient, syllables that grow on their own and a page that glides as one. Rhylo is the default look.";
+pub const CELL_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics brings the Spicy Lyrics look to text: an album-coloured gradient, glowing words and a page that glides as one. Rhylo is the default look.";
 
 const PIXEL_ONLY: [&str; 7] = [
     "Renderer",
@@ -33,7 +34,7 @@ pub enum SettingsAction {
 
 pub const UPDATES_SECTION: &str = "Updates";
 pub const PRESET_KEY: &str = "appearance.preset";
-pub const UPDATE_LABEL: &str = "Lyrminal update";
+pub const UPDATE_LABEL: &str = "Rhylo update";
 
 pub enum Kind {
     Toggle {
@@ -121,7 +122,11 @@ pub fn default_library_item() -> Item {
     setting(
         "providers.localLibrary.defaultDir",
         DEFAULT_LIBRARY_LABEL,
-        "The folder where you keep your sync files. Importing from a file starts there, so you only type the file name. Enter to edit, Tab completes folders, Ctrl-U clears.",
+        if crate::front::desktop() {
+            "The folder where you keep your sync files. Importing from a file starts there, so you only type the file name."
+        } else {
+            "The folder where you keep your sync files. Importing from a file starts there, so you only type the file name. Enter to edit, Tab completes folders, Ctrl-U clears."
+        },
         Kind::Text {
             get: |c| c.providers.local_library.default_dir.clone(),
             set: |c, v| {
@@ -141,7 +146,11 @@ pub fn provider_page(id: &str) -> Vec<Item> {
             setting(
                 "providers.localLibrary.enabled",
                 "Enabled",
-                "Use lyrics you added yourself. Press L to open the library and import a file, a URL or the clipboard for the playing track.",
+                if crate::front::desktop() {
+                    "Use lyrics you added yourself. The Library button imports a file, a URL or the clipboard for the playing track."
+                } else {
+                    "Use lyrics you added yourself. Press L to open the library and import a file, a URL or the clipboard for the playing track."
+                },
                 Kind::Toggle {
                     get: |c| c.providers.is_enabled(crate::providers::local::ID),
                     set: |c, v| c.providers.set_enabled(crate::providers::local::ID, v),
@@ -198,7 +207,7 @@ pub fn provider_page(id: &str) -> Vec<Item> {
             setting(
                 "providers.spicyLyrics.useOwnKey",
                 "Use your own key",
-                "Off: Spicy Lyrics works out of the box with Lyrminal's built-in key, shared by everyone. On: uses the API key below, with a rate limit of its own. Entering a key turns this on.",
+                "Off: Spicy Lyrics works out of the box with Rhylo's built-in key, shared by everyone. On: uses the API key below, with a rate limit of its own. Entering a key turns this on.",
                 Kind::Toggle {
                     get: |c| c.providers.spicy_lyrics.use_own_key,
                     set: |c, v| c.providers.spicy_lyrics.use_own_key = v,
@@ -229,7 +238,7 @@ pub fn provider_page(id: &str) -> Vec<Item> {
                 "Auto-match",
                 "When the player gives no Spotify id, the worst search match Spicy Lyrics may pick on its own. A different version of a song has different timings, so exact is safest.",
                 Kind::Choice {
-                    options: &["exact", "likely", "version", "other artist", "related"],
+                    options: &["Exact", "Likely", "Version", "Other artist", "Related"],
                     get: |c| MatchTier::ALL.iter().position(|t| *t == c.providers.spicy_lyrics.min_tier).unwrap_or(0),
                     set: |c, i| c.providers.spicy_lyrics.min_tier = MatchTier::ALL[i.min(4)],
                 },
@@ -367,8 +376,330 @@ pub fn provider_page(id: &str) -> Vec<Item> {
     }
 }
 
+const TERMINAL_ONLY: [&str; 12] = [
+    "Preset",
+    "Renderer",
+    "Background",
+    "Line gap",
+    "Depth dimming",
+    "Frame rate",
+    "Pixel frame rate",
+    "Pixel font",
+    "Pixel font weight",
+    "Pixel font size",
+    "Syllable spacing",
+    "Mouse",
+];
+
+fn desktop_sections() -> Vec<Section> {
+    vec![
+        Section {
+            title: "Scenery",
+            items: vec![
+                setting(
+                    "desktop.scenery",
+                    "Background",
+                    "Drift lets the album's colours float slowly behind the lyrics. Still is a calm gradient of the same colours. Solid uses one colour.",
+                    Kind::Choice {
+                        options: &["Drift", "Still", "Solid"],
+                        get: |c| match c.desktop.scenery {
+                            Scenery::Drift => 0,
+                            Scenery::Still => 1,
+                            Scenery::Solid => 2,
+                        },
+                        set: |c, i| {
+                            c.desktop.scenery = match i {
+                                0 => Scenery::Drift,
+                                1 => Scenery::Still,
+                                _ => Scenery::Solid,
+                            }
+                        },
+                    },
+                ),
+                setting(
+                    "desktop.sceneryMotion",
+                    "Motion",
+                    "How fast the colours move in Drift. 0 holds them still. The drift rests while the music is paused.",
+                    Kind::Number {
+                        min: 0.0,
+                        max: 3.0,
+                        step: 0.1,
+                        decimals: 1,
+                        unit: "×",
+                        get: |c| c.desktop.scenery_motion as f64,
+                        set: |c, v| c.desktop.scenery_motion = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.sceneryVibrance",
+                    "Vibrance",
+                    "How saturated the album colours are. 0 turns them grey.",
+                    Kind::Number {
+                        min: 0.0,
+                        max: 1.0,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "",
+                        get: |c| c.desktop.scenery_vibrance as f64,
+                        set: |c, v| c.desktop.scenery_vibrance = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.sceneryDim",
+                    "Dim",
+                    "Darkens the background so the lyrics stand out.",
+                    Kind::Number {
+                        min: 0.0,
+                        max: 0.9,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "",
+                        get: |c| c.desktop.scenery_dim as f64,
+                        set: |c, v| c.desktop.scenery_dim = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.glassBlur",
+                    "Glass blur",
+                    "How strongly the frosted panels (settings, dialogs, the tour) blur what is behind them.",
+                    Kind::Number {
+                        min: 0.0,
+                        max: 1.0,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "",
+                        get: |c| c.desktop.glass_blur as f64,
+                        set: |c, v| c.desktop.glass_blur = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.windowOpacity",
+                    "Window opacity",
+                    "Below 1 the window turns see-through, and compositors such as Hyprland blur whatever is behind it.",
+                    Kind::Number {
+                        min: 0.2,
+                        max: 1.0,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "",
+                        get: |c| c.desktop.window_opacity as f64,
+                        set: |c, v| c.desktop.window_opacity = v as f32,
+                    },
+                ),
+            ],
+        },
+        Section {
+            title: "Window",
+            items: vec![
+                setting(
+                    "desktop.layout",
+                    "Layout",
+                    "Auto puts the song beside the lyrics in windows wider than 1080 pixels and above them in narrower ones. Side by side and stacked keep one layout.",
+                    Kind::Choice {
+                        options: &["Auto", "Side by side", "Stacked"],
+                        get: |c| match c.desktop.layout {
+                            WindowLayout::Auto => 0,
+                            WindowLayout::Side => 1,
+                            WindowLayout::Stacked => 2,
+                        },
+                        set: |c, i| {
+                            c.desktop.layout = match i {
+                                1 => WindowLayout::Side,
+                                2 => WindowLayout::Stacked,
+                                _ => WindowLayout::Auto,
+                            }
+                        },
+                    },
+                ),
+                setting(
+                    "desktop.songSide",
+                    "Song side",
+                    "Which half of the window holds the cover and song details when they sit beside the lyrics.",
+                    Kind::Choice {
+                        options: &["Left", "Right"],
+                        get: |c| (c.desktop.song_side == SongSide::Right) as usize,
+                        set: |c, i| c.desktop.song_side = if i == 1 { SongSide::Right } else { SongSide::Left },
+                    },
+                ),
+                setting(
+                    "desktop.toastPosition",
+                    "Notification position",
+                    "Where short messages such as \"Copied\" or sync changes appear. They move aside so they never cover the controls.",
+                    Kind::Choice {
+                        options: &["Top", "Bottom", "Top left", "Top right", "Bottom left", "Bottom right"],
+                        get: |c| ToastPosition::ALL.iter().position(|p| *p == c.desktop.toast_position).unwrap_or(1),
+                        set: |c, i| c.desktop.toast_position = ToastPosition::ALL[i.min(5)],
+                    },
+                ),
+                setting(
+                    "desktop.textSize",
+                    "Lyrics size",
+                    "Size of the lyrics in points. The interface follows your display scale.",
+                    Kind::Number {
+                        min: 18.0,
+                        max: 96.0,
+                        step: 1.0,
+                        decimals: 0,
+                        unit: "pt",
+                        get: |c| c.desktop.text_size as f64,
+                        set: |c, v| c.desktop.text_size = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.fontFamily",
+                    "Lyrics font",
+                    "Font family for the lyrics. Empty picks a clean sans-serif font that is installed.",
+                    Kind::Text {
+                        get: |c| c.desktop.font_family.clone(),
+                        set: |c, v| c.desktop.font_family = v.trim().to_string(),
+                        secret: false,
+                        placeholder: "Inter",
+                        folder: false,
+                    },
+                ),
+                setting(
+                    "desktop.uiFontFamily",
+                    "Interface font",
+                    "Font family for menus, dialogs, the track header and the status bar. Empty uses Poppins, which comes with Rhylo.",
+                    Kind::Text {
+                        get: |c| c.desktop.ui_font_family.clone(),
+                        set: |c, v| c.desktop.ui_font_family = v.trim().to_string(),
+                        secret: false,
+                        placeholder: "Poppins",
+                        folder: false,
+                    },
+                ),
+                setting(
+                    "desktop.fontWeight",
+                    "Lyrics font weight",
+                    "Weight of the lyrics: 100 is thin, 400 regular, 700 bold, 900 black.",
+                    Kind::Number {
+                        min: 100.0,
+                        max: 900.0,
+                        step: 100.0,
+                        decimals: 0,
+                        unit: "",
+                        get: |c| c.desktop.font_weight as f64,
+                        set: |c, v| c.desktop.font_weight = v as u16,
+                    },
+                ),
+                setting(
+                    "desktop.depthBlur",
+                    "Depth of field",
+                    "Lines further from the one being sung drift slightly out of focus.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.depth_blur,
+                        set: |c, v| c.desktop.depth_blur = v,
+                    },
+                ),
+                setting(
+                    "desktop.animationSpeed",
+                    "Animation speed",
+                    "Speed of the interface animations: menus, dialogs, hovers and the background fade. The lyrics follow Settings → Scrolling. Higher is faster.",
+                    Kind::Number {
+                        min: 0.25,
+                        max: 3.0,
+                        step: 0.05,
+                        decimals: 2,
+                        unit: "×",
+                        get: |c| c.desktop.animation_speed as f64,
+                        set: |c, v| c.desktop.animation_speed = v as f32,
+                    },
+                ),
+                setting(
+                    "desktop.startFullscreen",
+                    "Start in fullscreen",
+                    "Open the window in fullscreen. F11 switches at any time.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.start_fullscreen,
+                        set: |c, v| c.desktop.start_fullscreen = v,
+                    },
+                ),
+                setting(
+                    "desktop.hideCursor",
+                    "Hide idle pointer",
+                    "In fullscreen, hide the pointer after a few seconds without moving the mouse.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.hide_cursor,
+                        set: |c, v| c.desktop.hide_cursor = v,
+                    },
+                ),
+                setting(
+                    "desktop.statusStyle",
+                    "Style switch",
+                    "Show a Rise / Flow switch in the status bar.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.status_style,
+                        set: |c, v| c.desktop.status_style = v,
+                    },
+                ),
+                setting(
+                    "desktop.statusVocals",
+                    "Background vocals button",
+                    "Show a button in the status bar that hides or shows background vocals when the song has them.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.status_vocals,
+                        set: |c, v| c.desktop.status_vocals = v,
+                    },
+                ),
+                setting(
+                    "desktop.maxFps",
+                    "Frame rate limit",
+                    "Display follows the screen's refresh rate. A lower cap saves power on fast screens.",
+                    Kind::Choice {
+                        options: &["Display", "30 fps", "60 fps", "120 fps"],
+                        get: |c| match c.desktop.max_fps {
+                            0 => 0,
+                            1..=30 => 1,
+                            31..=60 => 2,
+                            _ => 3,
+                        },
+                        set: |c, i| c.desktop.max_fps = [0, 30, 60, 120][i.min(3)],
+                    },
+                ),
+            ],
+        },
+    ]
+}
+
 pub fn sections(cfg: &Config, pixel: bool) -> Vec<Section> {
+    sections_for(cfg, pixel, crate::front::desktop())
+}
+
+pub fn sections_for(cfg: &Config, pixel: bool, desktop: bool) -> Vec<Section> {
     let mut secs = all_sections(cfg, pixel);
+    if desktop {
+        for s in &mut secs {
+            s.items.retain(|i| !TERMINAL_ONLY.contains(&i.label.as_str()));
+            for i in &mut s.items {
+                match i.label.as_str() {
+                    "Cover art" => i.desc = "Show the album cover next to the lyrics.".into(),
+                    "Track header" => i.desc = "Cover, title, artist, album and the sync source beside or above the lyrics.".into(),
+                    "Progress bar" => i.desc = "Song position with a bar you can click and drag to seek.".into(),
+                    "Status bar" => {
+                        i.desc = "Player, display switches, offset, Syncs, Library, Settings and fullscreen along the bottom of the window. Hidden in fullscreen; F11 or a double-click leaves it.".into()
+                    }
+                    "Seek step" => i.desc = "How far the ← and → keys seek.".into(),
+                    "Global offset" => i.desc = "Shifts every song's lyrics. Positive shows lines earlier. Per-track offsets add to this.".into(),
+                    "Click to seek" => {
+                        i.desc = "Clicking the lyrics jumps the song there: to the start of the line, or to the clicked word when the sync has word timings. Needs playback controls.".into()
+                    }
+                    _ if matches!(i.kind, Kind::Provider(_)) => {
+                        i.desc = "Click to open this provider's settings. The switch turns it on or off and the arrows change its priority: lyrics come from the first provider that has them.".into()
+                    }
+                    "Album art theming" => i.desc = "Colour the background and accents from the album cover. Off uses Rhylo's own colours.".into(),
+                    "Glow" => i.desc = "Words light up with a soft glow in the album's accent colour as they are sung.".into(),
+                    "Contrast" => i.desc = "Multiplies how bright the lines that are not being sung are.".into(),
+                    "Fade sung lines" => i.desc = "Lines fade away once they are sung.".into(),
+                    "Emphasis on held words" => i.desc = "Words held for a second or more send a wave through their letters and glow.".into(),
+                    _ => {}
+                }
+            }
+        }
+        let at = secs.iter().position(|s| s.title == "Appearance").map(|i| i + 1).unwrap_or(secs.len());
+        secs.splice(at..at, desktop_sections());
+        return secs;
+    }
     if !pixel {
         for s in &mut secs {
             s.items.retain(|i| !PIXEL_ONLY.contains(&i.label.as_str()));
@@ -408,7 +739,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Follow",
                     "Auto follows whichever player is playing, preferring the list below. Fixed only follows the process named below.",
                     Kind::Choice {
-                        options: &["auto", "fixed process"],
+                        options: &["Auto", "Fixed process"],
                         get: |c| (c.player.mode == PlayerMode::Fixed) as usize,
                         set: |c, i| c.player.mode = if i == 1 { PlayerMode::Fixed } else { PlayerMode::Auto },
                     },
@@ -478,7 +809,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Renderer",
                     "Cell draws with terminal text. Pixel draws real fonts with blur, scale and glow through the kitty graphics protocol (kitty, Ghostty, WezTerm).",
                     Kind::Choice {
-                        options: &["cell", "pixel"],
+                        options: &["Cell", "Pixel"],
                         get: |c| (c.appearance.renderer == Renderer::Pixel) as usize,
                         set: |c, i| c.appearance.renderer = if i == 1 { Renderer::Pixel } else { Renderer::Cell },
                     },
@@ -486,11 +817,11 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "appearance.style",
                     "Style",
-                    "Spring: per-word gradient wipe with glow and springy emphasis. Bloom: one soft edge sweeping the line, rippling scroll and flame emphasis.",
+                    "Rise: per-word gradient wipe with glow and springy emphasis. Flow: one soft edge sweeping the line, rippling scroll and flame emphasis.",
                     Kind::Choice {
-                        options: &["spring", "bloom"],
-                        get: |c| (c.appearance.style == VisualStyle::Bloom) as usize,
-                        set: |c, i| c.appearance.style = if i == 1 { VisualStyle::Bloom } else { VisualStyle::Spring },
+                        options: &["Rise", "Flow"],
+                        get: |c| (c.appearance.style == VisualStyle::Flow) as usize,
+                        set: |c, i| c.appearance.style = if i == 1 { VisualStyle::Flow } else { VisualStyle::Rise },
                     },
                 ),
                 setting(
@@ -507,7 +838,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Background",
                     "What to paint behind the lyrics when album art theming is on. None keeps the terminal background.",
                     Kind::Choice {
-                        options: &["none", "solid", "gradient"],
+                        options: &["None", "Solid", "Gradient"],
                         get: |c| match c.appearance.background {
                             Background::None => 0,
                             Background::Solid => 1,
@@ -563,7 +894,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Alignment",
                     "Left keeps duets on opposite sides. Center centres every line.",
                     Kind::Choice {
-                        options: &["left", "center"],
+                        options: &["Left", "Center"],
                         get: |c| (c.appearance.alignment == Alignment::Center) as usize,
                         set: |c, i| c.appearance.alignment = if i == 1 { Alignment::Center } else { Alignment::Left },
                     },
@@ -621,13 +952,22 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "appearance.syllableSpacing",
                     "Syllable spacing",
-                    "Pixel renderer, Spring style. Joined keeps the syllables of a word touching as they grow and shrink. Separate scales each syllable on its own, like Spicy Lyrics, so small gaps open inside words.",
+                    "Pixel renderer, Rise style. Joined keeps the syllables of a word touching as they grow and shrink. Separate scales each syllable on its own, like Spicy Lyrics, so small gaps open inside words.",
                     Kind::Choice {
-                        options: &["joined", "separate"],
+                        options: &["Joined", "Separate"],
                         get: |c| (c.appearance.syllable_spacing == SyllableSpacing::Separate) as usize,
                         set: |c, i| {
                             c.appearance.syllable_spacing = if i == 1 { SyllableSpacing::Separate } else { SyllableSpacing::Joined }
                         },
+                    },
+                ),
+                setting(
+                    "appearance.flowMergeWords",
+                    "Merge split words in Flow",
+                    "Flow style. Off sweeps and lifts each syllable of a split word on its own timing. On treats the whole word as one piece.",
+                    Kind::Toggle {
+                        get: |c| c.appearance.flow_merge_words,
+                        set: |c, v| c.appearance.flow_merge_words = v,
                     },
                 ),
                 setting(
@@ -722,7 +1062,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Animation",
                     "Staggered: each line follows the one above it with a short delay, rippling down the screen. Smooth: the whole page glides as one.",
                     Kind::Choice {
-                        options: &["staggered", "smooth"],
+                        options: &["Staggered", "Smooth"],
                         get: |c| (c.scroll.animation == ScrollAnimation::Smooth) as usize,
                         set: |c, i| {
                             c.scroll.animation = if i == 1 { ScrollAnimation::Smooth } else { ScrollAnimation::Staggered }
@@ -762,7 +1102,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Click to seek",
                     "Clicking the lyrics jumps the song there: to the start of the line, or to the clicked word when the sync has word timings. Needs playback controls and mouse input.",
                     Kind::Choice {
-                        options: &["off", "lines", "words"],
+                        options: &["Off", "Lines", "Words"],
                         get: |c| match c.scroll.click_seek {
                             ClickSeek::Off => 0,
                             ClickSeek::Lines => 1,
@@ -883,6 +1223,15 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "lyrics.interludesOverBackground",
+                    "Interludes over background vocals",
+                    "Show the interlude dots even while background vocals are being sung. Off waits for the background vocals to finish.",
+                    Kind::Toggle {
+                        get: |c| c.lyrics.interludes_over_background,
+                        set: |c, v| c.lyrics.interludes_over_background = v,
+                    },
+                ),
+                setting(
                     "lyrics.joinSplitWords",
                     "Join split words",
                     "Merge syllables of one word into a single unit for a smoother wipe.",
@@ -941,7 +1290,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "controls.enabled",
                     "Playback controls",
-                    "Let Lyrminal play, pause, seek and skip through the system media interface. Off keeps it read-only.",
+                    "Let Rhylo play, pause, seek and skip through the system media interface. Off keeps it read-only.",
                     Kind::Toggle {
                         get: |c| c.controls.enabled,
                         set: |c, v| c.controls.enabled = v,
@@ -1022,7 +1371,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "updates.check",
                     "Check for updates",
-                    "Look for a new release on GitHub when Lyrminal starts and every 12 hours while it runs. Nothing is downloaded unless you install it or turn on automatic installs.",
+                    "Look for a new release on GitHub when Rhylo starts and every 12 hours while it runs. Nothing is downloaded unless you install it or turn on automatic installs.",
                     Kind::Toggle {
                         get: |c| c.updates.check,
                         set: |c, v| c.updates.check = v,
@@ -1031,7 +1380,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "updates.autoInstall",
                     "Install updates automatically",
-                    "Download and install a new release as soon as it is found. It takes over the next time Lyrminal starts, or right away if you restart from here.",
+                    "Download and install a new release as soon as it is found. It takes over the next time Rhylo starts, or right away if you restart from here.",
                     Kind::Toggle {
                         get: |c| c.updates.auto_install,
                         set: |c, v| c.updates.auto_install = v,
@@ -1043,13 +1392,13 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
             title: "About",
             items: vec![
                 item(
-                    &format!("Lyrminal v{}", env!("CARGO_PKG_VERSION")),
-                    "A terminal lyrics viewer.",
+                    &format!("Rhylo v{}", env!("CARGO_PKG_VERSION")),
+                    "Synced lyrics for whatever is playing, in a window (rhylo) or in the terminal (rhylo tui).",
                     Kind::Info,
                 ),
                 item(
                     "Unofficial",
-                    "Lyrminal is an unofficial app. It is not made, endorsed or supported by Spicy Lyrics, lrc.red, Better Lyrics (Unison), lrcmux or LRCLIB; it uses their public APIs.",
+                    "Rhylo is an unofficial app. It is not made, endorsed or supported by Spicy Lyrics, lrc.red, Better Lyrics (Unison), lrcmux or LRCLIB; it uses their public APIs.",
                     Kind::Info,
                 ),
                 item(
@@ -1061,7 +1410,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "general.liveReload",
                     "Live reload config",
-                    "Apply changes to the config file as soon as it is saved, for example from an editor. Off: edits are only read when Lyrminal starts or a lyrminal settings command tells it to reload.",
+                    "Apply changes to the config file as soon as it is saved, for example from an editor. Off: edits are only read when Rhylo starts or a rhylo settings command tells it to reload.",
                     Kind::Toggle {
                         get: |c| c.general.live_reload,
                         set: |c, v| c.general.live_reload = v,
@@ -1085,7 +1434,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
 pub fn keyed_items() -> Vec<(String, Item)> {
     let cfg = Config::default();
     let mut out = Vec::new();
-    for s in all_sections(&cfg, true) {
+    for s in all_sections(&cfg, true).into_iter().chain(desktop_sections()) {
         out.extend(s.items.into_iter().filter(|i| !i.key.is_empty()).map(|i| (s.title.to_string(), i)));
     }
     for p in crate::providers::KNOWN_PROVIDERS {
@@ -1096,7 +1445,7 @@ pub fn keyed_items() -> Vec<(String, Item)> {
 
 pub fn value_text(cfg: &Config, kind: &Kind) -> String {
     match kind {
-        Kind::Toggle { get, .. } => if get(cfg) { "on" } else { "off" }.into(),
+        Kind::Toggle { get, .. } => if get(cfg) { "On" } else { "Off" }.into(),
         Kind::Choice { options, get, .. } => options.get(get(cfg)).copied().unwrap_or("?").into(),
         Kind::Number {
             get, decimals, unit, ..
@@ -1113,7 +1462,7 @@ pub fn value_text(cfg: &Config, kind: &Kind) -> String {
         } => {
             let v = get(cfg);
             if *secret && cfg.providers.spicy_lyrics.key_from_env() {
-                "set by environment".into()
+                "Set by environment".into()
             } else if v.is_empty() {
                 format!("({placeholder})")
             } else if *secret {
@@ -1126,9 +1475,9 @@ pub fn value_text(cfg: &Config, kind: &Kind) -> String {
         Kind::Provider(id) => {
             let pos = ordered_ids(cfg).iter().position(|p| p == id).map(|p| p + 1).unwrap_or(0);
             let on = cfg.providers.is_enabled(id);
-            format!("#{pos} {}", if on { "on" } else { "off" })
+            format!("#{pos} {}", if on { "On" } else { "Off" })
         }
-        Kind::Preset { pixel } => Preset::detect(cfg, *pixel).map(|p| p.label()).unwrap_or("custom").into(),
+        Kind::Preset { pixel } => Preset::detect(cfg, *pixel).map(|p| p.label()).unwrap_or("Custom").into(),
         Kind::Action(_) => "↵".into(),
         Kind::Info => String::new(),
     }
@@ -1180,11 +1529,12 @@ pub fn step_value(cfg: &mut Config, kind: &Kind, dir: i32, shift: bool) -> bool 
     }
 }
 
+#[derive(Clone)]
 pub struct SettingsState {
     pub section: usize,
     pub item: usize,
     pub page: Option<String>,
-    pub editing: Option<String>,
+    pub editing: Option<TextEdit>,
     pub confirm: Option<SettingsAction>,
     pub pixel: bool,
 }
@@ -1236,6 +1586,7 @@ pub enum SettingsOutcome {
     Changed,
     Action(SettingsAction),
     Locked(String),
+    Copy(String),
 }
 
 pub fn lock_message(o: &crate::overrides::Override) -> String {
@@ -1299,6 +1650,47 @@ fn reset_item(state: &mut SettingsState, cfg: &mut Config, kind: &Kind) -> bool 
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Direct {
+    Choose(usize),
+    Fraction(f64),
+}
+
+pub fn set_direct(state: &mut SettingsState, cfg: &mut Config, row: usize, value: Direct) -> SettingsOutcome {
+    let items = state.items(cfg);
+    let Some(current) = items.get(row) else { return SettingsOutcome::None };
+    state.item = row;
+    state.editing = None;
+    state.confirm = None;
+    if let Some(out) = locked(crate::overrides::item_lock(current)) {
+        return out;
+    }
+    match (&current.kind, value) {
+        (Kind::Choice { options, get, set }, Direct::Choose(i)) if i < options.len() => {
+            if get(cfg) == i {
+                return SettingsOutcome::None;
+            }
+            set(cfg, i);
+        }
+        (Kind::Toggle { get, set }, Direct::Choose(i)) => {
+            if get(cfg) == (i == 1) {
+                return SettingsOutcome::None;
+            }
+            set(cfg, i == 1);
+        }
+        (Kind::Number { min, max, step, get, set, .. }, Direct::Fraction(f)) => {
+            let raw = min + (max - min) * f.clamp(0.0, 1.0);
+            let v = (min + ((raw - min) / step).round() * step).clamp(*min, *max);
+            if (get(cfg) - v).abs() < step / 2.0 {
+                return SettingsOutcome::None;
+            }
+            set(cfg, v);
+        }
+        _ => return SettingsOutcome::None,
+    }
+    SettingsOutcome::Changed
+}
+
 pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) -> SettingsOutcome {
     let secs = state.sections(cfg);
     state.section = state.section.min(secs.len() - 1);
@@ -1310,7 +1702,7 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
         match key.code {
             KeyCode::Esc => state.editing = None,
             KeyCode::Enter => {
-                let value = buf.clone();
+                let value = buf.text().to_string();
                 state.editing = None;
                 if let Kind::Text { set, .. } = &current.kind {
                     set(cfg, value);
@@ -1318,23 +1710,15 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
                 }
             }
             KeyCode::Tab if matches!(current.kind, Kind::Text { folder: true, .. }) => {
-                if let Some(done) = crate::ui::library::complete_path(buf, true) {
-                    *buf = done;
+                if let Some(done) = crate::ui::library::complete_path(buf.text(), true) {
+                    buf.set(done);
                 }
             }
-            KeyCode::Backspace => {
-                buf.pop();
-            }
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => buf.clear(),
-            KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                let trimmed = buf.trim_end().len();
-                buf.truncate(trimmed);
-                while buf.chars().last().is_some_and(|c| !c.is_whitespace()) {
-                    buf.pop();
+            _ => {
+                if let Edit::Copy(s) = buf.key(key) {
+                    return SettingsOutcome::Copy(s);
                 }
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => buf.push(c),
-            _ => {}
         }
         return SettingsOutcome::None;
     }
@@ -1436,7 +1820,7 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
                 return SettingsOutcome::Changed;
             }
             Kind::Text { get, secret, .. } => {
-                state.editing = Some(if *secret { String::new() } else { get(cfg) });
+                state.editing = Some(TextEdit::new(if *secret { String::new() } else { get(cfg) }));
             }
             Kind::Provider(id) => {
                 if key.code == KeyCode::Enter {
@@ -1472,7 +1856,7 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
 
 pub fn paste(state: &mut SettingsState, text: &str) {
     if let Some(buf) = state.editing.as_mut() {
-        buf.push_str(text.trim_matches(['\n', '\r']));
+        buf.paste(text);
     }
 }
 
@@ -1542,7 +1926,7 @@ mod tests {
 
     #[test]
     fn sets_the_default_library_folder_with_completion() {
-        let dir = std::env::temp_dir().join(format!("lyrminal-syncdir-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-syncdir-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("my-syncs")).unwrap();
         std::fs::write(dir.join("my-song.lrc"), "").unwrap();
         let mut cfg = Config::default();
@@ -1630,12 +2014,12 @@ mod tests {
         let mut cfg = Config::default();
         let mut st = SettingsState::new(true);
         st.section = sections(&cfg, true).iter().position(|s| s.title == "Appearance").unwrap();
-        assert_eq!(value_text(&cfg, &st.items(&cfg)[0].kind), "Lyrminal");
+        assert_eq!(value_text(&cfg, &st.items(&cfg)[0].kind), "Rhylo");
         let out = handle_key(&mut st, &mut cfg, key(KeyCode::Left, KeyModifiers::NONE));
         assert!(matches!(out, SettingsOutcome::Changed));
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::SpicyLyrics));
         cfg.appearance.glow = false;
-        assert_eq!(value_text(&cfg, &st.items(&cfg)[0].kind), "custom");
+        assert_eq!(value_text(&cfg, &st.items(&cfg)[0].kind), "Custom");
         handle_key(&mut st, &mut cfg, key(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::SpicyLyrics));
     }
@@ -1664,7 +2048,7 @@ mod tests {
                 section: 0,
                 item: 2,
                 page: Some(crate::providers::lrcred::ID.into()),
-                editing: Some("draft".into()),
+                editing: Some(TextEdit::new("draft")),
                 confirm: Some(SettingsAction::ClearCache),
                 pixel: true,
             };

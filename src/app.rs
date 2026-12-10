@@ -24,10 +24,14 @@ use crate::ui::keys::{self, Action};
 use crate::ui::library::{self as library_ui, ImportRequest, LibraryDialog};
 use crate::ui::onboarding::{self, Onboarding, Row as GuideRow, Step};
 use crate::ui::settings::{self, Kind, SettingsAction, SettingsOutcome, SettingsState};
+use crate::ui::textedit::{Edit, TextEdit};
 use crate::update::{self, Release, Status as UpdateStatus};
 
 const FETCH_DEBOUNCE: Duration = Duration::from_millis(350);
 const TOAST_FOR: Duration = Duration::from_secs(3);
+const SYNC_CACHE_FOR: Duration = Duration::from_secs(300);
+
+type SyncCache = (String, Instant, Vec<(String, Vec<Candidate>)>);
 const MOUSE_SCROLL_ROWS: f64 = 4.0;
 const CONFIG_CHECK_EVERY: Duration = Duration::from_secs(1);
 
@@ -51,6 +55,7 @@ pub enum SyncRow {
     Candidate(Candidate),
 }
 
+#[derive(Clone)]
 pub struct SyncPicker {
     pub generation: u64,
     pub pending: Vec<String>,
@@ -106,6 +111,7 @@ impl SyncPicker {
     }
 }
 
+#[derive(Clone)]
 pub enum Overlay {
     None,
     Help,
@@ -169,6 +175,7 @@ pub struct App {
     pub lyrics: LyricsState,
     generation: u64,
     picker_seq: u64,
+    sync_cache: Option<SyncCache>,
     fetch_due: Option<Instant>,
     bypass_cache: bool,
     pub artwork: Option<Artwork>,
@@ -180,9 +187,12 @@ pub struct App {
     pub follow: Follow,
     last_scroll: Instant,
     pub overlay: Overlay,
+    pub closing: Option<Overlay>,
+    pub legacy: Option<crate::migrate::Found>,
     settings_left: Option<(SettingsState, Instant)>,
     pub guide: Option<Onboarding>,
     pub toast: Option<(String, Instant)>,
+    pub clipboard_out: Option<String>,
     pub quit: bool,
     start: Instant,
     last_frame: Instant,
@@ -196,6 +206,7 @@ pub struct App {
     update_checks: bool,
     next_update_check: Option<Instant>,
     pub restart_into: Option<std::path::PathBuf>,
+    pub fullscreen_toggle: bool,
     config_stamp: Option<(std::time::SystemTime, u64)>,
     next_config_check: Instant,
     base: Config,
@@ -242,6 +253,7 @@ impl App {
             lyrics: LyricsState::NoPlayer,
             generation: 0,
             picker_seq: 0,
+            sync_cache: None,
             fetch_due: None,
             bypass_cache: false,
             artwork: None,
@@ -253,9 +265,12 @@ impl App {
             follow: Follow::default(),
             last_scroll: now,
             overlay: Overlay::None,
+            closing: None,
+            legacy: None,
             settings_left: None,
             guide: None,
             toast: None,
+            clipboard_out: None,
             quit: false,
             start: now,
             last_frame: now,
@@ -269,6 +284,7 @@ impl App {
             update_checks: false,
             next_update_check: None,
             restart_into: None,
+            fullscreen_toggle: false,
             config_stamp,
             next_config_check: now + CONFIG_CHECK_EVERY,
             base,
@@ -279,7 +295,7 @@ impl App {
     }
 
     pub fn pixel_supported(&self) -> bool {
-        self.caps.kitty_graphics && self.caps.cell_px.is_some()
+        !crate::front::desktop() && self.caps.kitty_graphics && self.caps.cell_px.is_some()
     }
 
     pub fn use_pixel(&self) -> bool {
@@ -380,9 +396,10 @@ impl App {
             } else {
                 self.cfg.lyrics.interlude_threshold_secs
             },
-            extend_lines: self.cfg.appearance.style == VisualStyle::Bloom || fade,
+            extend_lines: self.cfg.appearance.style == VisualStyle::Flow || fade,
             join_split_words: self.cfg.lyrics.join_split_words,
             fix_background: self.cfg.lyrics.fix_background_lines,
+            background_interludes: self.cfg.lyrics.interludes_over_background || !self.cfg.lyrics.background_vocals,
         }
     }
 
@@ -489,7 +506,7 @@ impl App {
     }
 
     fn load_artwork(&mut self) {
-        let wants = self.cfg.appearance.album_theming || (self.cfg.appearance.album_art && self.caps.kitty_graphics);
+        let wants = crate::front::desktop() || self.cfg.appearance.album_theming || (self.cfg.appearance.album_art && self.caps.kitty_graphics);
         let Some(url) = self.track.as_ref().and_then(|t| t.art_url.clone()) else {
             if self.artwork.is_some() {
                 self.artwork = None;
@@ -552,7 +569,26 @@ impl App {
         self.dirty = true;
         match ev {
             PlayerEvent::Players(p) => {
+                let keep = self.guide.as_ref().and_then(|g| {
+                    let rows = g.rows(self);
+                    let row = rows.get(g.selected)?;
+                    let bus = match row {
+                        GuideRow::Player(i) => self.players.get(*i).map(|p| p.bus.clone()),
+                        _ => None,
+                    };
+                    Some((std::mem::discriminant(row), bus))
+                });
                 self.players = p;
+                if let (Some((kind, bus)), Some(mut g)) = (keep, self.guide.take()) {
+                    let rows = g.rows(self);
+                    let found = rows.iter().position(|r| match (r, &bus) {
+                        (GuideRow::Player(i), Some(b)) => self.players.get(*i).is_some_and(|p| &p.bus == b),
+                        (_, None) => std::mem::discriminant(r) == kind,
+                        _ => false,
+                    });
+                    g.selected = found.unwrap_or_else(|| g.default_row(&rows));
+                    self.guide = Some(g);
+                }
                 if let Overlay::Players { selected } = &mut self.overlay {
                     *selected = (*selected).min(self.players.len());
                 }
@@ -647,6 +683,10 @@ impl App {
                 if let Overlay::Syncs(p) = &mut self.overlay
                     && p.generation == generation
                 {
+                    if let (Ok(found), Some((_, _, cache))) = (&result, self.sync_cache.as_mut()) {
+                        cache.retain(|(x, _)| *x != provider);
+                        cache.push((provider.clone(), found.clone()));
+                    }
                     p.pending.retain(|x| *x != provider);
                     p.results.retain(|(x, _)| *x != provider);
                     p.results.push((provider, result));
@@ -704,7 +744,8 @@ impl App {
                 };
                 match result {
                     Ok(path) => {
-                        self.notify(format!("Lyrminal v{} is installed · restart Lyrminal or press U", release.version));
+                        let how = if crate::front::desktop() { "Settings → Updates restarts into it" } else { "restart Rhylo or press U" };
+                        self.notify(format!("Rhylo v{} is installed · {how}", release.version));
                         self.update = UpdateStatus::Installed { release, path };
                     }
                     Err(e) => {
@@ -902,6 +943,7 @@ impl App {
                     SettingsOutcome::Changed => self.apply_config(&old),
                     SettingsOutcome::Action(a) => self.settings_action(a),
                     SettingsOutcome::Locked(m) => self.notify(m),
+                    SettingsOutcome::Copy(s) => self.clipboard_out = Some(s),
                 }
                 return;
             }
@@ -935,6 +977,7 @@ impl App {
                     library_ui::Outcome::Import(req) => self.start_import(req),
                     library_ui::Outcome::Apply(entry) => self.apply_entry(entry),
                     library_ui::Outcome::Remove(entry) => self.remove_entry(entry),
+                    library_ui::Outcome::Copy(s) => self.clipboard_out = Some(s),
                 }
                 return;
             }
@@ -969,7 +1012,7 @@ impl App {
                             picker.selected = i;
                         }
                     }
-                    KeyCode::Char('r') => self.open_syncs(),
+                    KeyCode::Char('r') => self.open_syncs(true),
                     KeyCode::Enter => match rows.get(picker.selected) {
                         Some(SyncRow::Auto) => {
                             if let Some(key) = self.track_key() {
@@ -1019,12 +1062,29 @@ impl App {
         }
     }
 
-    fn press(&mut self, code: KeyCode) {
+    pub fn press(&mut self, code: KeyCode) {
+        self.dirty = true;
         self.on_key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
+    pub fn key(&mut self, key: KeyEvent) {
+        self.dirty = true;
+        self.on_key(key);
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        self.on_event(Event::Paste(text.to_string()));
+    }
+
     fn set_overlay(&mut self, next: Overlay) {
-        if let Overlay::Settings(state) = std::mem::replace(&mut self.overlay, next) {
+        let leaving = matches!(next, Overlay::None) && !matches!(self.overlay, Overlay::None);
+        let old = std::mem::replace(&mut self.overlay, next);
+        if leaving {
+            self.closing = Some(old.clone());
+        } else if !matches!(self.overlay, Overlay::None) {
+            self.closing = None;
+        }
+        if let Overlay::Settings(state) = old {
             self.settings_left = Some((state, Instant::now()));
         }
     }
@@ -1044,11 +1104,131 @@ impl App {
     }
 
     fn on_overlay_click(&mut self, column: u16, row: u16) {
-        if !self.ui.in_modal(column, row) {
+        let inside = self.ui.in_modal(column, row);
+        let target = self.ui.at(column, row);
+        self.overlay_click(target, inside);
+    }
+
+    pub fn settings_direct(&mut self, row: usize, value: settings::Direct) {
+        self.dirty = true;
+        let Overlay::Settings(state) = &mut self.overlay else { return };
+        let old = self.cfg.clone();
+        match settings::set_direct(state, &mut self.cfg, row, value) {
+            SettingsOutcome::Changed => self.apply_config(&old),
+            SettingsOutcome::Locked(m) => self.notify(m),
+            _ => {}
+        }
+    }
+
+    pub fn settings_key(&mut self, row: usize, code: KeyCode) {
+        self.dirty = true;
+        if let Overlay::Settings(state) = &mut self.overlay {
+            if state.editing.is_some() && state.item == row {
+                if code != KeyCode::Enter {
+                    return;
+                }
+            } else {
+                state.editing = None;
+                state.item = row;
+            }
+        }
+        self.press(code);
+    }
+
+    pub fn editing(&self) -> bool {
+        let overlay = match &self.overlay {
+            Overlay::Settings(s) => s.editing.is_some(),
+            Overlay::Library(d) => d.editing.is_some(),
+            _ => false,
+        };
+        overlay || self.guide.as_ref().is_some_and(|g| g.editing.is_some())
+    }
+
+    pub fn edit_mut(&mut self) -> Option<&mut TextEdit> {
+        self.dirty = true;
+        match &mut self.overlay {
+            Overlay::Settings(s) if s.editing.is_some() => s.editing.as_mut(),
+            Overlay::Library(d) if d.editing.is_some() => d.editing.as_mut(),
+            _ => self.guide.as_mut().and_then(|g| g.editing.as_mut()),
+        }
+    }
+
+    pub fn close_overlay(&mut self) {
+        self.dirty = true;
+        self.set_overlay(Overlay::None);
+    }
+
+    pub fn overlay_select(&mut self, i: usize) {
+        self.dirty = true;
+        match &mut self.overlay {
+            Overlay::Settings(s) => {
+                s.editing = None;
+                s.confirm = None;
+                s.item = i;
+            }
+            Overlay::Players { selected } => *selected = i,
+            Overlay::Syncs(p) => p.selected = i,
+            Overlay::Library(d) => {
+                if d.editing.is_some() && d.selected != i {
+                    library_ui::handle_key(d, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                }
+                d.confirm_remove = None;
+                d.selected = i;
+            }
+            Overlay::None | Overlay::Help => {}
+        }
+    }
+
+    pub fn overlay_key(&mut self, i: usize, code: KeyCode) {
+        if let Overlay::Library(d) = &self.overlay
+            && code == KeyCode::Char('d')
+            && d.selected == i
+            && d.confirm_remove.is_some()
+        {
+            self.press(KeyCode::Enter);
+            return;
+        }
+        self.overlay_select(i);
+        self.press(code);
+    }
+
+    pub fn overlay_activate(&mut self, i: usize) {
+        match &self.overlay {
+            Overlay::Settings(s) => {
+                let items = s.items(&self.cfg);
+                if items.get(i).is_none_or(|it| matches!(it.kind, Kind::Choice { .. } | Kind::Number { .. } | Kind::Info)) {
+                    self.overlay_select(i);
+                    return;
+                }
+            }
+            Overlay::Library(d) if d.editing.is_some() && d.selected == i => return,
+            _ => {}
+        }
+        self.overlay_key(i, KeyCode::Enter);
+    }
+
+    pub fn guide_key(&mut self, i: usize, code: KeyCode) {
+        self.dirty = true;
+        let Some((rows, sel, _, editing)) = self.guide_state() else { return };
+        if editing && sel == i && code == KeyCode::Enter {
+            return;
+        }
+        if editing && sel != i {
+            self.guide_press(KeyCode::Enter);
+        }
+        self.guide_select(i);
+        if code == KeyCode::Enter && matches!(rows.get(i).and_then(|r| r.kind()), Some(Kind::Number { .. })) {
+            return;
+        }
+        self.guide_press(code);
+    }
+
+    pub fn overlay_click(&mut self, target: Option<Target>, inside: bool) {
+        self.dirty = true;
+        if !inside {
             self.close_library();
             return;
         }
-        let target = self.ui.at(column, row);
         let key = match (&mut self.overlay, target) {
             (Overlay::Help, _) => {
                 self.set_overlay(Overlay::None);
@@ -1193,18 +1373,18 @@ impl App {
                 let version = release.version.clone();
                 self.update = UpdateStatus::Available(release);
                 if installable && self.cfg.updates.auto_install {
-                    self.notify(format!("Installing Lyrminal v{version}"));
+                    self.notify(format!("Installing Rhylo v{version}"));
                     self.install_update();
                 } else if installable {
-                    self.notify(format!("Lyrminal v{version} is available · U to update"));
+                    self.notify(format!("Rhylo v{version} is available · U to update"));
                 } else {
-                    self.notify(format!("Lyrminal v{version} is available, but there is no prebuilt binary for this system"));
+                    self.notify(format!("Rhylo v{version} is available, but there is no prebuilt binary for this system"));
                 }
             }
             Ok(None) => {
                 self.update = UpdateStatus::UpToDate;
                 if manual {
-                    self.notify(format!("Lyrminal v{} is up to date", update::CURRENT));
+                    self.notify(format!("Rhylo v{} is up to date", update::CURRENT));
                 }
             }
             Err(e) => {
@@ -1346,6 +1526,8 @@ impl App {
             || self.cfg.appearance.fade_previous != old.appearance.fade_previous
             || self.cfg.lyrics.interludes != old.lyrics.interludes
             || self.cfg.lyrics.interlude_threshold_secs != old.lyrics.interlude_threshold_secs
+            || self.cfg.lyrics.interludes_over_background != old.lyrics.interludes_over_background
+            || self.cfg.lyrics.background_vocals != old.lyrics.background_vocals
             || self.cfg.lyrics.join_split_words != old.lyrics.join_split_words
             || self.cfg.lyrics.fix_background_lines != old.lyrics.fix_background_lines;
         if prep_changed {
@@ -1368,24 +1550,34 @@ impl App {
         self.set_overlay(Overlay::Players { selected });
     }
 
-    fn open_syncs(&mut self) {
+    fn open_syncs(&mut self, refresh: bool) {
         let Some(track) = &self.track else {
             self.notify("Nothing is playing");
             return;
         };
         let q: TrackQuery = track.query();
+        let key = q.key();
+        let fresh = !refresh && self.sync_cache.as_ref().is_some_and(|(k, at, _)| *k == key && at.elapsed() < SYNC_CACHE_FOR);
+        if !fresh {
+            self.sync_cache = Some((key, Instant::now(), Vec::new()));
+        }
+        let cached: Vec<(String, Vec<Candidate>)> = self.sync_cache.as_ref().map(|(_, _, r)| r.clone()).unwrap_or_default();
         self.picker_seq += 1;
         let generation = self.picker_seq;
-        let pending: Vec<String> = self.registry.providers.iter().map(|p| p.id().to_string()).collect();
+        let selected = match &self.overlay {
+            Overlay::Syncs(p) => p.selected,
+            _ => 0,
+        };
+        let search: Vec<_> = self.registry.providers.iter().filter(|p| !cached.iter().any(|(id, _)| id == p.id())).cloned().collect();
         self.set_overlay(Overlay::Syncs(SyncPicker {
             generation,
-            pending,
-            results: Vec::new(),
-            selected: 0,
+            pending: search.iter().map(|p| p.id().to_string()).collect(),
+            results: cached.into_iter().map(|(id, c)| (id, Ok(c))).collect(),
+            selected,
             applying: None,
             error: None,
         }));
-        for p in self.registry.providers.clone() {
+        for p in search {
             let q = q.clone();
             let tx = self.msg_tx.clone();
             tokio::spawn(async move {
@@ -1417,6 +1609,19 @@ impl App {
         let entries = self.library.entries();
         let start = self.cfg.providers.local_library.import_start();
         self.set_overlay(Overlay::Library(LibraryDialog::new(track, entries, self.library_seq, start)));
+    }
+
+    pub fn drop_file(&mut self, path: &std::path::Path) {
+        self.dirty = true;
+        if !matches!(self.overlay, Overlay::Library(_)) {
+            self.open_library();
+        }
+        if let Overlay::Library(d) = &mut self.overlay {
+            d.open_import();
+            d.form.source = library_ui::SourceKind::File;
+            d.form.path = path.display().to_string();
+            d.selected = d.rows().iter().position(|r| *r == library_ui::Row::Import).unwrap_or(0);
+        }
     }
 
     fn close_library(&mut self) {
@@ -1506,6 +1711,7 @@ impl App {
     }
 
     fn on_library(&mut self, seq: u64, result: Result<LibraryDone, String>) {
+        self.sync_cache = None;
         let open = matches!(&self.overlay, Overlay::Library(d) if d.seq == seq);
         if open && let Overlay::Library(d) = &mut self.overlay {
             d.busy = None;
@@ -1550,7 +1756,7 @@ impl App {
                     if local_on {
                         "Saved to the local library".to_string()
                     } else {
-                        "Saved, but the Local library provider is off: Esc → Providers".to_string()
+                        format!("Saved, but the Local library provider is off: {} → Providers", crate::front::settings_entry())
                     }
                 };
                 if let Some(w) = warning {
@@ -1581,7 +1787,7 @@ impl App {
                     self.close_library();
                 }
                 self.notify(if !local_on {
-                    "Chosen, but the Local library provider is off: Esc → Providers".to_string()
+                    format!("Chosen, but the Local library provider is off: {} → Providers", crate::front::settings_entry())
                 } else if current && newer {
                     format!("Saved “{title}” as the choice for this track, keeping the lyrics picked since")
                 } else {
@@ -1615,7 +1821,7 @@ impl App {
         self.apply_config(&old);
     }
 
-    fn scroll_by(&mut self, rows: f64) {
+    pub fn scroll_by(&mut self, rows: f64) {
         if !matches!(self.lyrics, LyricsState::Ready { .. }) {
             return;
         }
@@ -1690,6 +1896,21 @@ impl App {
         self.seek_to(hit.time - offset - 0.05);
     }
 
+    pub fn seek_lyric(&mut self, time: f64) {
+        if !self.controls_allowed() {
+            return;
+        }
+        let offset = (self.cfg.sync.offset_ms + self.track_offset_ms()) as f64 / 1000.0;
+        self.seek_to(time - offset - 0.05);
+    }
+
+    pub fn seek_fraction(&mut self, frac: f64) {
+        let Some(len) = self.track.as_ref().and_then(|t| t.length).filter(|l| *l > 0.0) else { return };
+        if self.controls_allowed() {
+            self.seek_to(frac.clamp(0.0, 1.0) * len);
+        }
+    }
+
     fn seek_to(&mut self, position: f64) {
         let len = self.track.as_ref().and_then(|t| t.length).filter(|l| *l > 0.0);
         let target = match len {
@@ -1704,7 +1925,7 @@ impl App {
 
     fn controls_allowed(&mut self) -> bool {
         if !self.cfg.controls.enabled {
-            self.notify("Playback controls are off: Esc → Controls");
+            self.notify(format!("Playback controls are off: {} → Controls", crate::front::settings_entry()));
             return false;
         }
         match &self.snapshot {
@@ -1721,13 +1942,16 @@ impl App {
         }
     }
 
-    fn on_action(&mut self, action: Action) {
+    pub fn on_action(&mut self, action: Action) {
+        self.dirty = true;
         match action {
             Action::Quit => self.quit = true,
+            Action::Fullscreen => self.fullscreen_toggle = true,
+            Action::Help if crate::front::desktop() => {}
             Action::Help => self.set_overlay(Overlay::Help),
             Action::Settings => self.open_settings(),
             Action::Players => self.open_players(),
-            Action::Syncs => self.open_syncs(),
+            Action::Syncs => self.open_syncs(false),
             Action::Library => self.open_library(),
             Action::Updates => self.open_updates(),
             Action::Refetch => {
@@ -1744,13 +1968,13 @@ impl App {
             Action::ToggleStyle => {
                 self.toggle(|c| {
                     c.appearance.style = match c.appearance.style {
-                        VisualStyle::Spring => VisualStyle::Bloom,
-                        VisualStyle::Bloom => VisualStyle::Spring,
+                        VisualStyle::Rise => VisualStyle::Flow,
+                        VisualStyle::Flow => VisualStyle::Rise,
                     }
                 });
                 let name = match self.cfg.appearance.style {
-                    VisualStyle::Spring => "Spring",
-                    VisualStyle::Bloom => "Bloom",
+                    VisualStyle::Rise => "Rise",
+                    VisualStyle::Flow => "Flow",
                 };
                 self.notify(format!("Style: {name}"));
             }
@@ -1868,6 +2092,7 @@ impl App {
         match self.state.onboarding {
             OnboardingStatus::Started => self.start_onboarding(),
             OnboardingStatus::Unknown if fresh => self.start_onboarding(),
+            OnboardingStatus::Unknown if self.legacy.is_some() => self.start_onboarding(),
             _ => {}
         }
     }
@@ -1879,13 +2104,39 @@ impl App {
             self.state.save();
         }
         self.toast = None;
-        let mut guide = Onboarding::new(self.pixel_supported());
+        let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop(), self.legacy.as_ref().map(|f| f.available));
         if !self.cfg.providers.local_library.default_dir.trim().is_empty() {
             guide.stores_syncs = Some(true);
         }
         let first = guide.first();
         self.guide = Some(guide);
         self.guide_go(first);
+    }
+
+    fn import_lyrminal(&mut self, found: &crate::migrate::Found, wanted: crate::migrate::Parts) {
+        let done = crate::migrate::import_now(found, wanted);
+        if done.state {
+            self.state = State::load();
+            self.state.onboarding = OnboardingStatus::Started;
+            self.state.save();
+        }
+        if done.config
+            && let Err(e) = self.reload_config()
+        {
+            self.notify(format!("Lyrminal settings could not be read: {e}"));
+        }
+        if done.library {
+            self.library_changed(&crate::ipc::LibraryChange::default());
+        }
+        if self.track.is_some() && self.temporary.is_none() {
+            self.schedule_fetch(Duration::ZERO);
+        }
+        let missed = (wanted.config && !done.config) || (wanted.state && !done.state) || (wanted.library && !done.library) || (wanted.cache && !done.cache);
+        match (done.notice(), missed) {
+            (Some(n), false) => self.notify(n),
+            (Some(n), true) => self.notify(format!("{n}; the rest could not be copied")),
+            (None, _) => self.notify("Nothing could be copied from Lyrminal"),
+        }
     }
 
     fn guide_next(&self) -> Option<Step> {
@@ -1902,6 +2153,8 @@ impl App {
         self.state.save();
         self.notify(if skipped {
             "Tour skipped · Settings → About → Welcome tour brings it back"
+        } else if crate::front::desktop() {
+            "Enjoy the music"
         } else {
             "Enjoy the music · ? shows every key"
         });
@@ -1950,7 +2203,8 @@ impl App {
         }
     }
 
-    fn guide_press(&mut self, code: KeyCode) {
+    pub fn guide_press(&mut self, code: KeyCode) {
+        self.dirty = true;
         self.on_guide_key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
@@ -1970,14 +2224,13 @@ impl App {
 
     fn on_guide_key(&mut self, key: KeyEvent) -> bool {
         let Some((rows, sel, _, editing)) = self.guide_state() else { return false };
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         if editing {
             let Some(g) = self.guide.as_mut() else { return false };
             match key.code {
                 KeyCode::Esc => g.editing = None,
                 KeyCode::Enter => {
-                    let value = g.editing.take().unwrap_or_default();
+                    let value = g.editing.take().map(TextEdit::into_text).unwrap_or_default();
                     if let Some(Kind::Text { set, .. }) = rows[sel].kind() {
                         let old = self.cfg.clone();
                         set(&mut self.cfg, value);
@@ -1986,23 +2239,18 @@ impl App {
                 }
                 KeyCode::Tab if rows[sel].is_folder() => {
                     if let Some(buf) = g.editing.as_mut()
-                        && let Some(done) = library_ui::complete_path(buf, true)
+                        && let Some(done) = library_ui::complete_path(buf.text(), true)
                     {
-                        *buf = done;
+                        buf.set(done);
                     }
                 }
-                KeyCode::Backspace => {
-                    if let Some(buf) = g.editing.as_mut() {
-                        buf.pop();
+                _ => {
+                    if let Some(buf) = g.editing.as_mut()
+                        && let Edit::Copy(s) = buf.key(key)
+                    {
+                        self.clipboard_out = Some(s);
                     }
                 }
-                KeyCode::Char('u') if ctrl => g.editing = Some(String::new()),
-                KeyCode::Char(c) if !ctrl => {
-                    if let Some(buf) = g.editing.as_mut() {
-                        buf.push(c);
-                    }
-                }
-                _ => {}
             }
             return true;
         }
@@ -2079,7 +2327,7 @@ impl App {
                 Kind::Text { get, secret, .. } => {
                     let start = if *secret { String::new() } else { get(&self.cfg) };
                     if let Some(g) = self.guide.as_mut() {
-                        g.editing = Some(start);
+                        g.editing = Some(TextEdit::new(start));
                     }
                 }
                 kind => self.guide_change(kind, 1, false),
@@ -2093,7 +2341,7 @@ impl App {
                     if let Some(i) = rows.iter().position(GuideRow::is_folder) {
                         g.selected = i;
                         let current = self.cfg.providers.local_library.default_dir.clone();
-                        g.editing = Some(if current.is_empty() { "~/".into() } else { current });
+                        g.editing = Some(TextEdit::new(if current.is_empty() { "~/".into() } else { current }));
                     }
                     self.guide = Some(g);
                 } else {
@@ -2101,6 +2349,27 @@ impl App {
                     if let Some(next) = self.guide_next() {
                         self.guide_go(next);
                     }
+                }
+            }
+            GuideRow::Import(part) => {
+                if let Some(g) = self.guide.as_mut() {
+                    part.flip(&mut g.import);
+                }
+            }
+            GuideRow::ImportNow => {
+                let wanted = self.guide.as_ref().map(|g| g.import).unwrap_or_default();
+                if let Some(found) = self.legacy.take()
+                    && wanted.any()
+                {
+                    self.import_lyrminal(&found, wanted);
+                }
+                if let Some(next) = self.guide_next() {
+                    self.guide_go(next);
+                }
+            }
+            GuideRow::Fresh => {
+                if let Some(next) = self.guide_next() {
+                    self.guide_go(next);
                 }
             }
             GuideRow::Next => match self.guide_next() {
@@ -2116,7 +2385,8 @@ impl App {
         }
     }
 
-    fn guide_click(&mut self, i: usize) {
+    pub fn guide_click(&mut self, i: usize) {
+        self.dirty = true;
         let Some((_, sel, _, editing)) = self.guide_state() else { return };
         let same = sel == i;
         if editing {
@@ -2137,8 +2407,8 @@ impl App {
         let is_text = rows[sel].is_text();
         let Some(g) = self.guide.as_mut() else { return };
         match g.editing.as_mut() {
-            Some(buf) => buf.push_str(text),
-            None if is_text => g.editing = Some(text.to_string()),
+            Some(buf) => buf.paste(text),
+            None if is_text => g.editing = Some(TextEdit::new(text)),
             None => {}
         }
     }
@@ -2239,7 +2509,7 @@ mod tests {
         let (player_tx, _player_rx) = tokio::sync::mpsc::unbounded_channel();
         let (msg_tx, _msg_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(Config::default(), Config::stamp(), TermCaps::default(), player_tx, msg_tx);
-        app.guide = Some(Onboarding::new(false));
+        app.guide = Some(Onboarding::new(false, None));
         app.guide_go(Step::Player);
         app
     }
@@ -2315,7 +2585,7 @@ mod tests {
     #[tokio::test]
     async fn text_only_tour_starts_with_the_terminal() {
         let mut app = app();
-        app.guide = Some(Onboarding::new(false));
+        app.guide = Some(Onboarding::new(false, None));
         app.guide_go(Step::Terminal);
         let shown = screen(&mut app, 160, 40);
         assert!(shown.iter().any(|l| l.contains("Your terminal")));
@@ -2332,10 +2602,10 @@ mod tests {
         let mut app = app();
         app.on_player(snapshot());
         let wide = screen(&mut app, 160, 40);
-        assert!(wide[0].starts_with("╭ Welcome to Lyrminal"));
+        assert!(wide[0].starts_with("╭ Welcome to Rhylo"));
         assert!(wide.iter().any(|l| l.contains("✓ Following Test Player")));
         let narrow = screen(&mut app, 80, 40);
-        assert!(narrow[0].starts_with("╭ Welcome to Lyrminal"));
+        assert!(narrow[0].starts_with("╭ Welcome to Rhylo"));
         assert!(narrow[17].starts_with("╰"));
 
         press(&mut app, KeyCode::Enter);
@@ -2377,7 +2647,7 @@ mod tests {
         assert_eq!(app.guide.as_ref().unwrap().selected, 0);
         let looks = screen(&mut app, 160, 40);
         assert!(looks.iter().any(|l| l.contains("Tip: the Spicy Lyrics preset")));
-        assert!(looks.iter().any(|l| l.contains("› Preset") && l.contains("‹ Lyrminal ›")));
+        assert!(looks.iter().any(|l| l.contains("› Preset") && l.contains("‹ Rhylo ›")));
         assert!(looks.iter().any(|l| l[l.char_indices().nth(60).unwrap().0..].contains("first line")));
 
         press(&mut app, KeyCode::Char('?'));
@@ -2403,17 +2673,17 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         let g = app.guide.as_ref().unwrap();
         assert_eq!(g.stores_syncs, Some(true));
-        assert_eq!(g.editing.as_deref(), Some("~/"));
+        assert_eq!(g.editing.as_ref().map(|e| e.text()), Some("~/"));
         assert!(g.rows(&app)[g.selected].is_folder());
         let shown = screen(&mut app, 160, 40);
         assert!(shown.iter().any(|l| l.contains("Library location")));
         assert!(shown.iter().any(|l| l.contains("Tab complete")));
 
-        let dir = std::env::temp_dir().join(format!("lyrminal-tour-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rhylo-tour-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("syncs-folder")).unwrap();
-        app.guide.as_mut().unwrap().editing = Some(format!("{}/syncs-f", dir.display()));
+        app.guide.as_mut().unwrap().editing = Some(TextEdit::new(format!("{}/syncs-f", dir.display())));
         press(&mut app, KeyCode::Tab);
-        assert_eq!(app.guide.as_ref().unwrap().editing.clone(), Some(format!("{}/syncs-folder/", dir.display())));
+        assert_eq!(app.guide.as_ref().unwrap().editing.as_ref().map(|e| e.text().to_string()), Some(format!("{}/syncs-folder/", dir.display())));
         press(&mut app, KeyCode::Esc);
         assert!(app.guide.as_ref().unwrap().editing.is_none());
         assert_eq!(step(&app), Step::Library);
@@ -2427,11 +2697,11 @@ mod tests {
         let release = Release {
             version: "9.9.9".into(),
             tag: "v9.9.9".into(),
-            url: "https://github.com/BajekekButLost/lyrminal/releases/tag/v9.9.9".into(),
+            url: "https://github.com/BajekekButLost/rhylo/releases/tag/v9.9.9".into(),
             summary: "Big one.".into(),
             asset: Some(update::Asset {
-                name: "lyrminal-v9.9.9-x86_64-linux".into(),
-                url: "https://example.com/lyrminal".into(),
+                name: "rhylo-v9.9.9-x86_64-linux".into(),
+                url: "https://example.com/rhylo".into(),
                 size: 10,
             }),
         };
@@ -2452,7 +2722,7 @@ mod tests {
         app.update = UpdateStatus::Downloading { release, done: 0, total: 10 };
         app.on_msg(AppMsg::UpdateProgress { done: 5, total: 10 });
         assert!(screen(&mut app, 160, 40).iter().any(|l| l.contains("downloading 50%")));
-        let path = std::path::PathBuf::from("/tmp/lyrminal-new");
+        let path = std::path::PathBuf::from("/tmp/rhylo-new");
         app.on_msg(AppMsg::UpdateInstalled(Ok(path.clone())));
         assert!(matches!(app.update, UpdateStatus::Installed { .. }));
         press(&mut app, KeyCode::Enter);
@@ -2462,7 +2732,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_late_song_length_keeps_the_track_settings() {
-        let state = std::env::temp_dir().join(format!("lyrminal-state-test-{}.json", std::process::id()));
+        let state = std::env::temp_dir().join(format!("rhylo-state-test-{}.json", std::process::id()));
         crate::config::set_state_file(state);
         let with_length = |length: Option<f64>| {
             let PlayerEvent::Active(Some(mut s)) = snapshot() else { unreachable!() };
@@ -2493,7 +2763,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_slow_library_pick_keeps_lyrics_chosen_after_it_started() {
-        let state = std::env::temp_dir().join(format!("lyrminal-state-test-{}.json", std::process::id()));
+        let state = std::env::temp_dir().join(format!("rhylo-state-test-{}.json", std::process::id()));
         crate::config::set_state_file(state.clone());
         let mut app = app();
         app.guide = None;
@@ -2594,7 +2864,7 @@ mod tests {
         let key_row = rows.iter().position(|r| r.is_text()).unwrap();
         app.guide_select(key_row);
         app.on_event(Event::Paste("sl_sk_secret\n".into()));
-        assert_eq!(app.guide.as_ref().unwrap().editing.as_deref(), Some("sl_sk_secret"));
+        assert_eq!(app.guide.as_ref().unwrap().editing.as_ref().map(|e| e.text()), Some("sl_sk_secret"));
         let shown = screen(&mut app, 160, 40);
         assert!(shown.iter().any(|l| l.contains("••••••••••••▏")));
         assert!(!shown.iter().any(|l| l.contains("sl_sk_secret")));
