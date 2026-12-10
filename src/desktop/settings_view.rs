@@ -137,7 +137,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
 
     let defaults = crate::config::Config::default();
     let card = Rect::new(list.x, list.y - offset + lead, list.w, total);
-    let clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
+    let clip = [list.x - 2.0 * s, list.y - 8.0 * s, list.right() + 2.0 * s, list.bottom()];
     pen.clip = clip;
     pen.edge = ui.scroll.edges(scroll_key, 28.0 * s);
     if about {
