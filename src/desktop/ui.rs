@@ -90,6 +90,10 @@ impl Ink {
         rgba(self.accent, a)
     }
 
+    pub fn on_accent(&self, a: f32) -> Color {
+        if self.accent.luminance() > 0.4 { [0.05, 0.05, 0.07, a] } else { self.t(a) }
+    }
+
     pub fn rim(&self, a: f32) -> Color {
         rgba(Rgb::new(1.0, 1.0, 1.0).mix(self.accent, 0.12), a)
     }
@@ -174,6 +178,49 @@ impl Ink {
             rim: 1.0,
             sheen: 0.6,
             ..Panel::flat(rgba(Rgb::new(0.84, 0.84, 0.87).mix(self.accent, 0.06), 1.0), radius)
+        }
+    }
+
+    pub fn well(&self, radius: f32, scale: f32) -> Panel {
+        Panel {
+            fill: self.t(0.06),
+            stroke: self.rim(0.13),
+            sheen: 0.0,
+            inset: 0.3,
+            ..self.pane(radius, scale, 0.0)
+        }
+    }
+
+    pub fn button(&self, radius: f32, scale: f32, hot: f32, down: f32) -> Panel {
+        Panel {
+            fill: self.t(0.08 + 0.06 * hot - 0.03 * down),
+            stroke: self.rim(0.17 + 0.16 * hot - 0.05 * down),
+            shadow: 4.0 * scale,
+            shadow_alpha: 0.1 * (1.0 - down),
+            sheen: 0.025 + 0.03 * hot - 0.02 * down,
+            inset: down,
+            ..self.pane(radius, scale, 0.0)
+        }
+    }
+
+    pub fn tinted(&self, radius: f32, scale: f32, hot: f32) -> Panel {
+        Panel {
+            fill: self.a(0.2 + 0.08 * hot),
+            stroke: self.rim(0.2 + 0.12 * hot),
+            sheen: 0.03 + 0.02 * hot,
+            ..self.pane(radius, scale, 0.0)
+        }
+    }
+
+    pub fn pane(&self, radius: f32, scale: f32, hot: f32) -> Panel {
+        Panel {
+            fill: self.t(0.045 + 0.035 * hot),
+            radius,
+            border: scale.max(1.0),
+            stroke: self.rim(0.1 + 0.08 * hot),
+            rim: 1.0,
+            sheen: 0.012 + 0.01 * hot,
+            ..Panel::flat([0.0; 4], radius)
         }
     }
 }

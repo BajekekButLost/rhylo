@@ -32,10 +32,8 @@ pub fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: 
     pen.label_mid(title, r.x + pad, close.y + close.h / 2.0, 20.0, 700, ink.t(0.96 * fade));
     let hot = ui.hover("close", 0, close);
     let down = ui.press("close", 0, close);
-    if hot > 0.0 {
-        pen.fill(close.scale_about_center(1.0 - 0.06 * down), ink.t(0.1 * hot * fade), close.w / 2.0);
-    }
-    pen.icon(Icon::CLOSE, close.x + close.w / 2.0, close.y + close.h / 2.0, 18.0, ink.t((0.55 + 0.4 * hot) * fade));
+    pen.panel(close.scale_about_center(1.0 - 0.06 * down), &ink.button(close.w / 2.0, s, hot, down).faded(fade));
+    pen.icon(Icon::CLOSE, close.x + close.w / 2.0, close.y + close.h / 2.0, 18.0, ink.t((0.72 + 0.26 * hot) * fade));
     ui.hits.push((close, Hit::Close));
     ui.tip(close, "Close");
     Frame {
@@ -61,10 +59,10 @@ fn row(ui: &mut Ui, pen: &mut Pen, r: Rect, look: RowLook, ink: &Ink, hit: Hit) 
     let hot = ui.hover(&format!("{hit:?}"), 0, r);
     let focus = if look.selected { ui.focus } else { 0.0 };
     if hot > 0.0 {
-        pen.fill(r, ink.t(0.06 * hot * (1.0 - focus) * fade), 10.0 * s);
+        pen.panel(r, &ink.pane(12.0 * s, s, 0.0).faded(hot * (1.0 - focus) * fade));
     }
     if focus > 0.0 {
-        pen.fill(r, ink.a(0.2 * focus * fade), 10.0 * s);
+        pen.panel(r, &ink.tinted(12.0 * s, s, 0.0).faded(focus * fade));
     }
     let look = RowLook {
         selected: look.selected && ui.keyboard,
@@ -283,8 +281,9 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
             let sel = selected == 0 && ui.keyboard;
             let hot = ui.hover("import", 0, button);
             let down = ui.press("import", 0, button);
-            pen.fill(button.scale_about_center(1.0 - 0.03 * down), if sel { ink.a(0.9 * f.fade) } else { ink.a((0.18 + 0.12 * hot) * f.fade) }, 19.0 * s);
-            let on = if sel { [0.05, 0.05, 0.07, f.fade] } else { ink.t(f.fade) };
+            let look = if sel { ink.gloss(ink.a(0.9), 19.0 * s, s) } else { Panel { inset: down, ..ink.tinted(19.0 * s, s, hot) } };
+            pen.panel(button.scale_about_center(1.0 - 0.03 * down), &look.faded(f.fade));
+            let on = if sel { ink.on_accent(f.fade) } else { ink.t(f.fade) };
             let lw = pen.measure("Import a new sync", 14.0, 700);
             let lx = button.x + (button.w - lw - 22.0 * s) / 2.0;
             pen.icon(Icon::PLUS, lx + 8.0 * s, button.y + button.h / 2.0, 16.0, on);
@@ -325,12 +324,8 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     }
                     let is_sel = selected == i + 1 && ui.keyboard;
                     let hot = ui.hover("card", i, card);
-                    pen.panel(card, &Panel {
-                        fill: if is_sel { ink.a(0.22 * f.fade) } else { ink.t((0.05 + 0.04 * hot) * f.fade) },
-                        border: s,
-                        stroke: if is_sel { ink.a(0.7 * f.fade) } else { ink.t(0.08 * f.fade) },
-                        ..Panel::flat([0.0; 4], 14.0 * s)
-                    });
+                    let look = if is_sel { Panel { stroke: ink.a(0.7), rim: 0.0, ..ink.tinted(16.0 * s, s, 0.0) } } else { ink.pane(16.0 * s, s, hot) };
+                    pen.panel(card, &look.faded(f.fade));
                     let pad = 14.0 * s;
                     let shown = showing.as_deref() == Some(e.id.as_str());
                     let confirming = d.confirm_remove.as_deref() == Some(e.id.as_str());
@@ -338,8 +333,8 @@ fn library(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, ope
                     let reveal = if confirming { 1.0 } else { hot };
                     if reveal > 0.01 {
                         let own = ui.hover("bin", i, bin);
-                        let fill = if confirming { ink.a((0.3 + 0.2 * own) * f.fade) } else { ink.t(0.1 * own * f.fade) };
-                        pen.fill(bin, fill, bin.w / 2.0);
+                        let look = if confirming { Panel { fill: ink.a(0.3 + 0.2 * own), ..ink.tinted(bin.w / 2.0, s, own) } } else { ink.button(bin.w / 2.0, s, 1.0, 0.0).faded(own) };
+                        pen.panel(bin, &look.faded(f.fade));
                         let color = if confirming { ink.t(f.fade) } else { ink.t((0.45 + 0.5 * own) * reveal * f.fade) };
                         pen.icon(Icon::TRASH, bin.x + bin.w / 2.0, bin.y + bin.h / 2.0, 15.0, color);
                     } else if shown {
@@ -537,7 +532,7 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
                 x = b.x - 2.0 * s;
                 let hot = ui.hover("guide-reorder", i * 2 + j, b);
                 if usable && hot > 0.0 {
-                    pen.fill(b, ink.t(0.1 * hot), b.w / 2.0);
+                    pen.panel(b, &ink.button(b.w / 2.0, s, 1.0, 0.0).faded(hot));
                 }
                 pen.icon(icon, b.x + b.w / 2.0, cy, 15.0, ink.t(if usable { 0.45 + 0.5 * hot } else { 0.15 }));
                 if usable {

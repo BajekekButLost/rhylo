@@ -3,7 +3,7 @@ use crossterm::event::KeyCode;
 use super::dialogs::modal;
 use super::icons::Icon;
 use super::motion::{self, EASE_OUT};
-use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, with_alpha};
+use super::paint::{NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color, rgba};
 use super::ui::{Hit, Ink, Ui};
 use crate::app::{App, Overlay};
 use crate::providers::provider_name;
@@ -45,13 +45,13 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
         let hot = ui.hover("nav", i, r);
         if hot > 0.0 && i != section {
-            pen.fill(r, ink.t(0.06 * hot * fade), 10.0 * s);
+            pen.panel(r, &ink.pane(12.0 * s, s, 0.0).faded(hot * fade));
         }
         ui.hits.push((r, Hit::Target(Target::Section(i))));
     }
     let pill_y = ui.motion.slide(motion::key("nav-pill", 0), section as f32 * NAV_ROW * s, motion::SLIDE);
     let pill = Rect::new(nav.x, nav.y - nav_off + pill_y, nav.w, (NAV_ROW - 4.0) * s);
-    pen.fill(pill, ink.a(0.2 * fade), 10.0 * s);
+    pen.panel(pill, &ink.tinted(12.0 * s, s, 0.0).faded(fade));
     pen.fill(Rect::new(pill.x + 4.0 * s, pill.y + 9.0 * s, 3.0 * s, pill.h - 18.0 * s), ink.a(0.9 * fade), 2.0 * s);
     for (i, sec) in secs.iter().enumerate() {
         let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
@@ -71,7 +71,8 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         Some(id) => {
             let back = Rect::new(body.x - 8.0 * s, top - 4.0 * s, 34.0 * s, 34.0 * s);
             let hot = ui.hover("crumb", 0, back);
-            pen.fill(back, ink.t((0.06 + 0.08 * hot) * fade), back.w / 2.0);
+            let down = ui.press("crumb", 0, back);
+            pen.panel(back.scale_about_center(1.0 - 0.04 * down), &ink.button(back.w / 2.0, s, hot, down).faded(fade));
             pen.icon(Icon::CHEVRON_LEFT, back.x + back.w / 2.0, back.y + back.h / 2.0, 18.0, ink.t(0.9 * fade));
             ui.hits.push((back, Hit::Target(Target::Back)));
             ui.tip(back, "Back to Providers");
@@ -125,17 +126,12 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let card = Rect::new(list.x, list.y - offset, list.w, total);
     let clip = [list.x - 2.0 * s, list.y, list.right() + 2.0 * s, list.bottom()];
     pen.clip = clip;
-    pen.panel(card, &Panel {
-        fill: ink.t(0.035 * fade),
-        border: s.max(1.0),
-        stroke: ink.t(0.07 * fade),
-        ..Panel::flat([0.0; 4], 16.0 * s)
-    });
+    pen.panel(card, &ink.pane(18.0 * s, s, 0.0).faded(fade));
     let sel_y = ui.motion.slide(motion::key("sel-y", section), sel_box.0, motion::SLIDE);
     let sel_h = ui.motion.slide(motion::key("sel-h", section), sel_box.1, motion::SLIDE);
     if !items.is_empty() && ui.focus > 0.0 {
         let r = Rect::new(card.x + 4.0 * s, card.y + sel_y + 4.0 * s, card.w - 8.0 * s, sel_h - 8.0 * s);
-        pen.fill(r, ink.a(0.13 * ui.focus * fade), 12.0 * s);
+        pen.panel(r, &ink.tinted(14.0 * s, s, 0.0).faded(ui.focus * fade));
     }
     for (i, (it, b)) in items.iter().zip(&boxes).enumerate() {
         let r = Rect::new(card.x, card.y + b.y, card.w, b.h);
@@ -149,7 +145,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         let hot = ui.hover("set-row", i, visible);
         let dim = if i == selected { 1.0 - ui.focus } else { 1.0 };
         if hot > 0.0 && dim > 0.0 && !matches!(it.kind, Kind::Info) {
-            pen.fill(Rect::new(r.x + 4.0 * s, r.y + 4.0 * s, r.w - 8.0 * s, r.h - 8.0 * s), ink.t(0.04 * hot * dim * fade), 12.0 * s);
+            pen.panel(Rect::new(r.x + 4.0 * s, r.y + 4.0 * s, r.w - 8.0 * s, r.h - 8.0 * s), &ink.pane(14.0 * s, s, 0.0).faded(hot * dim * fade));
         }
         let row_hit = match &it.kind {
             Kind::Toggle { .. } | Kind::Text { .. } | Kind::Action(_) | Kind::Provider(_) | Kind::Preset { .. } => Hit::Key(i, KeyCode::Enter),
@@ -171,7 +167,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         if b.desc_h > 0.0 {
             let desc = row_desc(app, &state, &items, it, i, selected, keyboard);
             let accent = is_sel && (state.confirm.is_some() || state.editing.is_some());
-            let color = if accent { ink.a(0.95 * fade) } else { ink.t(0.55 * fade) };
+            let color = if accent { ink.a(0.95 * fade) } else { ink.t(0.6 * fade) };
             pen.paragraph(&desc, Rect::new(lx, label_y + 23.0 * s, text_w, b.desc_h), 12.5, 500, color, TextAlign::Left);
         }
         let ctl = Rect::new(r.right() - 20.0 * s - control_w, r.y, control_w, r.h);
@@ -186,7 +182,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
                 let b = Rect::new(left - 12.0 * s - 28.0 * s, r.y + r.h / 2.0 - 14.0 * s, 28.0 * s, 28.0 * s);
                 let own = ui.hover("reset", i, b);
                 if own > 0.0 {
-                    pen.fill(b, ink.t(0.1 * own * fade), b.w / 2.0);
+                    pen.panel(b, &ink.button(b.w / 2.0, s, 1.0, 0.0).faded(own * fade));
                 }
                 pen.icon(Icon::RESET, b.x + b.w / 2.0, b.y + b.h / 2.0, 15.0, ink.t((0.35 + 0.55 * own) * show * fade));
                 ui.hits.push((b, Hit::Key(i, KeyCode::Char('r'))));
@@ -250,14 +246,14 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let dragging = ui.dragging.is_some_and(|(row, _)| row == i);
             let lift = ui.motion.hover(motion::key("slider-drag", i), dragging);
             let shown = ui.motion.slide(motion::key(&it.label, 11), frac, 0.12);
-            pen.fill(track, ink.t(0.14 * alpha), 2.0 * s);
-            pen.fill(Rect::new(track.x, track.y, track.w * shown, track.h), ink.a(0.95 * alpha), 2.0 * s);
-            let k = (14.0 + 2.0 * hot + 2.0 * lift) * s;
-            pen.panel(Rect::new(track.x + track.w * shown - k / 2.0, cy - k / 2.0, k, k), &Panel {
-                shadow: 8.0 * s,
-                shadow_alpha: 0.35 * alpha,
-                ..Panel::flat(with_alpha([1.0, 1.0, 1.0, 1.0], alpha), k / 2.0)
-            });
+            let bar = Rect::new(track.x, cy - 3.5 * s, track.w, 7.0 * s);
+            pen.panel(bar, &ink.well(bar.h / 2.0, s).faded(alpha));
+            let lit = Rect::new(bar.x, bar.y, bar.w * shown, bar.h).inset(1.0 * s);
+            if lit.w > 0.5 {
+                pen.panel(lit, &ink.gloss(rgba(ink.bright(), 0.95 * alpha), lit.h / 2.0, s));
+            }
+            let k = (16.0 + 2.0 * hot + 4.0 * lift) * s;
+            pen.panel(Rect::new(track.x + track.w * shown - k / 2.0, cy - k / 2.0, k, k), &ink.knob(k / 2.0, s).faded(alpha));
             ui.hits.push((zone, Hit::Slider(i, track)));
             track.x - k / 2.0
         }
@@ -266,12 +262,14 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let editing = state.item == i && state.editing.is_some();
             let focus = ui.motion.hover(motion::key(&it.label, 13), editing);
             let hot = ui.hover("field", i, r);
+            let well = ink.well(10.0 * s, s);
             pen.panel(r, &Panel {
-                fill: ink.t((0.06 + 0.03 * hot) * alpha),
+                fill: ink.t(0.05 + 0.03 * hot),
                 border: (1.0 + focus) * s,
-                stroke: mix_color(ink.t(0.1 * alpha), ink.a(0.9 * alpha), focus),
-                ..Panel::flat([0.0; 4], 9.0 * s)
-            });
+                stroke: mix_color(well.stroke, ink.a(0.9), focus),
+                rim: 1.0 - focus,
+                ..well
+            }.faded(alpha));
             let (text, dim) = if editing {
                 let (v, _) = draw::settings_value(app, state, it, true);
                 (v.trim_end_matches('▏').to_string(), false)
@@ -305,7 +303,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
                 x = b.x - 2.0 * s;
                 let hot = ui.hover("reorder", i * 2 + j, b);
                 if usable && hot > 0.0 {
-                    pen.fill(b, ink.t(0.1 * hot * alpha), b.w / 2.0);
+                    pen.panel(b, &ink.button(b.w / 2.0, s, 1.0, 0.0).faded(hot * alpha));
                 }
                 let a = if usable { 0.45 + 0.5 * hot } else { 0.15 };
                 pen.icon(icon, b.x + b.w / 2.0, cy, 16.0, ink.t(a * alpha));
@@ -317,7 +315,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let badge = format!("#{pos}");
             let bw = pen.measure(&badge, 12.0, 700) + 16.0 * s;
             let b = Rect::new(x - 8.0 * s - bw, cy - 11.0 * s, bw, 22.0 * s);
-            pen.fill(b, ink.t(0.08 * alpha), 11.0 * s);
+            pen.panel(b, &ink.button(11.0 * s, s, 0.0, 0.0).faded(alpha));
             pen.label_mid_center(&badge, b.x + b.w / 2.0, cy, 12.0, 700, ink.t(0.75 * alpha));
             b.x
         }
@@ -339,8 +337,8 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let hot = ui.hover("button", i, r);
             let down = ui.press("button", i, r);
             let r = r.scale_about_center(1.0 - 0.03 * down);
-            let fill = if danger { ink.a((0.16 + 0.12 * hot) * alpha) } else { ink.t((0.09 + 0.07 * hot) * alpha) };
-            pen.fill(r, fill, r.h / 2.0);
+            let look = if danger { ink.tinted(r.h / 2.0, s, hot) } else { ink.button(r.h / 2.0, s, hot, down) };
+            pen.panel(r, &Panel { inset: down, ..look }.faded(alpha));
             let shown = pen.fit(&label, 13.0, 600, ctl.w - 30.0 * s);
             pen.label_mid_center(&shown, r.x + r.w / 2.0, r.y + r.h / 2.0, 13.0, 600, ink.t(0.95 * alpha));
             ui.hits.push((r, Hit::Key(i, KeyCode::Enter)));
@@ -360,10 +358,6 @@ fn is_default(cfg: &crate::config::Config, d: &crate::config::Config, kind: &Kin
     }
 }
 
-fn mix_color(a: Color, b: Color, t: f32) -> Color {
-    [motion_mix(a[0], b[0], t), motion_mix(a[1], b[1], t), motion_mix(a[2], b[2], t), motion_mix(a[3], b[3], t)]
-}
-
 fn motion_mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -373,22 +367,24 @@ pub fn switch(ui: &mut Ui, pen: &mut Pen, r: Rect, on: bool, key: u64, ink: &Ink
     let t = ui.motion.toward(key, on, 0.2, 0.2, EASE_OUT);
     let hot = ui.hover("switch", key as usize, r);
     let down = ui.press("switch", key as usize, r);
-    pen.fill(r, mix_color(ink.t((0.16 + 0.05 * hot) * alpha), ink.a(0.95 * alpha), t), r.h / 2.0);
+    let well = ink.well(r.h / 2.0, s);
+    pen.panel(r, &Panel {
+        fill: mix_color(ink.t(0.1 + 0.05 * hot), ink.a(0.92), t),
+        stroke: ink.rim(well.stroke[3] + 0.25 * t + 0.08 * hot),
+        sheen: well.sheen + 0.1 * t,
+        ..well
+    }.faded(alpha));
     let k = r.h - 6.0 * s;
     let stretch = 4.0 * s * down;
     let x = motion_mix(r.x + 3.0 * s, r.right() - 3.0 * s - k - stretch, t);
-    pen.panel(Rect::new(x, r.y + 3.0 * s, k + stretch, k), &Panel {
-        shadow: 6.0 * s,
-        shadow_alpha: 0.3 * alpha,
-        ..Panel::flat(with_alpha([1.0, 1.0, 1.0, 1.0], alpha), k / 2.0)
-    });
+    pen.panel(Rect::new(x, r.y + 3.0 * s, k + stretch, k), &ink.knob(k / 2.0, s).faded(alpha));
 }
 
 #[allow(clippy::too_many_arguments)]
 fn segmented(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, options: &[&str], widths: &[f32], total: f32, cur: usize, row: usize, label: &str, ink: &Ink, alpha: f32) {
     let s = pen.scale;
     let r = Rect::new(ctl.right() - total, cy - 17.0 * s, total, 34.0 * s);
-    pen.fill(r, ink.t(0.07 * alpha), 10.0 * s);
+    pen.panel(r, &ink.well(r.h / 2.0, s).faded(alpha));
     let mut x = r.x + 4.0 * s;
     let mut spans = Vec::with_capacity(options.len());
     for w in widths {
@@ -398,16 +394,17 @@ fn segmented(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, options: &[&str], w
     let (sx, sw) = spans[cur.min(spans.len() - 1)];
     let px = ui.motion.slide(motion::key(label, 21), sx - r.x, motion::SLIDE);
     let pw = ui.motion.slide(motion::key(label, 22), sw, motion::SLIDE);
-    pen.panel(Rect::new(r.x + px, r.y + 4.0 * s, pw, r.h - 8.0 * s), &Panel {
+    let knob_h = r.h - 8.0 * s;
+    pen.panel(Rect::new(r.x + px, r.y + 4.0 * s, pw, knob_h), &Panel {
         shadow: 6.0 * s,
-        shadow_alpha: 0.25 * alpha,
-        ..Panel::flat(ink.a(0.85 * alpha), 7.0 * s)
-    });
+        shadow_alpha: 0.25,
+        ..ink.gloss(ink.a(0.88), knob_h / 2.0, s)
+    }.faded(alpha));
     for (j, (o, (x, w))) in options.iter().zip(spans).enumerate() {
         let seg = Rect::new(x, r.y, w, r.h);
         let hot = ui.hover(label, 100 + j, seg);
         let on = j == cur;
-        let color = if on { [0.05, 0.05, 0.07, alpha] } else { ink.t((0.65 + 0.3 * hot) * alpha) };
+        let color = if on { ink.on_accent(alpha) } else { ink.t((0.65 + 0.3 * hot) * alpha) };
         pen.label_mid_center(o, x + w / 2.0, cy, 13.0, 600, color);
         ui.hits.push((seg, Hit::Set(row, Direct::Choose(j))));
     }
@@ -422,7 +419,8 @@ fn stepper(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, value: &str, row: usi
     for (j, (b, icon, target)) in [(left, Icon::CHEVRON_LEFT, prev), (right, Icon::CHEVRON_RIGHT, next)].into_iter().enumerate() {
         let hot = ui.hover("stepper", row * 2 + j, b);
         if hot > 0.0 {
-            pen.fill(b.inset(3.0 * s), ink.t(0.1 * hot * alpha), 8.0 * s);
+            let b = b.inset(3.0 * s);
+            pen.panel(b, &ink.button(b.h / 2.0, s, 1.0, 0.0).faded(hot * alpha));
         }
         pen.icon(icon, b.x + b.w / 2.0, cy, 16.0, ink.a(alpha));
         ui.hits.push((b, Hit::Set(row, Direct::Choose(target))));
@@ -434,7 +432,7 @@ fn stepper_text(pen: &mut Pen, ctl: Rect, cy: f32, value: &str, ink: &Ink, alpha
     let s = pen.scale;
     let w = (pen.measure(value, 13.0, 600) + 84.0 * s).clamp(150.0 * s, ctl.w);
     let r = Rect::new(ctl.right() - w, cy - 17.0 * s, w, 34.0 * s);
-    pen.fill(r, ink.t(0.07 * alpha), 10.0 * s);
+    pen.panel(r, &ink.well(r.h / 2.0, s).faded(alpha));
     let shown = pen.fit(value, 13.0, 600, w - 72.0 * s);
     pen.label_mid_center(&shown, r.x + r.w / 2.0, cy, 13.0, 600, ink.t(0.92 * alpha));
     r
