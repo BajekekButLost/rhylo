@@ -518,8 +518,8 @@ impl Ui {
             let pad = if ctx.fullscreen { 72.0 } else { 40.0 } * s;
             let song_right = app.cfg.desktop.song_side == SongSide::Right;
             let (song_x, lyrics_x) = if song_right { (body.x + lyrics_w, body.x) } else { (body.x, body.x + song_w) };
-            let col = (body.w * 0.36).clamp(300.0 * s, if ctx.fullscreen { 560.0 } else { 470.0 } * s) - pad * 0.5;
-            let col = col.min(song_w - pad * 2.0);
+            let margin = (song_w * 0.12).max(pad);
+            let col = (song_w - margin * 2.0).max(240.0 * s).min(song_w);
             (
                 Rect::new(lyrics_x + pad, body.y, lyrics_w - pad * 2.0, body.h),
                 Some((Rect::new(song_x + (song_w - col) / 2.0, body.y + pad, col, body.h - pad * 2.0), true)),
@@ -775,9 +775,9 @@ impl Ui {
     fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
-        let art = r.w.min(r.h * 0.52).min(420.0 * s);
-        let text_h = 150.0 * s;
-        let block_h = art + 28.0 * s + text_h + 96.0 * s;
+        let below = 26.0 * s + 112.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
+        let art = r.w.min(r.h - below).max(120.0 * s);
+        let block_h = art + below;
         let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
         let width = art.max(260.0 * s);
         let r = Rect::new(r.x + ((r.w - width) / 2.0).max(0.0), r.y, width, r.h);
