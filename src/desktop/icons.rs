@@ -40,6 +40,8 @@ impl Icon {
     pub const ROMANIZATION: Icon = Icon('\u{e3d9}');
     pub const MAXIMIZE: Icon = Icon('\u{e112}');
     pub const MINIMIZE: Icon = Icon('\u{e11a}');
+    pub const STOP: Icon = Icon('\u{e167}');
+    pub const RADAR: Icon = Icon('\u{e497}');
 
     pub fn section(title: &str) -> Icon {
         match title {

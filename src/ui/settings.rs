@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
     Alignment, Background, ClickSeek, Config, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEY_ENV, Scenery, ScrollAnimation,
-    SyllableSpacing, VisualStyle, WindowLayout,
+    SongSide, SyllableSpacing, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
@@ -493,7 +493,7 @@ fn desktop_sections() -> Vec<Section> {
                 setting(
                     "desktop.layout",
                     "Layout",
-                    "Auto puts the cover beside the lyrics in wide windows and above them in narrow ones. Side by side and stacked keep one layout.",
+                    "Auto puts the song beside the lyrics in windows wider than 1080 pixels and above them in narrower ones. Side by side and stacked keep one layout.",
                     Kind::Choice {
                         options: &["auto", "side by side", "stacked"],
                         get: |c| match c.desktop.layout {
@@ -508,6 +508,16 @@ fn desktop_sections() -> Vec<Section> {
                                 _ => WindowLayout::Auto,
                             }
                         },
+                    },
+                ),
+                setting(
+                    "desktop.songSide",
+                    "Song side",
+                    "Which half of the window holds the cover and song details when they sit beside the lyrics.",
+                    Kind::Choice {
+                        options: &["Left", "Right"],
+                        get: |c| (c.desktop.song_side == SongSide::Right) as usize,
+                        set: |c, i| c.desktop.song_side = if i == 1 { SongSide::Right } else { SongSide::Left },
                     },
                 ),
                 setting(
@@ -604,6 +614,24 @@ fn desktop_sections() -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "desktop.statusStyle",
+                    "Style switch",
+                    "Show a Rise / Flow switch in the status bar.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.status_style,
+                        set: |c, v| c.desktop.status_style = v,
+                    },
+                ),
+                setting(
+                    "desktop.statusVocals",
+                    "Background vocals button",
+                    "Show a button in the status bar that hides or shows background vocals when the song has them.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.status_vocals,
+                        set: |c, v| c.desktop.status_vocals = v,
+                    },
+                ),
+                setting(
                     "desktop.maxFps",
                     "Frame rate limit",
                     "Display follows the screen's refresh rate. A lower cap saves power on fast screens.",
@@ -638,7 +666,7 @@ pub fn sections_for(cfg: &Config, pixel: bool, desktop: bool) -> Vec<Section> {
                     "Track header" => i.desc = "Cover, title, artist, album and the sync source beside or above the lyrics.".into(),
                     "Progress bar" => i.desc = "Song position with a bar you can click and drag to seek.".into(),
                     "Status bar" => {
-                        i.desc = "Player, lyric style and display switches, offset, Syncs, Library, Settings and fullscreen along the bottom of the window.".into()
+                        i.desc = "Player, display switches, offset, Syncs, Library, Settings and fullscreen along the bottom of the window.".into()
                     }
                     "Seek step" => i.desc = "How far the ← and → keys seek.".into(),
                     "Global offset" => i.desc = "Shifts every song's lyrics. Positive shows lines earlier. Per-track offsets add to this.".into(),
@@ -780,7 +808,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Style",
                     "Rise: per-word gradient wipe with glow and springy emphasis. Flow: one soft edge sweeping the line, rippling scroll and flame emphasis.",
                     Kind::Choice {
-                        options: &["rise", "flow"],
+                        options: &["Rise", "Flow"],
                         get: |c| (c.appearance.style == VisualStyle::Flow) as usize,
                         set: |c, i| c.appearance.style = if i == 1 { VisualStyle::Flow } else { VisualStyle::Rise },
                     },
@@ -920,6 +948,15 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                         set: |c, i| {
                             c.appearance.syllable_spacing = if i == 1 { SyllableSpacing::Separate } else { SyllableSpacing::Joined }
                         },
+                    },
+                ),
+                setting(
+                    "appearance.flowMergeWords",
+                    "Merge split words in Flow",
+                    "Flow style. Off sweeps and lifts each syllable of a split word on its own timing. On treats the whole word as one piece.",
+                    Kind::Toggle {
+                        get: |c| c.appearance.flow_merge_words,
+                        set: |c, v| c.appearance.flow_merge_words = v,
                     },
                 ),
                 setting(
@@ -1172,6 +1209,15 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     Kind::Toggle {
                         get: |c| c.lyrics.reserve_interlude_space,
                         set: |c, v| c.lyrics.reserve_interlude_space = v,
+                    },
+                ),
+                setting(
+                    "lyrics.interludesOverBackground",
+                    "Interludes over background vocals",
+                    "Show the interlude dots even while background vocals are being sung. Off waits for the background vocals to finish.",
+                    Kind::Toggle {
+                        get: |c| c.lyrics.interludes_over_background,
+                        set: |c, v| c.lyrics.interludes_over_background = v,
                     },
                 ),
                 setting(

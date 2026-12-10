@@ -208,9 +208,10 @@ impl Pen<'_> {
 
     pub fn shaped(&mut self, shaped: &Shaped, x: f32, y: f32, color: Color) {
         for g in &shaped.glyphs {
-            let Some(tile) = self.text.tile(g.key, false) else { continue };
-            let gx = (x + g.x).round() + tile.left;
-            let gy = (y + g.baseline).round() - tile.top;
+            let (key, px, py) = g.place(x, y);
+            let Some(tile) = self.text.tile(key, false) else { continue };
+            let gx = px + tile.left;
+            let gy = py - tile.top;
             self.layer.glyphs.push(GlyphInst {
                 rect: [gx, gy, tile.width, tile.height],
                 uv: tile.uv,
@@ -226,12 +227,6 @@ impl Pen<'_> {
     pub fn label(&mut self, s: &str, x: f32, y: f32, size: f32, weight: u16, color: Color) -> f32 {
         let shaped = self.shape(s, size, weight, None, Align::Left);
         self.shaped(&shaped, x, y, color);
-        shaped.width
-    }
-
-    pub fn label_right(&mut self, s: &str, right: f32, y: f32, size: f32, weight: u16, color: Color) -> f32 {
-        let shaped = self.shape(s, size, weight, None, Align::Left);
-        self.shaped(&shaped, right - shaped.width, y, color);
         shaped.width
     }
 

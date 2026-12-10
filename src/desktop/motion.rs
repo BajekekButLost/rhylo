@@ -123,7 +123,7 @@ impl Motion {
         let item = self.changes.entry(key).or_insert(Change { token, t: 1.0, dir: 0.0, seen: frame });
         item.seen = frame;
         if item.token != token {
-            item.dir = (token - item.token).signum() as f32;
+            item.dir = token.cmp(&item.token) as i32 as f32;
             item.token = token;
             item.t = 0.0;
         }
