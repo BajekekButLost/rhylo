@@ -87,10 +87,18 @@ struct Glide {
     seen: u64,
 }
 
+struct Change {
+    token: i64,
+    t: f32,
+    dir: f32,
+    seen: u64,
+}
+
 #[derive(Default)]
 pub struct Motion {
     toggles: HashMap<u64, Toggle>,
     glides: HashMap<u64, Glide>,
+    changes: HashMap<u64, Change>,
     frame: u64,
     dt: f32,
     speed: f32,
@@ -106,6 +114,24 @@ impl Motion {
         let frame = self.frame;
         self.toggles.retain(|_, v| v.seen + 2 >= frame);
         self.glides.retain(|_, v| v.seen + 2 >= frame);
+        self.changes.retain(|_, v| v.seen + 2 >= frame);
+    }
+
+    pub fn enter(&mut self, key: u64, token: i64, duration: f32) -> (f32, f32) {
+        let step = self.dt * self.speed;
+        let frame = self.frame;
+        let item = self.changes.entry(key).or_insert(Change { token, t: 1.0, dir: 0.0, seen: frame });
+        item.seen = frame;
+        if item.token != token {
+            item.dir = (token - item.token).signum() as f32;
+            item.token = token;
+            item.t = 0.0;
+        }
+        if item.t < 1.0 {
+            item.t = (item.t + step / duration.max(0.001)).min(1.0);
+            self.busy |= item.t < 1.0;
+        }
+        (EASE_OUT.ease(item.t), item.dir)
     }
 
     pub fn toward(&mut self, key: u64, on: bool, enter: f32, exit: f32, curve: Bezier) -> f32 {

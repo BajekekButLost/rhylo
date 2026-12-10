@@ -41,12 +41,15 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let nav_off = ui.scroll.view(nav_key, nav, nav_total);
     let nav_keep = ui.hits.len();
     pen.clip = nav.clip();
+    let mut hots = Vec::with_capacity(secs.len());
     for i in 0..secs.len() {
         let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
         let hot = ui.hover("nav", i, r);
+        let down = ui.press("nav", i, r);
         if hot > 0.0 && i != section {
-            pen.panel(r, &ink.pane(12.0 * s, s, 0.0).faded(hot * fade));
+            pen.panel(r.scale_about_center(1.0 - 0.02 * down), &ink.pane(12.0 * s, s, 0.0).faded(hot * fade));
         }
+        hots.push(hot);
         ui.hits.push((r, Hit::Target(Target::Section(i))));
     }
     let pill_y = ui.motion.glide(motion::key("nav-pill", 0), section as f32 * NAV_ROW * s, false);
@@ -56,8 +59,10 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     for (i, sec) in secs.iter().enumerate() {
         let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
         let on = i == section;
-        let color = if on { ink.t(fade) } else { ink.t(0.62 * fade) };
-        pen.icon(Icon::section(sec.title), r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, if on { ink.a(fade) } else { color });
+        let lit = ui.motion.latch(motion::key("nav-on", i), on, motion::FADE, motion::FADE, motion::EASE);
+        let hot = hots[i];
+        let color = ink.t((0.62 + 0.18 * hot * (1.0 - lit) + 0.38 * lit) * fade);
+        pen.icon(Icon::section(sec.title), r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, mix_color(color, ink.a(fade), lit));
         pen.label_mid(sec.title, r.x + 44.0 * s, r.y + r.h / 2.0, 14.0, if on { 600 } else { 500 }, color);
     }
     pen.clip = NO_CLIP;
@@ -67,6 +72,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
 
     let body = Rect::new(nav.right() + 36.0 * s, f.inner.y, f.inner.right() - nav.right() - 36.0 * s, f.inner.h);
     let mut top = body.y;
+    let mark = pen.layer.mark();
+    let (sec_in, sec_dir) = ui.motion.enter(motion::key("settings-section", 0), section as i64, motion::OPEN);
+    let (page_in, page_dir) = ui.motion.enter(motion::key("settings-page", 0), state.page.is_some() as i64, motion::OPEN);
     match &state.page {
         Some(id) => {
             let back = Rect::new(body.x - 8.0 * s, top - 4.0 * s, 34.0 * s, 34.0 * s);
@@ -191,6 +199,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         }
     }
     pen.clip = NO_CLIP;
+    pen.layer.fade(mark, sec_in.min(page_in));
+    let shift = ((1.0 - page_in) * page_dir * 28.0 * s, (1.0 - sec_in) * sec_dir * 16.0 * s);
+    pen.layer.transform(mark, (body.x, body.y), 1.0, shift);
     ui.clip_hits(list_keep, list);
     ui.scroll.indicator(pen, scroll_key, list, list.right() + 8.0 * s, ink, fade);
     false

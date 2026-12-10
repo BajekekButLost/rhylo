@@ -99,6 +99,29 @@ impl Layer {
         (self.quads.len(), self.glyphs.len())
     }
 
+    pub fn fade(&mut self, from: (usize, usize), k: f32) {
+        if k >= 1.0 {
+            return;
+        }
+        for q in self.quads.iter_mut().skip(from.0) {
+            if q.shape[3] > 0.0 {
+                q.shape[3] *= k;
+            } else {
+                q.fill[3] *= k;
+            }
+            q.stroke[3] *= k;
+            q.shade[3] *= k;
+            q.mat[1] *= k;
+            if q.extra[0] > 0.5 {
+                q.extra[1] *= k;
+            }
+        }
+        for g in self.glyphs.iter_mut().skip(from.1) {
+            g.lit[3] *= k;
+            g.dim[3] *= k;
+        }
+    }
+
     pub fn transform(&mut self, from: (usize, usize), origin: (f32, f32), scale: f32, shift: (f32, f32)) {
         if scale == 1.0 && shift == (0.0, 0.0) {
             return;
