@@ -774,6 +774,18 @@ pub fn player_rows(app: &App) -> Vec<PlayerRow> {
         chosen: app.cfg.player.mode == PlayerMode::Auto,
         following: false,
     };
+    let fixed = app.cfg.player.mode == PlayerMode::Fixed;
+    let chosen_bus = fixed
+        .then(|| {
+            let matching: Vec<_> = app.players.iter().filter(|p| p.matches(&app.cfg.player.target)).collect();
+            matching
+                .iter()
+                .find(|p| current.as_deref() == Some(p.bus.as_str()))
+                .or(matching.first())
+                .map(|p| p.bus.clone())
+                .or_else(|| current.clone())
+        })
+        .flatten();
     std::iter::once(auto)
         .chain(app.players.iter().map(|p| {
             let mut detail = format!("{} {}", p.status.icon(), p.process.clone().unwrap_or_else(|| p.short_bus().to_string()));
@@ -784,11 +796,10 @@ pub fn player_rows(app: &App) -> Vec<PlayerRow> {
                 detail.push_str(&format!(" · {np}"));
             }
             let following = current.as_deref() == Some(p.bus.as_str());
-            let fixed_here = app.cfg.player.mode == PlayerMode::Fixed && p.matches(&app.cfg.player.target);
             PlayerRow {
                 name: p.display_name(),
                 detail,
-                chosen: fixed_here || (following && app.cfg.player.mode == PlayerMode::Fixed),
+                chosen: chosen_bus.as_deref() == Some(p.bus.as_str()),
                 following,
             }
         }))
