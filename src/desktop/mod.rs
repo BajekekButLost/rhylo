@@ -236,7 +236,8 @@ impl Shell {
         let idle = now.saturating_duration_since(self.last_motion) > CHROME_IDLE;
         let hide = self.fullscreen && idle && matches!(app.overlay, Overlay::None) && app.guide.is_none() && self.ui.scrub.is_none();
         let goal = if hide { 0.0 } else { 1.0 };
-        let k = 1.0 - (-dt as f32 * 5.0).exp();
+        let rate = if goal > self.chrome { 14.0 } else { 4.0 } * motion::pace(app.cfg.desktop.animation_speed);
+        let k = 1.0 - (-dt as f32 * rate).exp();
         self.chrome += (goal - self.chrome) * k;
         if (self.chrome - goal).abs() < 0.004 {
             self.chrome = goal;
