@@ -511,11 +511,15 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
     ui.clip_hits(keep, view);
     ui.scroll.indicator(pen, key, view, panel.right() - 12.0 * s, ink, 1.0);
 
+    let secondary_w = nav.secondary.map_or(0.0, |i| {
+        let icon_w = if matches!(rows[i], Row::Back) { 22.0 * s } else { 0.0 };
+        pen.measure(&onboarding::row_label(&rows[i], step, app), 14.0, 600) + icon_w + 40.0 * s + 12.0 * s
+    });
     if let Some(i) = nav.primary {
         let label = onboarding::row_label(&rows[i], step, app);
         let last = matches!(rows[i], Row::Next) && step == Step::Done;
         let lw = pen.measure(&label, 14.0, 600);
-        let target = (lw + 64.0 * s).max(136.0 * s).min(foot.w * 0.62);
+        let target = (lw + 64.0 * s).max(136.0 * s).min(foot.w - secondary_w).max(96.0 * s);
         let bw = ui.motion.glide(motion::key("guide-primary-w", 0), target, false);
         let b = Rect::new(foot.right() - bw, foot.y, bw, foot.h);
         let hot = ui.hover("guide-primary", 0, b);

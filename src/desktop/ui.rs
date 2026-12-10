@@ -454,12 +454,13 @@ impl Ui {
             app.closing = None;
         }
 
-        let side = match app.cfg.desktop.layout {
-            WindowLayout::Side => w > 620.0 * s,
-            WindowLayout::Stacked => false,
-            WindowLayout::Auto => w > 1080.0 * s,
-        };
-        let guide_w = if app.guide.is_some() { (w * 0.36).clamp(340.0 * s, 460.0 * s) } else { 0.0 };
+        let side = app.guide.is_none()
+            && match app.cfg.desktop.layout {
+                WindowLayout::Side => w > 620.0 * s,
+                WindowLayout::Stacked => false,
+                WindowLayout::Auto => w > 1080.0 * s,
+            };
+        let guide_w = if app.guide.is_some() { (w * 0.44).clamp(420.0 * s, 600.0 * s).min(w * 0.62) } else { 0.0 };
         let content = Rect::new(guide_w, 0.0, w - guide_w, h);
         self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let status_h = STATUS_H * s * self.status_in;
