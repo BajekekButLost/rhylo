@@ -32,6 +32,7 @@ pub struct Input<'a> {
     pub theme: &'a Theme,
     pub follow: &'a Follow,
     pub area: Rect,
+    pub blend: bool,
     pub scale: f32,
     pub text: Rgb,
     pub reveal: f32,
@@ -70,6 +71,7 @@ pub struct LyricsView {
     style: Option<VisualStyle>,
     fade: Fade,
     last_hash: Option<u64>,
+    cols: Option<u16>,
 }
 
 fn fonts() -> Fonts {
@@ -89,14 +91,17 @@ impl LyricsView {
         self.style.is_some_and(|s| s != cfg.appearance.style)
     }
 
-    fn begin_fade(&mut self, input: &Input) {
+    fn begin_fade(&mut self, input: &Input, cols: u16) {
         let style = input.cfg.appearance.style;
-        if self.style.is_some_and(|s| s != style)
+        let restyled = self.style.is_some_and(|s| s != style);
+        let reflowed = input.blend && self.cols.is_some_and(|c| c != cols);
+        if (restyled || reflowed)
             && let Some(img) = self.image.as_ref()
         {
             self.fade = Some((img.pixels.clone(), img.width, img.height, 0.0));
         }
         self.style = Some(style);
+        self.cols = Some(cols);
     }
 
     fn unchanged(&mut self, placed: Rect) -> bool {
@@ -111,9 +116,6 @@ impl LyricsView {
     }
 
     pub fn frame(&mut self, input: &Input, text: &mut Text, layer: &mut Layer) -> Output {
-        self.begin_fade(input);
-        let loading = self.loading.take();
-        let pixel = self.pixel.get_or_insert_with(|| PixelRenderer::new(loading.and_then(|h| h.join().ok()).unwrap_or_else(fonts)));
         let d = &input.cfg.desktop;
         let area = input.area;
         let size = (d.text_size * input.scale).max(8.0);
@@ -121,6 +123,9 @@ impl LyricsView {
         let cw = ch * 0.5;
         let cols = ((area.w / cw).floor() as u16).max(1);
         let rows = ((area.h / ch).floor() as u16).max(1);
+        self.begin_fade(input, cols);
+        let loading = self.loading.take();
+        let pixel = self.pixel.get_or_insert_with(|| PixelRenderer::new(loading.and_then(|h| h.join().ok()).unwrap_or_else(fonts)));
         let cells = ratatui::layout::Rect::new(0, 0, cols, rows);
         let mut appearance = input.cfg.appearance.clone();
         appearance.renderer = Renderer::Pixel;
@@ -194,14 +199,23 @@ fn blend_fade(fade: &mut Fade, image: &mut Option<Image>, input: &Input) -> bool
     let Some(img) = image.as_mut() else { return false };
     let speed = super::motion::pace(input.cfg.desktop.animation_speed);
     *t = (*t + input.dt as f32 * speed / STYLE_FADE).min(1.0);
-    if *w != img.width || *h != img.height || old.len() != img.pixels.len() || *t >= 1.0 {
+    let (ow, oh) = (*w as usize * 4, *h as usize);
+    let nw = img.width as usize * 4;
+    if old.len() != ow * oh || img.pixels.len() != nw * img.height as usize || *t >= 1.0 {
         *fade = None;
         return false;
     }
     let k = super::motion::EASE.ease(*t);
     let keep = ((1.0 - k) * 256.0) as u32;
-    for (p, o) in img.pixels.iter_mut().zip(old.iter()) {
-        *p = ((*p as u32 * (256 - keep) + *o as u32 * keep) >> 8) as u8;
+    let mix = |p: &mut u8, o: u8| *p = ((*p as u32 * (256 - keep) + o as u32 * keep) >> 8) as u8;
+    let span = ow.min(nw);
+    for (y, row) in img.pixels.chunks_exact_mut(nw).enumerate() {
+        let (shared, rest) = row.split_at_mut(span);
+        match old.get(y * ow..y * ow + span).filter(|_| y < oh) {
+            Some(from) => shared.iter_mut().zip(from).for_each(|(p, o)| mix(p, *o)),
+            None => shared.iter_mut().for_each(|p| mix(p, 0)),
+        }
+        rest.iter_mut().for_each(|p| mix(p, 0));
     }
     true
 }

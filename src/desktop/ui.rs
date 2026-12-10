@@ -603,6 +603,7 @@ impl Ui {
                     theme: &app.theme,
                     follow: &app.follow,
                     area: lyrics_area,
+                    blend: false,
                     scale: s,
                     text: ink.text,
                     reveal: self.reveal.position as f32,
