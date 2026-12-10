@@ -10,7 +10,7 @@ use zbus::proxy::CacheProperties;
 use zbus::{Connection, ObjectPath, OwnedVariant, Variant, proxy};
 
 use super::{
-    BUS_PREFIX, Capabilities, MediaKind, PlayerCommand, PlayerEvent, PlayerInfo, Snapshot, Status, TrackMeta, choose,
+    BUS_PREFIX, Capabilities, MediaKind, PlayerCommand, PlayerEvent, PlayerInfo, Repeat, Snapshot, Status, TrackMeta, choose,
     spotify_id_from,
 };
 use crate::config::PlayerConfig;
@@ -43,6 +43,14 @@ trait Player {
     fn can_play(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn can_pause(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn shuffle(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_shuffle(&self, value: bool) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn loop_status(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn set_loop_status(&self, value: &str) -> zbus::Result<()>;
 
     #[zbus(signal)]
     fn seeked(&self, position: i64) -> zbus::Result<()>;
@@ -229,6 +237,8 @@ async fn snapshot(player: &PlayerProxy<'_>, info: &PlayerInfo) -> Snapshot {
         position: position.max(0.0),
         sampled_at,
         caps,
+        shuffle: player.shuffle().await.ok(),
+        repeat: player.loop_status().await.ok().as_deref().and_then(Repeat::parse),
     }
 }
 
@@ -463,6 +473,8 @@ async fn control(sel: &Selected, cmd: PlayerCommand) -> zbus::Result<()> {
                 }
             }
         }
+        PlayerCommand::SetShuffle(on) => sel.player.set_shuffle(on).await,
+        PlayerCommand::SetRepeat(mode) => sel.player.set_loop_status(mode.as_str()).await,
         PlayerCommand::Reconfigure(_) => Ok(()),
     }
 }

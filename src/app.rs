@@ -2067,6 +2067,26 @@ impl App {
                     let _ = self.player_tx.send(PlayerCommand::Previous);
                 }
             }
+            Action::Shuffle => {
+                if self.controls_allowed()
+                    && let Some(snap) = self.snapshot.as_mut()
+                    && let Some(on) = snap.shuffle
+                {
+                    snap.shuffle = Some(!on);
+                    let _ = self.player_tx.send(PlayerCommand::SetShuffle(!on));
+                    self.dirty = true;
+                }
+            }
+            Action::Repeat => {
+                if self.controls_allowed()
+                    && let Some(snap) = self.snapshot.as_mut()
+                    && let Some(mode) = snap.repeat
+                {
+                    snap.repeat = Some(mode.next());
+                    let _ = self.player_tx.send(PlayerCommand::SetRepeat(mode.next()));
+                    self.dirty = true;
+                }
+            }
             Action::SeekToCursor => {
                 if !self.follow.manual {
                     return;
@@ -2536,6 +2556,8 @@ mod tests {
             position: 0.0,
             sampled_at: Instant::now(),
             caps: Default::default(),
+            shuffle: None,
+            repeat: None,
         }))
     }
 

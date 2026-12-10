@@ -27,6 +27,8 @@ pub enum Action {
     Seek(i8),
     Next,
     Previous,
+    Shuffle,
+    Repeat,
     SeekToCursor,
     Fullscreen,
 }

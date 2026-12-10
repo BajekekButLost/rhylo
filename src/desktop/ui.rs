@@ -13,7 +13,7 @@ use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
 use crate::config::{SongSide, ToastPosition, VisualStyle, WindowLayout};
-use crate::player::Status;
+use crate::player::{Repeat, Status};
 use crate::ui::draw::{Target, fmt_time, source_line};
 use crate::ui::keys::Action;
 
@@ -920,13 +920,31 @@ impl Ui {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn mode_button(&mut self, pen: &mut Pen, hit_box: Rect, glyph: Icon, active: bool, index: usize, action: Action, tip: &str) {
+        let s = pen.scale;
+        let hot = self.hover("transport", index, hit_box);
+        let down = self.press("transport", index, hit_box);
+        let on = self.motion.latch(motion::key("transport-mode", index), active, motion::FADE, motion::FADE, motion::EASE_OUT);
+        let (cx, cy) = (hit_box.x + hit_box.w / 2.0, hit_box.y + hit_box.h / 2.0);
+        let button = pen.layer.mark();
+        pen.icon(glyph, cx, cy, 21.0, [1.0, 1.0, 1.0, 0.5 + 0.45 * on + 0.15 * hot - 0.15 * down]);
+        if on > 0.01 {
+            let d = 4.0 * s * (0.4 + 0.6 * on);
+            pen.panel(Rect::new(cx - d / 2.0, cy + 15.0 * s, d, d), &Panel::flat([1.0, 1.0, 1.0, 0.9 * on], d / 2.0));
+        }
+        pen.layer.transform(button, (cx, cy), 1.0 + 0.08 * hot - 0.14 * down, (0.0, 0.0));
+        self.hits.push((hit_box, Hit::Action(action)));
+        self.tip(hit_box, tip);
+    }
+
     fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, compact: bool) {
         self.avoid.push(r);
         let s = pen.scale;
         let playing = app.snapshot.as_ref().is_some_and(|x| x.status == Status::Playing);
         let big = if compact { 44.0 * s } else { 58.0 * s };
         let small = if compact { 36.0 * s } else { 44.0 * s };
-        let gap = if compact { 8.0 * s } else { 22.0 * s };
+        let gap = if compact { 8.0 * s } else { (r.w * 0.09).max(22.0 * s) };
         let total = big + small * 2.0 + gap * 2.0;
         let x0 = if compact { r.x } else { r.x + (r.w - total) / 2.0 };
         let cy = r.y + r.h / 2.0;
@@ -935,6 +953,21 @@ impl Ui {
             (Rect::new(x0 + small + gap, cy - big / 2.0, big, big), Action::PlayPause),
             (Rect::new(x0 + small + gap * 2.0 + big, cy - small / 2.0, small, small), Action::Next),
         ];
+        let modes = app.snapshot.as_ref().filter(|_| !compact).map(|x| (x.shuffle, x.repeat));
+        let edge = 40.0 * s;
+        if let Some((Some(on), _)) = modes {
+            let hit_box = Rect::new(r.x - (edge - 24.0 * s) / 2.0, cy - edge / 2.0, edge, edge);
+            self.mode_button(pen, hit_box, Icon::SHUFFLE, on, 3, Action::Shuffle, if on { "Shuffle is on" } else { "Shuffle" });
+        }
+        if let Some((_, Some(mode))) = modes {
+            let hit_box = Rect::new(r.right() - edge + (edge - 24.0 * s) / 2.0, cy - edge / 2.0, edge, edge);
+            let (glyph, tip) = match mode {
+                Repeat::Off => (Icon::REPEAT, "Repeat"),
+                Repeat::Playlist => (Icon::REPEAT, "Repeating all"),
+                Repeat::Track => (Icon::REPEAT_ONE, "Repeating this song"),
+            };
+            self.mode_button(pen, hit_box, glyph, mode != Repeat::Off, 4, Action::Repeat, tip);
+        }
         for (i, (hit_box, action)) in buttons.into_iter().enumerate() {
             let hot = self.hover("transport", i, hit_box);
             let down = self.press("transport", i, hit_box);
