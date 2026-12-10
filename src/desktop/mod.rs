@@ -511,6 +511,11 @@ impl Shell {
                 Some(Hit::Target(t)) => self.app().overlay_click(Some(t), true),
                 Some(Hit::Modal) => self.app().overlay_click(None, true),
                 Some(Hit::Close) => self.app().overlay_click(None, false),
+                Some(Hit::Dock) => {
+                    self.ui.docked = !self.ui.docked;
+                    self.app().dirty = true;
+                }
+                Some(Hit::Backdrop) if self.ui.docked && matches!(self.app().overlay, Overlay::Settings(_)) => {}
                 Some(Hit::Key(row, code)) => self.app().settings_key(row, code),
                 Some(Hit::RowKey(row, code)) => self.app().overlay_key(row, code),
                 Some(Hit::Set(row, value)) => self.app().settings_direct(row, value),

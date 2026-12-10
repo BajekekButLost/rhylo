@@ -42,6 +42,8 @@ impl Icon {
     pub const MINIMIZE: Icon = Icon('\u{e11a}');
     pub const STOP: Icon = Icon('\u{e167}');
     pub const RADAR: Icon = Icon('\u{e497}');
+    pub const DOCK_LEFT: Icon = Icon('\u{e21c}');
+    pub const UNDOCK: Icon = Icon('\u{e21d}');
 
     pub fn section(title: &str) -> Icon {
         match title {

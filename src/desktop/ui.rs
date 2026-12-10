@@ -40,6 +40,7 @@ pub enum Hit {
     Drag,
     Modal,
     Backdrop,
+    Dock,
     Close,
     Key(usize, crossterm::event::KeyCode),
     Set(usize, crate::ui::settings::Direct),
@@ -272,6 +273,8 @@ pub struct Ui {
     pub bar: Option<Rect>,
     pub guide_rect: Option<Rect>,
     pub fields: Vec<Rect>,
+    pub docked: bool,
+    pub dock_w: f32,
     pub field_scroll: std::collections::HashMap<u64, f32>,
     pub placed_fields: Vec<super::field::Placed>,
     tips: Vec<(Rect, String)>,
@@ -308,6 +311,8 @@ impl Default for Ui {
             bar: None,
             guide_rect: None,
             fields: Vec::new(),
+            docked: false,
+            dock_w: 0.0,
             field_scroll: std::collections::HashMap::new(),
             placed_fields: Vec::new(),
             tips: Vec::new(),
@@ -460,14 +465,20 @@ impl Ui {
             app.closing = None;
         }
 
+        let settings_open = matches!(app.overlay, Overlay::Settings(_));
+        let dock_full = (w * 0.55).clamp(620.0 * s, 860.0 * s).min(w * 0.66);
+        self.dock_w = if self.docked { dock_full } else { 0.0 };
+        let dock_k = self.motion.toward(motion::key("settings-dock", 0), self.docked && settings_open, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let side = app.guide.is_none()
+            && dock_k <= 0.0
             && match app.cfg.desktop.layout {
                 WindowLayout::Side => w > 620.0 * s,
                 WindowLayout::Stacked => false,
                 WindowLayout::Auto => w > 1080.0 * s,
             };
         let guide_w = if app.guide.is_some() { (w * 0.44).clamp(420.0 * s, 600.0 * s).min(w * 0.62) } else { 0.0 };
-        let content = Rect::new(guide_w, 0.0, w - guide_w, h);
+        let left = guide_w.max(dock_full * dock_k);
+        let content = Rect::new(left, 0.0, w - left, h);
         self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let status_h = STATUS_H * s * self.status_in;
         let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
@@ -626,7 +637,7 @@ impl Ui {
         frame.dim = 1.0;
         if modal > 0.001 {
             frame.blur = app.cfg.desktop.glass_blur.clamp(0.0, 1.0).max(0.05) * modal.min(1.0);
-            frame.dim = 1.0 - 0.28 * modal.min(1.0);
+            frame.dim = 1.0 - 0.28 * modal.min(1.0) * (1.0 - dock_k);
         }
         if app.guide.is_some() {
             frame.blur = frame.blur.max(app.cfg.desktop.glass_blur.clamp(0.05, 1.0));
@@ -649,9 +660,11 @@ impl Ui {
             }
             if modal > 0.001 {
                 let full = Rect::new(0.0, 0.0, w, h);
-                let k = modal.min(1.0);
-                pen.panel(full, &Panel { glass: 0.7 * k, ..Panel::flat([0.0, 0.0, 0.0, 0.26], 0.0) });
-                pen.chunk();
+                let k = modal.min(1.0) * (1.0 - dock_k);
+                if k > 0.001 {
+                    pen.panel(full, &Panel { glass: 0.7 * k, ..Panel::flat([0.0, 0.0, 0.0, 0.26], 0.0) });
+                    pen.chunk();
+                }
                 if overlay_open {
                     self.hits.push((full, Hit::Backdrop));
                 }
