@@ -70,7 +70,7 @@ The GIFs below show `rhylo tui`, the terminal mode:
   - **Smooth motion**: dialogs and menus scale in, settings pages slide, the cover crossfades between songs, and play/pause morphs.
   - **Depth of field**: lines further from the one being sung drift out of focus.
   - **Soft edges**: the lyrics fade out at the top and bottom instead of being cut off.
-  - **Fullscreen** with `F11`, the button in the status bar, a double-click or your desktop's own fullscreen shortcut. The status bar steps aside, so only the song, its controls and the lyrics remain.
+  - **Fullscreen** with `F11`, the button in the status bar, a double-click or your desktop's own fullscreen shortcut. The status bar steps aside, so only the song, its controls and the lyrics remain; move the pointer to the bottom-right corner and a fullscreen button fades in to leave again.
   - **Notifications** at the top, the bottom or any corner, always clear of the buttons.
   - **See-through window**: lower the window opacity and compositors such as Hyprland blur what is behind it.
   - Your own font, weight and lyrics size, a layout that splits the window into a song half and a lyrics half (either way round) or stacks them, and a frame rate limit.
