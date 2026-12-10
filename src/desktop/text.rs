@@ -56,6 +56,21 @@ pub struct Glyph {
     pub start: usize,
 }
 
+impl Glyph {
+    pub fn place(&self, x: f32, y: f32) -> (CacheKey, f32, f32) {
+        let k = self.key;
+        let (key, gx, gy) = CacheKey::new(
+            k.font_id,
+            k.glyph_id,
+            f32::from_bits(k.font_size_bits),
+            (x + self.x, (y + self.baseline).round()),
+            k.font_weight,
+            k.flags,
+        );
+        (key, gx as f32, gy as f32)
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Shaped {
     pub glyphs: Vec<Glyph>,
@@ -354,7 +369,7 @@ fn shape(system: &mut FontSystem, text: &str, style: &Style) -> Shaped {
                 g.font_size,
                 (0.0, 0.0),
                 g.font_weight,
-                CacheKeyFlags::empty(),
+                g.cache_key_flags | CacheKeyFlags::DISABLE_HINTING,
             );
             out.glyphs.push(Glyph {
                 key,
