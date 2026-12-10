@@ -512,7 +512,7 @@ impl Ui {
             };
         let guide_w = if app.guide.is_some() { (w * 0.44).clamp(420.0 * s, 600.0 * s).min(w * 0.62) } else { 0.0 };
         let content = Rect::new(guide_w, 0.0, w - guide_w - dock_full * dock_k * (1.0 - below), h - dock_tall * dock_k * below);
-        self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open), motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open), motion::BAR_IN, motion::BAR_OUT, motion::EASE_OUT);
         let status_h = STATUS_H * s * self.status_in;
         let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
 
@@ -872,7 +872,7 @@ impl Ui {
         let s = pen.scale;
         let bar_h = 54.0 * s;
         let shown = !(self.docked && matches!(app.overlay, Overlay::Settings(_)));
-        let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::BAR_IN, motion::BAR_OUT, motion::EASE_OUT);
         if k <= 0.001 {
             return;
         }
