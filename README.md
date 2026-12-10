@@ -65,7 +65,7 @@ The GIFs below show `rhylo tui`, the terminal mode:
   - **Made for the mouse**: every feature has a button, the wheel scrolls whatever is under the pointer, a right-click opens a menu with the common actions, and icon buttons explain themselves in tooltips. A few standard shortcuts (`Ctrl+,`, `Esc`, `F11`, `Ctrl+Q`) sit on top.
   - **Status bar** with the logo, the player, translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
   - **Focused dialogs**: the window behind an open dialog softly blurs and stays out of the way until you close it.
-  - **Settings beside the lyrics**: snap settings to the side and the lyrics move next to them, so you see every change as you make it.
+  - **Settings beside the lyrics**: snap settings to the right edge of the window, where they blend into the background and the lyrics move next to them, so you see every change as you make it.
   - **Proper text fields**: a movable cursor, selection with the mouse or `Shift`, `Ctrl+A`, copy, cut and paste.
   - **Smooth motion**: dialogs and menus scale in, settings pages slide, the cover crossfades between songs, and play/pause morphs.
   - **Depth of field**: lines further from the one being sung drift out of focus.
