@@ -3,7 +3,7 @@ pub mod raster;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use cosmic_text::{Align, Attrs, Buffer, CacheKey, Family, FontSystem, LayoutGlyph, Metrics, Shaping, SubpixelBin, SwashCache, SwashContent, Weight, Wrap};
+use cosmic_text::{Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, LayoutGlyph, Metrics, Shaping, SubpixelBin, SwashCache, SwashContent, Weight, Wrap};
 use ratatui::layout::Rect;
 
 use self::raster::{Canvas, Mask};
@@ -672,7 +672,7 @@ impl PixelRenderer {
         let k = scale / raster;
         let pen_x = origin.0 + glyph.font_size * glyph.x_offset * scale;
         let pen_y = origin.1 + (glyph.y - glyph.font_size * glyph.y_offset) * scale;
-        let (mut cache_key, _, _) = CacheKey::new(glyph.font_id, glyph.glyph_id, glyph.font_size * raster, (0.0, 0.0), glyph.font_weight, glyph.cache_key_flags);
+        let (mut cache_key, _, _) = CacheKey::new(glyph.font_id, glyph.glyph_id, glyph.font_size * raster, (0.0, 0.0), glyph.font_weight, glyph.cache_key_flags | CacheKeyFlags::DISABLE_HINTING);
         cache_key.x_bin = SubpixelBin::new(pen_x).1;
         cache_key.y_bin = SubpixelBin::new(-pen_y).1;
         let img = self.fonts.swash.get_image(&mut self.fonts.system, cache_key).as_ref()?;
