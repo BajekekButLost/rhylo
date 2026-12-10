@@ -66,8 +66,7 @@ pub struct Ctx {
 pub struct Ink {
     pub text: Rgb,
     pub accent: Rgb,
-    pub glass: Color,
-    pub stroke: Color,
+    pub tint: Rgb,
 }
 
 impl Ink {
@@ -77,8 +76,7 @@ impl Ink {
         Self {
             text,
             accent,
-            glass: [0.06, 0.06, 0.09, 0.34],
-            stroke: [1.0, 1.0, 1.0, 0.11],
+            tint: Rgb::new(0.085, 0.085, 0.1).mix(accent, 0.12),
         }
     }
 
@@ -90,15 +88,23 @@ impl Ink {
         rgba(self.accent, a)
     }
 
+    pub fn rim(&self, a: f32) -> Color {
+        rgba(Rgb::new(1.0, 1.0, 1.0).mix(self.accent, 0.12), a)
+    }
+
     pub fn panel(&self, radius: f32, scale: f32) -> Panel {
         Panel {
-            fill: self.glass,
+            fill: rgba(self.tint, 0.36),
             radius,
             border: scale.max(1.0),
-            stroke: self.stroke,
-            shadow: 28.0 * scale,
-            shadow_alpha: 0.32,
+            stroke: self.rim(0.55),
+            shadow: 22.0 * scale,
+            shadow_alpha: 0.3,
             glass: 1.0,
+            rim: 1.0,
+            sheen: 0.045,
+            cap: 0.2,
+            inset: 0.0,
         }
     }
 }
@@ -243,14 +249,7 @@ impl Ui {
         let x = (r.x + r.w / 2.0 - w / 2.0).clamp(4.0 * s, (sw - w - 4.0 * s).max(4.0 * s));
         let y = y + (1.0 - k) * 4.0 * s * if y < r.y { 1.0 } else { -1.0 };
         let b = Rect::new(x, y, w, h);
-        pen.panel(b, &Panel {
-            fill: [0.08, 0.08, 0.11, 0.78 * k],
-            stroke: with_alpha(ink.stroke, k),
-            shadow: 14.0 * s,
-            shadow_alpha: 0.3 * k,
-            glass: k,
-            ..ink.panel(8.0 * s, s)
-        });
+        pen.panel(b, &Panel { shadow: 12.0 * s, ..ink.panel(8.0 * s, s) }.faded(k));
         pen.label_mid_center(&text, b.x + b.w / 2.0, b.y + b.h / 2.0, 12.5, 600, ink.t(0.95 * k));
         waiting
     }
@@ -389,6 +388,7 @@ impl Ui {
                         shade: [0.0; 4],
                         clip,
                         extra: [2.0, alpha, 0.0, 0.0],
+                        mat: [0.0; 4],
                     });
                 }
                 out
@@ -472,6 +472,9 @@ impl Ui {
             pen.chunk();
             animating |= super::menu::draw(self, &mut pen, Rect::new(0.0, 0.0, w, h), &ink);
             animating |= self.draw_tip(&mut pen, &ink, ctx);
+        }
+        if frame.overlay.quads.iter().any(|q| q.shape[3] > 0.0) {
+            frame.blur = frame.blur.max(app.cfg.desktop.glass_blur.clamp(0.05, 1.0));
         }
         animating |= self.motion.busy || self.scroll.busy;
         Built { animating }
@@ -870,14 +873,7 @@ impl Ui {
         let x = r.x + (r.w - box_w) / 2.0;
         let y = r.bottom() - box_h - 22.0 * s + (1.0 - k.min(1.0)) * 18.0 * s;
         let alpha = k.min(1.0);
-        let panel = Panel {
-            fill: [0.08, 0.08, 0.11, 0.55 * alpha],
-            stroke: with_alpha(ink.stroke, alpha),
-            shadow_alpha: 0.3 * alpha,
-            glass: alpha,
-            ..ink.panel(box_h / 2.0, s)
-        };
-        pen.panel(Rect::new(x, y, box_w, box_h), &panel);
+        pen.panel(Rect::new(x, y, box_w, box_h), &ink.panel(box_h / 2.0, s).faded(alpha));
         pen.shaped(&shaped, x + 20.0 * s + (tw - shaped.width) / 2.0, y + 11.0 * s, ink.t(0.95 * alpha));
         false
     }

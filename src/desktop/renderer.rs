@@ -17,6 +17,7 @@ pub struct Quad {
     pub shade: [f32; 4],
     pub clip: [f32; 4],
     pub extra: [f32; 4],
+    pub mat: [f32; 4],
 }
 
 #[repr(C)]
@@ -203,6 +204,10 @@ const SEVEN: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
     0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4
 ];
 
+const EIGHT: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+    0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+];
+
 impl Renderer {
     pub fn new(gpu: &Gpu) -> Self {
         let device = &gpu.device;
@@ -228,7 +233,7 @@ impl Renderer {
         let quad = gpu::shader(device, "quad", include_str!("shaders/quad.wgsl"));
         let glyph = gpu::shader(device, "glyph", include_str!("shaders/glyph.wgsl"));
         let scenery = gpu::shader(device, "scenery", include_str!("shaders/scenery.wgsl"));
-        let quad_attrs = [instance_layout::<Quad>(&SEVEN)];
+        let quad_attrs = [instance_layout::<Quad>(&EIGHT)];
         let glyph_attrs = [instance_layout::<GlyphInst>(&SEVEN)];
         let make = |label: &'static str, shader: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, buffers: &[wgpu::VertexBufferLayout], format, blend, fragment: &'static str| {
             gpu::pipeline(

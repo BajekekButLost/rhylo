@@ -1,7 +1,7 @@
 use crossterm::event::KeyCode;
 
 use super::icons::Icon;
-use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, with_alpha};
+use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign};
 use super::ui::{Hit, Ink, Ui};
 use crate::app::{App, LyricsState, Overlay, SyncRow};
 use crate::providers::{ordered_ids, provider_name};
@@ -24,13 +24,7 @@ pub fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: 
     let fade = k.min(1.0);
     let r = full.centered(w, h).scale_about_center(0.955 + 0.045 * k);
     let r = Rect::new(r.x, r.y + (1.0 - fade) * 14.0 * s, r.w, r.h);
-    pen.panel(r, &Panel {
-        fill: [0.07, 0.07, 0.1, 0.42 * fade],
-        stroke: with_alpha(ink.stroke, fade),
-        shadow_alpha: 0.38 * fade,
-        glass: fade,
-        ..ink.panel(24.0 * s, s)
-    });
+    pen.panel(r, &ink.panel(24.0 * s, s).faded(fade));
     ui.modal_rect = Some(r);
     ui.hits.push((r, Hit::Modal));
     let pad = 28.0 * s;
@@ -436,10 +430,7 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
     let s = pen.scale;
     let Some(g) = app.guide.as_ref() else { return false };
     let panel = r.inset(14.0 * s);
-    pen.panel(panel, &Panel {
-        fill: [0.07, 0.07, 0.1, 0.42],
-        ..ink.panel(24.0 * s, s)
-    });
+    pen.panel(panel, &ink.panel(24.0 * s, s));
     let pad = 26.0 * s;
     let inner = Rect::new(panel.x + pad, panel.y + 24.0 * s, panel.w - pad * 2.0, panel.h - 48.0 * s);
     let steps = g.steps();

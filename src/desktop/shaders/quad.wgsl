@@ -17,6 +17,7 @@ struct Inst {
     @location(4) shade: vec4<f32>,
     @location(5) clip: vec4<f32>,
     @location(6) extra: vec4<f32>,
+    @location(7) mat: vec4<f32>,
 }
 
 struct Out {
@@ -29,7 +30,10 @@ struct Out {
     @location(5) shade: vec4<f32>,
     @location(6) clip: vec4<f32>,
     @location(7) extra: vec4<f32>,
+    @location(8) mat: vec4<f32>,
 }
+
+const LIGHT: vec2<f32> = vec2<f32>(-0.5, -0.866);
 
 @vertex
 fn vs(@builtin(vertex_index) vi: u32, i: Inst) -> Out {
@@ -46,12 +50,26 @@ fn vs(@builtin(vertex_index) vi: u32, i: Inst) -> Out {
     o.shade = i.shade;
     o.clip = i.clip;
     o.extra = i.extra;
+    o.mat = i.mat;
     return o;
 }
 
 fn rounded(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - half + vec2<f32>(r);
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn rounded_normal(p: vec2<f32>, half: vec2<f32>, r: f32) -> vec2<f32> {
+    let q = abs(p) - half + vec2<f32>(r);
+    let s = select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
+    if max(q.x, q.y) > 0.0 {
+        let m = max(q, vec2<f32>(0.0));
+        let l = length(m);
+        if l > 0.0001 {
+            return s * m / l;
+        }
+    }
+    return select(vec2<f32>(0.0, s.y), vec2<f32>(s.x, 0.0), q.x > q.y);
 }
 
 fn triangle(p: vec2<f32>, p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>) -> f32 {
@@ -69,6 +87,28 @@ fn triangle(p: vec2<f32>, p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>) -> f32 {
     return -sqrt(d.x) * sign(d.y);
 }
 
+fn luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+fn frosted(o: Out, half: vec2<f32>, n: vec2<f32>, d: f32) -> vec3<f32> {
+    let small = min(half.x, half.y);
+    let bend = min(small * 0.16, 7.0) * exp(d / max(small * 0.3, 1.0));
+    let uv = (o.screen - n * bend) / g.screen;
+    var c = textureSample(backdrop, samp, uv).rgb;
+    let l = luma(c);
+    c = max(mix(vec3<f32>(l), c, 1.28), vec3<f32>(0.0));
+    c = mix(c, o.fill.rgb, clamp(o.fill.a, 0.0, 1.0));
+    let cap = o.mat.z;
+    if cap > 0.0 {
+        let k = luma(c);
+        let r = k / pow(1.0 + pow(k / cap, 3.0), 1.0 / 3.0);
+        let keep = r / max(k, 0.0001);
+        c = mix(vec3<f32>(r), c * keep, 0.3 + 0.7 * keep);
+    }
+    return c;
+}
+
 @fragment
 fn fs(o: Out) -> @location(0) vec4<f32> {
     let half = o.rect.zw * 0.5;
@@ -78,22 +118,36 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let flip = select(1.0, -1.0, o.extra.w > 1.5);
     let tri = triangle(vec2<f32>(rel.x * flip, rel.y), vec2<f32>(-half.x, -half.y), vec2<f32>(half.x, 0.0), vec2<f32>(-half.x, half.y)) - o.shape.x;
     let d = select(rounded(rel, half, radius), tri, o.extra.w > 0.5);
+    let n = rounded_normal(rel, half, radius);
     let local = clamp((o.screen - o.rect.xy) / max(o.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
-    let behind = textureSample(backdrop, samp, o.screen / g.screen);
     let pic = textureSample(picture, samp, mix(o.extra.zw, vec2<f32>(1.0) - o.extra.zw, local));
     let lyr = textureSample(lyrics, samp, (o.screen - o.rect.xy) / vec2<f32>(textureDimensions(lyrics)));
     let source = select(pic, lyr, o.extra.x > 1.5);
     let inside = clamp(0.5 - d, 0.0, 1.0);
     let glass = clamp(o.shape.w, 0.0, 1.0);
-    let tint = vec4<f32>(o.fill.rgb * o.fill.a, o.fill.a);
-    var body = behind * glass * (1.0 - tint.a) + tint;
-    body = body + vec4<f32>(vec3<f32>(0.06 * glass * (1.0 - local.y)), 0.0);
+    let depth = max(-d, 0.0);
+    let facing = dot(n, LIGHT);
+    let lit = 0.16 + 0.84 * pow(0.5 + 0.5 * facing, 2.4) + 0.42 * pow(max(-facing, 0.0), 3.0);
+    let light = mix(1.0, lit, clamp(o.mat.x, 0.0, 1.0));
+    let frost = frosted(o, half, n, d);
+    var body = vec4<f32>(o.fill.rgb * o.fill.a, o.fill.a);
+    body = select(body, vec4<f32>(frost * glass, glass), glass > 0.0);
+    let sheen = o.mat.y * (1.0 - smoothstep(0.0, 0.62, local.y)) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, 1.0, abs(local.x - 0.35) * 1.6)));
+    let glow = o.mat.x * o.stroke.a * light * (0.32 * exp(-depth / max(o.shape.y * 2.0, 1.0)) + 0.14 * exp(-depth / max(o.shape.y * 9.0, 3.0)));
+    let shine = clamp(sheen + glow, 0.0, 1.0);
+    body = vec4<f32>(vec3<f32>(shine), shine) + body * (1.0 - shine);
+    let press = o.mat.w * (1.0 - smoothstep(0.0, max(min(half.x, half.y) * 0.5, 3.0), depth)) * (0.45 + 0.55 * max(-n.y, 0.0));
+    body = vec4<f32>(body.rgb * (1.0 - 0.5 * clamp(press, 0.0, 1.0)), body.a);
     body = mix(body, source * o.extra.y, clamp(o.extra.x, 0.0, 1.0));
     let ring = clamp(0.5 - abs(d + o.shape.y * 0.5) + o.shape.y * 0.5, 0.0, 1.0) * step(0.001, o.shape.y);
-    let edge = vec4<f32>(o.stroke.rgb * o.stroke.a, o.stroke.a) * ring;
+    let edge_a = o.stroke.a * clamp(light, 0.0, 1.0) * ring;
+    let edge = vec4<f32>(o.stroke.rgb * edge_a, edge_a);
     let soft = max(o.shape.z, 0.001);
     let ds = rounded(o.screen - center - vec2<f32>(0.0, o.shade.z), half, radius) - o.shade.y;
-    let shadow_alpha = o.shade.w * (1.0 - smoothstep(-soft * 0.3, soft, ds)) * (1.0 - inside) * step(0.001, o.shape.z);
+    let ambient = pow(1.0 - smoothstep(-soft * 0.35, soft, ds), 2.0);
+    let dc = rounded(o.screen - center - vec2<f32>(0.0, o.shade.z * 0.3), half, radius);
+    let contact = 1.0 - smoothstep(-1.0, max(soft * 0.16, 1.5), dc);
+    let shadow_alpha = o.shade.w * clamp(ambient * 0.8 + contact * 0.45, 0.0, 1.0) * (1.0 - inside) * step(0.001, o.shape.z);
     let shadow = vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
     let clip_in = step(o.clip.x, o.screen.x) * step(o.clip.y, o.screen.y) * step(o.screen.x, o.clip.z) * step(o.screen.y, o.clip.w);
     let filled = body * inside;

@@ -17,7 +17,6 @@ pub fn rgba(c: Rgb, a: f32) -> Color {
 pub fn with_alpha(c: Color, a: f32) -> Color {
     [c[0], c[1], c[2], c[3] * a]
 }
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -78,6 +77,10 @@ pub struct Panel {
     pub shadow: f32,
     pub shadow_alpha: f32,
     pub glass: f32,
+    pub rim: f32,
+    pub sheen: f32,
+    pub cap: f32,
+    pub inset: f32,
 }
 
 impl Panel {
@@ -90,6 +93,21 @@ impl Panel {
             shadow: 0.0,
             shadow_alpha: 0.0,
             glass: 0.0,
+            rim: 0.0,
+            sheen: 0.0,
+            cap: 0.0,
+            inset: 0.0,
+        }
+    }
+
+    pub fn faded(self, k: f32) -> Self {
+        Self {
+            stroke: with_alpha(self.stroke, k),
+            shadow_alpha: self.shadow_alpha * k,
+            glass: self.glass * k,
+            sheen: self.sheen * k,
+            fill: if self.glass > 0.0 { self.fill } else { with_alpha(self.fill, k) },
+            ..self
         }
     }
 }
@@ -113,9 +131,10 @@ impl Pen<'_> {
             shape: [p.radius, p.border, p.shadow, p.glass],
             fill: p.fill,
             stroke: p.stroke,
-            shade: [0.0, 0.0, p.shadow * 0.25, p.shadow_alpha],
+            shade: [0.0, 0.0, p.shadow * 0.3, p.shadow_alpha],
             clip: self.clip,
             extra: [0.0; 4],
+            mat: [p.rim, p.sheen, p.cap, p.inset],
         });
     }
 
@@ -132,6 +151,7 @@ impl Pen<'_> {
             shade: [0.0, 0.0, shadow * 0.3, 0.45 * alpha],
             clip: self.clip,
             extra: [1.0, alpha, 0.0, 0.0],
+            mat: [0.0; 4],
         });
     }
 

@@ -1,5 +1,5 @@
 use super::motion::{self, EASE_OUT};
-use super::paint::{Panel, Pen, Rect, with_alpha};
+use super::paint::{Panel, Pen, Rect};
 use super::ui::{Hit, Ink, Ui};
 use crate::ui::keys::Action;
 
@@ -117,14 +117,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, full: Rect, ink: &Ink) -> bool {
     let rect = Rect::new(x, y, width, height);
     let fade = k.min(1.0);
     let shown = Rect::new(rect.x, rect.y - (1.0 - fade) * 6.0 * s, rect.w, rect.h).scale_about_center(0.97 + 0.03 * fade);
-    pen.panel(shown, &Panel {
-        fill: [0.07, 0.07, 0.1, 0.8 * fade],
-        stroke: with_alpha(ink.stroke, fade),
-        shadow: 22.0 * s,
-        shadow_alpha: 0.34 * fade,
-        glass: fade,
-        ..ink.panel(12.0 * s, s)
-    });
+    pen.panel(shown, &Panel { shadow: 18.0 * s, ..ink.panel(14.0 * s, s) }.faded(fade));
     if open {
         ui.hits.push((rect, Hit::MenuArea));
     }
