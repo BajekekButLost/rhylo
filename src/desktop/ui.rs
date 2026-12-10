@@ -914,6 +914,11 @@ impl Ui {
         }
         let size = (app.cfg.desktop.text_size * 0.8).clamp(22.0, 48.0);
         let shaped = pen.shape(&title, size, 700, Some(r.w), TextAlign::Left);
+        let mark = size * 2.6 * s;
+        let mark_y = cy - shaped.height - mark - 14.0 * s;
+        if matches!(app.lyrics, LyricsState::NoPlayer | LyricsState::NoTrack) && mark_y >= r.y + 12.0 * s {
+            self.logo(pen, Rect::new(r.x - mark * 0.03, mark_y, mark, mark), 1.0);
+        }
         pen.shaped(&shaped, r.x, cy - shaped.height, ink.t(0.9));
         if !hint.is_empty() {
             pen.paragraph(&hint, Rect::new(r.x, cy + 10.0 * s, r.w.min(620.0 * s), 200.0 * s), 16.0, 500, ink.t(0.6), TextAlign::Left);
