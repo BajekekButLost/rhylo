@@ -27,6 +27,7 @@ const STATUS_ICON_GAP: f32 = 7.0;
 const STATUS_GAP: f32 = 4.0;
 const STATUS_ICON: f32 = 14.0;
 const STATUS_TEXT: f32 = 12.5;
+const DOCK_BOTTOM_BELOW: f32 = 1080.0;
 const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -277,6 +278,7 @@ pub struct Ui {
     pub docked: bool,
     pub dock: Rect,
     pub dock_k: f32,
+    pub dock_bottom: f32,
     pub nav_collapsed: bool,
     pub nav_choice: Option<bool>,
     pub nav_narrow: Option<bool>,
@@ -319,6 +321,7 @@ impl Default for Ui {
             docked: false,
             dock: Rect::new(0.0, 0.0, 0.0, 0.0),
             dock_k: 0.0,
+            dock_bottom: 0.0,
             nav_collapsed: false,
             nav_choice: None,
             nav_narrow: None,
@@ -476,7 +479,11 @@ impl Ui {
 
         let settings_open = matches!(app.overlay, Overlay::Settings(_));
         let dock_full = (w * 0.55).clamp(620.0 * s, 860.0 * s).min(w * 0.66);
-        self.dock = Rect::new(w - dock_full, 0.0, dock_full, h);
+        let dock_tall = (h * 0.58).clamp(380.0 * s, 640.0 * s).min(h * 0.72);
+        let below = self.motion.toward(motion::key("settings-dock-bottom", 0), w < DOCK_BOTTOM_BELOW * s, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
+        self.dock_bottom = below;
+        let mix = |a: f32, b: f32| a + (b - a) * below;
+        self.dock = Rect::new(mix(w - dock_full, 0.0), mix(0.0, h - dock_tall), mix(dock_full, w), mix(h, dock_tall));
         self.dock_k = self.motion.toward(motion::key("settings-docked", 0), self.docked, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let dock_k = self.motion.toward(motion::key("settings-dock", 0), self.docked && settings_open, motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let side = app.guide.is_none()
@@ -487,7 +494,7 @@ impl Ui {
                 WindowLayout::Auto => w > 1080.0 * s,
             };
         let guide_w = if app.guide.is_some() { (w * 0.44).clamp(420.0 * s, 600.0 * s).min(w * 0.62) } else { 0.0 };
-        let content = Rect::new(guide_w, 0.0, w - guide_w - dock_full * dock_k, h);
+        let content = Rect::new(guide_w, 0.0, w - guide_w - dock_full * dock_k * (1.0 - below), h - dock_tall * dock_k * below);
         self.status_in = self.motion.toward(motion::key("status-shown", 0), app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open), motion::OPEN, motion::CLOSE, motion::EASE_OUT);
         let status_h = STATUS_H * s * self.status_in;
         let body = Rect::new(content.x, content.y, content.w, content.h - status_h);
@@ -691,7 +698,14 @@ impl Ui {
                     self.modal_rect = None;
                 }
                 let side = if matches!(app.overlay, Overlay::Settings(_)) || matches!(app.closing, Some(Overlay::Settings(_))) { self.dock_k } else { 0.0 };
-                pen.layer.transform(mark, (w / 2.0, h / 2.0), 1.0 - grow * settle * (1.0 - side), (rise * 3.0 * s * settle * side, rise * s * settle * (1.0 - side)));
+                let away = rise * 3.0 * s * settle * side;
+                let below = self.dock_bottom;
+                pen.layer.transform(
+                    mark,
+                    (w / 2.0, h / 2.0),
+                    1.0 - grow * settle * (1.0 - side),
+                    (away * (1.0 - below), away * below + rise * s * settle * (1.0 - side)),
+                );
                 pen.chunk();
             }
             animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
