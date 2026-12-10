@@ -1193,6 +1193,15 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "lyrics.interludesOverBackground",
+                    "Interludes over background vocals",
+                    "Show the interlude dots even while background vocals are being sung. Off waits for the background vocals to finish.",
+                    Kind::Toggle {
+                        get: |c| c.lyrics.interludes_over_background,
+                        set: |c, v| c.lyrics.interludes_over_background = v,
+                    },
+                ),
+                setting(
                     "lyrics.joinSplitWords",
                     "Join split words",
                     "Merge syllables of one word into a single unit for a smoother wipe.",

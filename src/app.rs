@@ -391,6 +391,7 @@ impl App {
             extend_lines: self.cfg.appearance.style == VisualStyle::Flow || fade,
             join_split_words: self.cfg.lyrics.join_split_words,
             fix_background: self.cfg.lyrics.fix_background_lines,
+            background_interludes: self.cfg.lyrics.interludes_over_background || !self.cfg.lyrics.background_vocals,
         }
     }
 
@@ -1480,6 +1481,8 @@ impl App {
             || self.cfg.appearance.fade_previous != old.appearance.fade_previous
             || self.cfg.lyrics.interludes != old.lyrics.interludes
             || self.cfg.lyrics.interlude_threshold_secs != old.lyrics.interlude_threshold_secs
+            || self.cfg.lyrics.interludes_over_background != old.lyrics.interludes_over_background
+            || self.cfg.lyrics.background_vocals != old.lyrics.background_vocals
             || self.cfg.lyrics.join_split_words != old.lyrics.join_split_words
             || self.cfg.lyrics.fix_background_lines != old.lyrics.fix_background_lines;
         if prep_changed {

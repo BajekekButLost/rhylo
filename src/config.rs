@@ -452,6 +452,7 @@ pub struct LyricsConfig {
     pub interludes: bool,
     pub interlude_threshold_secs: f64,
     pub reserve_interlude_space: bool,
+    pub interludes_over_background: bool,
     pub join_split_words: bool,
     pub resume_follow_secs: f64,
 }
@@ -466,6 +467,7 @@ impl Default for LyricsConfig {
             interludes: true,
             interlude_threshold_secs: 3.0,
             reserve_interlude_space: false,
+            interludes_over_background: false,
             join_split_words: false,
             resume_follow_secs: 5.0,
         }

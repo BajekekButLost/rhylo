@@ -47,6 +47,7 @@ pub struct PrepareOptions {
     pub extend_lines: bool,
     pub join_split_words: bool,
     pub fix_background: bool,
+    pub background_interludes: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -198,22 +199,28 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
         }
     }
     let threshold = opts.interlude_threshold;
+    let mut sung_until = 0.0f64;
     for i in 0..n {
         let line = &lyrics.lines[i];
         if opts.interludes {
-            let prev_end = if i == 0 { 0.0 } else { lyrics.lines[i - 1].end };
-            if line.start - prev_end >= threshold {
+            let (prev_end, next_start) = if opts.background_interludes {
+                (if i == 0 { 0.0 } else { lyrics.lines[i - 1].end }, line.start)
+            } else {
+                (sung_until, line.background.iter().map(|b| b.start).fold(line.start, f64::min))
+            };
+            if next_start - prev_end >= threshold {
                 items.push(Item {
                     kind: ItemKind::Interlude {
                         start: prev_end,
-                        end: line.start,
+                        end: next_start,
                     },
                     start: prev_end,
-                    end: line.start,
+                    end: next_start,
                     opposite: line.opposite,
                 });
             }
         }
+        sung_until = sung_until.max(line.end).max(line.full_end());
         items.push(Item {
             kind: ItemKind::Line(i),
             start: line.start,
@@ -284,6 +291,7 @@ mod tests {
             extend_lines: false,
             join_split_words: false,
             fix_background: false,
+            background_interludes: false,
         }
     }
 
@@ -302,6 +310,28 @@ mod tests {
         assert!(matches!(p.items[3].kind, ItemKind::Interlude { .. }));
         assert_eq!(p.scroll_target(7.2), 1);
         assert_eq!(p.scroll_target(10.0), 3);
+    }
+
+    #[test]
+    fn interludes_wait_for_background_vocals() {
+        let mut first = line(5.0, 7.0, "a");
+        first.background.push(VocalGroup::single("(echo)".into(), 7.0, 11.0));
+        let l = Lyrics {
+            kind: SyncKind::Syllable,
+            lines: vec![first, line(15.0, 16.0, "b"), line(16.5, 17.0, "c"), line(20.5, 21.0, "d")],
+            credits: Credits::default(),
+            language: None,
+            instrumental: false,
+        };
+        let p = prepare(&l, opts());
+        let gaps: Vec<(f64, f64)> = p.items.iter().filter(|i| matches!(i.kind, ItemKind::Interlude { .. })).map(|i| (i.start, i.end)).collect();
+        assert_eq!(gaps, vec![(0.0, 5.0), (11.0, 15.0), (17.0, 20.5)]);
+        let mut l = l;
+        l.lines[0].background[0].end = 13.0;
+        let p = prepare(&l, opts());
+        assert!(!p.items.iter().any(|i| matches!(i.kind, ItemKind::Interlude { start, .. } if start > 10.0 && start < 15.0)));
+        let p = prepare(&l, PrepareOptions { background_interludes: true, ..opts() });
+        assert!(p.items.iter().any(|i| matches!(i.kind, ItemKind::Interlude { start, end } if start == 7.0 && end == 15.0)));
     }
 
     #[test]
