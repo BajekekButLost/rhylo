@@ -31,6 +31,7 @@ const DOCK_BOTTOM_BELOW: f32 = 1080.0;
 const CORNER_NEAR: f32 = 18.0;
 const CORNER_FAR: f32 = 260.0;
 const LYRIC_BOXES: usize = 2;
+const LYRIC_TINTS: usize = 8;
 const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1398,17 +1399,19 @@ impl Ui {
             self.lyric_hover.push((time, 0.0, r));
         }
         let pressed = self.pressed.is_some();
+        let tint = app.cfg.desktop.hover_highlight == HoverHighlight::Colored;
+        let (fade_in, fade_out, curve) = if tint { (motion::TINT_IN, motion::TINT_OUT, motion::EASE) } else { (motion::POP_IN, motion::POP_OUT, motion::EASE_OUT) };
         let mut hover = std::mem::take(&mut self.lyric_hover);
         for (time, k, r) in &mut hover {
             let on = target.is_some_and(|(t, _)| t == *time);
             let key = motion::key("lyric-hover", time.to_bits() as usize);
-            *k = self.motion.toward(key, on, motion::POP_IN, motion::POP_OUT, motion::EASE_OUT);
+            *k = self.motion.toward(key, on, fade_in, fade_out, curve);
             if let Some(found) = if on { target.map(|(_, r)| r) } else { self.locate_lyric(*time, *r) } {
                 *r = found;
             }
         }
         hover.retain(|(time, k, _)| *k > 0.001 || target.is_some_and(|(t, _)| t == *time));
-        let excess = hover.len().saturating_sub(LYRIC_BOXES);
+        let excess = hover.len().saturating_sub(if tint { LYRIC_TINTS } else { LYRIC_BOXES });
         hover.drain(..excess);
         self.lyric_hover = hover;
         let down = self.motion.press(motion::key("lyric-hover", 0), target.is_some() && pressed);
