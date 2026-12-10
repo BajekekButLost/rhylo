@@ -218,9 +218,10 @@ fn draw_credits(layer: &mut Layer, text: &mut Text, lines: &[CreditLine], x: f32
         let a = if c.emphasis { 0.7 } else { 0.5 } * alpha;
         let color: Color = [ink.r, ink.g, ink.b, a];
         for g in &c.shaped.glyphs {
-            let Some(tile) = text.tile(g.key, false) else { continue };
-            let gx = (x + g.x).round() + tile.left;
-            let gy = (cy + g.baseline).round() - tile.top;
+            let (key, px, py) = g.place(x, cy);
+            let Some(tile) = text.tile(key, false) else { continue };
+            let gx = px + tile.left;
+            let gy = py - tile.top;
             layer.glyphs.push(GlyphInst {
                 rect: [gx, gy, tile.width, tile.height],
                 uv: tile.uv,
