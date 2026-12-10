@@ -897,12 +897,13 @@ impl Ui {
         if cut - lit.x > 0.5 {
             let keep = pen.clip;
             pen.clip = [keep[0].max(lit.x - 1.0), keep[1], keep[2].min(cut), keep[3]];
-            pen.panel(lit, &Panel { shadow: 0.0, ..ink.gloss(rgba(ink.bright(), 0.96), lit.h / 2.0, s) });
+            pen.panel(lit, &Panel::flat([1.0, 1.0, 1.0, 0.92], lit.h / 2.0));
             pen.clip = keep;
         }
         if hot > 0.01 {
             let k = (10.0 + 10.0 * hot) * s;
-            pen.panel(Rect::new(bar.x + bar.w * frac - k / 2.0, bar.y + thick / 2.0 - k / 2.0, k, k), &ink.knob(k / 2.0, s).faded(hot));
+            let knob = Panel { fill: [1.0, 1.0, 1.0, 1.0], ..ink.knob(k / 2.0, s) };
+            pen.panel(Rect::new(bar.x + bar.w * frac - k / 2.0, bar.y + thick / 2.0 - k / 2.0, k, k), &knob.faded(hot));
         }
         let hit = Rect::new(track.x - 8.0 * s, track.y - 12.0 * s, track.w + 16.0 * s, 26.0 * s);
         self.bar = Some(bar);
