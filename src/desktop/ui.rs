@@ -28,6 +28,8 @@ const STATUS_GAP: f32 = 4.0;
 const STATUS_ICON: f32 = 14.0;
 const STATUS_TEXT: f32 = 12.5;
 const DOCK_BOTTOM_BELOW: f32 = 1080.0;
+const CORNER_NEAR: f32 = 18.0;
+const CORNER_FAR: f32 = 260.0;
 const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -301,6 +303,7 @@ pub struct Ui {
     tip_shown: Option<(String, Rect)>,
     pub menu: Option<super::menu::Menu>,
     pub modal_rect: Option<Rect>,
+    pub corner: Option<Rect>,
     pub last_item: Option<usize>,
     pub scroll: Scrolls,
     pub keyboard: bool,
@@ -346,6 +349,7 @@ impl Default for Ui {
             tip_shown: None,
             menu: None,
             modal_rect: None,
+            corner: None,
             last_item: None,
             scroll: Scrolls::default(),
             keyboard: false,
@@ -727,6 +731,7 @@ impl Ui {
                 );
                 pen.chunk();
             }
+            self.corner_button(&mut pen, &ink, ctx, (w, h), overlay_open);
             animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
             pen.chunk();
             animating |= super::menu::draw(self, &mut pen, Rect::new(0.0, 0.0, w, h), &ink);
@@ -1371,6 +1376,37 @@ impl Ui {
             edge,
             ..Default::default()
         };
+    }
+
+    fn corner_button(&mut self, pen: &mut Pen, ink: &Ink, ctx: &Ctx, (w, h): (f32, f32), blocked: bool) {
+        let s = pen.scale;
+        let size = STATUS_PILL * s;
+        let margin = STATUS_MARGIN * s;
+        let r = Rect::new(w - margin - size, h - margin - size, size, size);
+        let shown = ctx.fullscreen && !blocked;
+        self.corner = shown.then_some(r);
+        let near = match ctx.cursor.filter(|_| shown && !ctx.cursor_hidden) {
+            Some((x, y)) => {
+                let dx = (r.x - x).max(x - r.right()).max(0.0);
+                let dy = (r.y - y).max(y - r.bottom()).max(0.0);
+                let d = (dx * dx + dy * dy).sqrt();
+                1.0 - ((d - CORNER_NEAR * s) / ((CORNER_FAR - CORNER_NEAR) * s)).clamp(0.0, 1.0)
+            }
+            None => 0.0,
+        };
+        let a = (self.motion.glide(motion::key("corner-fullscreen", 0), near * 100.0, false) / 100.0).clamp(0.0, 1.0);
+        if a <= 0.005 {
+            return;
+        }
+        let a = a * a * (3.0 - 2.0 * a);
+        let hot = self.hover("corner-fullscreen", 0, r);
+        let down = self.press("corner-fullscreen", 0, r);
+        pen.panel(r.scale_about_center(1.0 - 0.03 * down), &ink.bar_chip(size / 2.0, s, hot, down).faded(a));
+        self.status_content(pen, r, Some(Icon::MINIMIZE), "", ink.t((0.74 + 0.24 * hot) * a));
+        if near >= 0.999 {
+            self.hits.push((r, Hit::Action(Action::Fullscreen)));
+            self.tip(r, "Exit fullscreen");
+        }
     }
 
     fn draw_toast(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) -> bool {
