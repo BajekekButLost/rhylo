@@ -212,8 +212,9 @@ impl Shell {
             return;
         }
         self.art_url = url.clone();
+        let slot = self.ui.art.change(image.is_some());
         if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
-            r.set_cover(gpu, image.as_deref());
+            r.set_cover(gpu, image.as_deref(), slot);
         }
         let colors = match image.as_deref() {
             Some(img) => scenery::extract(img),

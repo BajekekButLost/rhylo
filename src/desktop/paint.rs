@@ -146,7 +146,7 @@ impl Pen<'_> {
         self.panel(r, &Panel::flat(color, radius));
     }
 
-    pub fn picture(&mut self, r: Rect, radius: f32, alpha: f32, shadow: f32) {
+    pub fn picture(&mut self, r: Rect, radius: f32, alpha: f32, shadow: f32, slot: u32) {
         self.layer.quads.push(Quad {
             rect: [r.x, r.y, r.w, r.h],
             shape: [radius, 0.0, shadow, 0.0],
@@ -154,7 +154,7 @@ impl Pen<'_> {
             stroke: [0.0; 4],
             shade: [0.0, 0.0, shadow * 0.3, 0.45 * alpha],
             clip: self.clip,
-            extra: [1.0, alpha, 0.0, 0.0],
+            extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 0.0],
             mat: [0.0; 4],
         });
     }

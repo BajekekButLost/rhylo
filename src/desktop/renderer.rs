@@ -356,9 +356,9 @@ impl Renderer {
                 },
             ],
         });
-        let picture = texture(device, "picture", PICTURE, PICTURE, wgpu::TextureFormat::Rgba8Unorm);
+        let picture = texture(device, "picture", PICTURE * 2, PICTURE, wgpu::TextureFormat::Rgba8Unorm);
         let picture_view = picture.create_view(&Default::default());
-        upload(&gpu.queue, &picture, 0, 0, PICTURE, PICTURE, &vec![0u8; (PICTURE * PICTURE * 4) as usize]);
+        upload(&gpu.queue, &picture, 0, 0, PICTURE * 2, PICTURE, &vec![0u8; (PICTURE * PICTURE * 8) as usize]);
         let scenery_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scenery"),
             layout: &scenery_layout,
@@ -394,7 +394,7 @@ impl Renderer {
         }
     }
 
-    pub fn set_cover(&mut self, gpu: &Gpu, image: Option<&image::RgbaImage>) {
+    pub fn set_cover(&mut self, gpu: &Gpu, image: Option<&image::RgbaImage>, slot: u32) {
         if let Some(img) = image {
             let big = if img.width() == PICTURE && img.height() == PICTURE {
                 img.clone()
@@ -408,7 +408,7 @@ impl Renderer {
                 p[1] = (p[1] as f32 * a).round() as u8;
                 p[2] = (p[2] as f32 * a).round() as u8;
             }
-            upload(&gpu.queue, &self.picture, 0, 0, PICTURE, PICTURE, big.as_raw());
+            upload(&gpu.queue, &self.picture, PICTURE * slot.min(1), 0, PICTURE, PICTURE, big.as_raw());
         }
     }
 

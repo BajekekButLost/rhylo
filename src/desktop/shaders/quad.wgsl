@@ -120,7 +120,7 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let d = select(rounded(rel, half, radius), tri, o.extra.w > 0.5);
     let n = rounded_normal(rel, half, radius);
     let local = clamp((o.screen - o.rect.xy) / max(o.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
-    let pic = textureSample(picture, samp, mix(o.extra.zw, vec2<f32>(1.0) - o.extra.zw, local));
+    let pic = textureSample(picture, samp, vec2<f32>(o.extra.z + clamp(local.x, 0.001, 0.999) * 0.5, local.y));
     let lyr = textureSample(lyrics, samp, (o.screen - o.rect.xy) / vec2<f32>(textureDimensions(lyrics)));
     let source = select(pic, lyr, o.extra.x > 1.5);
     let inside = clamp(0.5 - d, 0.0, 1.0);

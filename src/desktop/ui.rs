@@ -225,7 +225,30 @@ impl Ink {
     }
 }
 
+#[derive(Default)]
+pub struct Art {
+    current: Option<u32>,
+    previous: Option<u32>,
+    generation: i64,
+    used: u32,
+}
+
+impl Art {
+    pub fn change(&mut self, image: bool) -> u32 {
+        self.previous = self.current;
+        self.generation += 1;
+        if image {
+            self.used = if self.current.is_some() { 1 - self.used } else { self.used };
+            self.current = Some(self.used);
+        } else {
+            self.current = None;
+        }
+        self.used
+    }
+}
+
 pub struct Ui {
+    pub art: Art,
     pub lyrics: LyricsView,
     pub hits: Vec<(Rect, Hit)>,
     pub scrub: Option<f64>,
@@ -254,6 +277,7 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
+            art: Art::default(),
             lyrics: LyricsView::default(),
             hits: Vec::new(),
             scrub: None,
@@ -604,15 +628,38 @@ impl Ui {
     }
 
     fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) {
+        let shown = |slot: Option<u32>| slot.filter(|_| app.cfg.appearance.album_art);
+        let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
+        let hot = self.hover("cover", 0, r);
+        let r = r.scale_about_center(1.0 + 0.012 * hot);
+        let lift = 1.0 + 0.25 * hot;
+        if k < 1.0 {
+            self.art_layer(pen, shown(self.art.previous), r, ink, 1.0 - k.powi(3), lift);
+        }
+        let mark = pen.layer.mark();
+        self.art_layer(pen, shown(self.art.current), r, ink, k, lift);
+        pen.layer.transform(mark, (r.x + r.w / 2.0, r.y + r.h / 2.0), 0.96 + 0.04 * k, (0.0, 0.0));
+    }
+
+    fn track_in(&mut self, track: &crate::player::TrackMeta) -> f32 {
+        let token = motion::key(&track.title, track.artists.len()) ^ motion::key(&track.artists.join(","), 0);
+        self.motion.enter(motion::key("track-text", 0), token as i64, motion::OPEN * 1.4).0
+    }
+
+    fn art_layer(&self, pen: &mut Pen, slot: Option<u32>, r: Rect, ink: &Ink, alpha: f32, lift: f32) {
         let radius = r.w * 0.06;
-        if app.artwork.is_some() && app.cfg.appearance.album_art {
-            pen.picture(r, radius, 1.0, 34.0 * pen.scale);
-        } else {
-            pen.panel(r, &Panel {
-                fill: [ink.accent.r * 0.35, ink.accent.g * 0.35, ink.accent.b * 0.35, 0.55],
-                ..ink.panel(radius, pen.scale)
-            });
-            pen.icon(Icon::MUSIC, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.3 / pen.scale, ink.t(0.5));
+        let s = pen.scale;
+        match slot {
+            Some(slot) => pen.picture(r, radius, alpha, 34.0 * s * lift, slot),
+            None => {
+                let mark = pen.layer.mark();
+                pen.panel(r, &Panel {
+                    fill: [ink.accent.r * 0.35, ink.accent.g * 0.35, ink.accent.b * 0.35, 0.55],
+                    ..ink.panel(radius, s)
+                });
+                pen.icon(Icon::MUSIC, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.3 / s, ink.t(0.5));
+                pen.layer.fade(mark, alpha);
+            }
         }
     }
 
@@ -627,6 +674,8 @@ impl Ui {
         self.cover(pen, app, cover, ink);
         let mut y = cover.bottom() + 26.0 * s;
         let width = art.max(260.0 * s);
+        let text_in = self.track_in(track);
+        let mark = pen.layer.mark();
         let title = pen.shape(&track.title, 25.0, 700, Some(width), TextAlign::Left);
         let title = if title.lines > 2 {
             let short = pen.fit(&track.title, 25.0, 700, width * 1.8);
@@ -648,6 +697,8 @@ impl Ui {
             pen.fitted(&source, r.x, y + 2.0 * s, width, 13.0, 600, ink.a(0.9));
             y += 22.0 * s;
         }
+        pen.layer.fade(mark, text_in);
+        pen.layer.slide(mark, (0.0, (1.0 - text_in) * 8.0 * s));
         y += 18.0 * s;
         if app.cfg.appearance.show_progress {
             self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx, false);
@@ -665,12 +716,16 @@ impl Ui {
         let x = cover.right() + 18.0 * s;
         let width = r.right() - x;
         let mut y = cover.y + 2.0 * s;
+        let text_in = self.track_in(track);
+        let mark = pen.layer.mark();
         pen.fitted(&track.title, x, y, width, 21.0, 700, ink.t(0.97));
         y += 28.0 * s;
         pen.fitted(&track.artists.join(", "), x, y, width, 15.0, 500, ink.t(0.72));
         y += 22.0 * s;
         let source = source_line(app);
         pen.fitted(&source, x, y, width, 12.5, 600, ink.a(0.9));
+        pen.layer.fade(mark, text_in);
+        pen.layer.slide(mark, ((1.0 - text_in) * 8.0 * s, 0.0));
         self.draw_footer_bar(pen, app, body, ink, ctx);
     }
 
