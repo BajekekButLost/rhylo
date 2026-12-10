@@ -53,23 +53,27 @@ The GIFs below show `rhylo tui`, the terminal mode:
 - **Word-, line- and unsynced lyrics** from six sources, all queried at the same time. The best sync wins.
 - **A desktop window** (`rhylo`), drawn on the GPU:
   - **Scenery**: a background that lets the album's colours drift slowly behind the lyrics. It only uses the cover's colours and rests while the music is paused.
-  - **Glass dialogs**: settings, the sync picker, the library and the welcome tour sit on frosted panels.
+  - **Glass everywhere**: settings, dialogs, menus, tooltips, the progress bar and every button are frosted glass with a soft rim light.
+  - **Made for the mouse**: every feature has a button, the wheel scrolls whatever is under the pointer, a right-click opens a menu with the common actions, and icon buttons explain themselves in tooltips. A few standard shortcuts (`Ctrl+,`, `Esc`, `F11`, `Ctrl+Q`) sit on top.
+  - **Status bar** with the player, a Rise / Flow switch, translation, romanization and background-vocal switches, Syncs, Library, Settings and fullscreen.
+  - **Smooth motion**: dialogs and menus scale in, settings pages slide, the cover crossfades between songs, and play/pause morphs.
   - **Depth of field**: lines further from the one being sung drift out of focus.
-  - **Fullscreen** with `F11`, with controls that fade away when the mouse is still.
+  - **Fullscreen** with `F11`, the button in the status bar or a double-click, with controls that fade away when the mouse is still.
   - **See-through window**: lower the window opacity and compositors such as Hyprland blur what is behind it.
   - Your own font, weight and lyrics size, a layout that puts the cover beside or above the lyrics, and a frame rate limit.
 - **A terminal mode** (`rhylo tui`) with two renderers:
   - **Pixel**: real fonts with blur, scaling and glow, drawn with the kitty graphics protocol (the GIFs above).
   - **Cell**: truecolor terminal text that works in any modern terminal. Rhylo falls back to it when the terminal can't show images.
 
-  It has two animation styles, **Spring** (a per-word gradient wipe with glow and springy emphasis) and **Bloom** (one soft edge sweeping the line, rippling scroll and flame emphasis), and look presets that switch between the default "Rhylo" look and a "Spicy Lyrics" look in one go.
+  It has look presets that switch between the default "Rhylo" look and a "Spicy Lyrics" look in one go.
+- **Two animation styles** in the window and the terminal: **Rise** (a per-word gradient wipe with glow and springy emphasis) and **Flow** (one soft edge sweeping the line, rippling scroll and flame emphasis).
 - **Album-art theming**: lyrics and background take their colours from the album cover, with the cover shown next to the lyrics.
 - **Duets, background vocals, translations and romanization** when the sync has them. Duet singers sit on opposite sides.
 - **Interlude dots** during instrumental breaks.
 - **Local library**: import your own syncs from a file, the clipboard or a URL, in [many formats](#local-library).
 - **Per-track timing offsets**, set live while the song plays and remembered for next time.
 - **Playback controls**: play/pause, seek, skip, scrub the progress bar and click a lyric to jump to it. Turn them off to keep Rhylo read-only.
-- **Mouse support**: wheel scrolling and clicking through lyrics, dialogs and settings.
+- **Mouse support in the terminal**: wheel scrolling and clicking through lyrics, dialogs and settings. The terminal stays keyboard-first; the window is made for the mouse.
 - **In-app settings** for everything, plus a short welcome tour on first launch.
 - **Cached lyrics**, so repeat plays need no requests.
 - **In-app updates**: get told about new releases and install them without leaving Rhylo.
@@ -134,9 +138,9 @@ To update, pull and run the same `cargo install` command again.
 
 ### Updating
 
-Rhylo looks for a new release on GitHub when it starts and every 12 hours while it runs. When one is out, it says so and shows "update vX.Y.Z" in the status bar. Press `U` (or click that) to open Settings → Updates, then Enter to download it. The download is checked with `--version` before it replaces the running copy, and Enter once more restarts into the new version. Otherwise the new version starts the next time you open Rhylo.
+Rhylo looks for a new release on GitHub when it starts and every 12 hours while it runs. When one is out, it says so and shows "update vX.Y.Z" in the status bar. Click that (or press `U`) to open Settings → Updates and download it from there (Enter in the terminal). The download is checked with `--version` before it replaces the running copy, and the same button (or Enter) once more restarts into the new version. Otherwise the new version starts the next time you open Rhylo.
 
-- **Check for updates** (on by default): turn it off and Rhylo never contacts GitHub on its own. Enter on "Rhylo update" still checks by hand.
+- **Check for updates** (on by default): turn it off and Rhylo never contacts GitHub on its own. Clicking "Rhylo update" (Enter in the terminal) still checks by hand.
 - **Install updates automatically** (off by default): download and install a new release as soon as it is found.
 
 In-app updates need a prebuilt binary for your system (Linux x86_64) and write access to the folder Rhylo is in. Builds running from a `cargo build` `target/` folder don't update themselves; pull and rebuild them instead.
@@ -157,7 +161,7 @@ From a shell, `rhylo update` does the same, and `rhylo update --from-source` bui
    - the most useful keys.
 
    You can skip it at any time and run it again from Settings → About → Welcome tour.
-4. Press `Esc` for settings and `?` for every key. In the window, `F11` switches to fullscreen.
+4. In the window, click Settings in the status bar (or press `Ctrl+,`) and right-click for more; `F11` switches to fullscreen. In the terminal, press `Esc` for settings and `?` for every key.
 
 ## Command line
 
@@ -183,7 +187,7 @@ Every command, option and output format is described in **[CLI.md](CLI.md)**. `r
 
 ## Key bindings
 
-Every key, grouped like the in-app help, is listed in **[KEYBINDINGS.md](KEYBINDINGS.md)**. In the app, press `?` to see them.
+Every key and the window's mouse actions are listed in **[KEYBINDINGS.md](KEYBINDINGS.md)**. In the terminal, press `?` to see them.
 
 ## How lyrics are picked
 
@@ -200,7 +204,7 @@ Not happy with the pick? Press `s` to see every result from every provider and c
 
 ## Lyrics providers
 
-Reorder providers, turn them on or off, and change their options in Settings → Providers. Enter opens a provider's settings, Space toggles it, and `Shift+↑`/`↓` or `K`/`J` move it.
+Reorder providers, turn them on or off, and change their options in Settings → Providers. In the window, click a provider to open its settings, flip its switch to turn it on or off, and use its up and down arrows to move it. In the terminal, Enter opens a provider's settings, Space toggles it, and `Shift+↑`/`↓` or `K`/`J` move it.
 
 | # | Provider | Key needed | How it looks songs up |
 | --- | --- | --- | --- |
@@ -238,7 +242,7 @@ Rhylo always shows where the lyrics came from:
 
 ## Local library
 
-Press `L` to open the library. It shows your saved syncs as cards; press `i` or choose "Import a new sync" to add one for the playing song.
+Click Library in the window's status bar (or press `L`) to open the library. It shows your saved syncs as cards; choose "Import a new sync" (or press `i`) to add one for the playing song, and click a card's bin twice to remove it.
 
 **Sources:**
 
@@ -279,7 +283,7 @@ In Settings → Scenery:
 | Motion | How fast the colours drift in `flow` (0 to 3×, 1× by default). The drift rests while the music is paused |
 | Vibrance | How saturated the album colours are. 0 turns them grey |
 | Dim | Darkens the background so the lyrics stand out |
-| Glass blur | How strongly the frosted panels (settings, dialogs, the tour) blur what is behind them |
+| Glass blur | How strongly the frosted glass (settings, dialogs, menus, tooltips, the tour) blurs what is behind it |
 | Window opacity | Below 1 the window turns see-through, and compositors such as Hyprland blur whatever is behind it |
 
 In Settings → Window:
@@ -291,7 +295,7 @@ In Settings → Window:
 | Font / Font weight | Font family and weight of the lyrics and the interface. An empty font picks a clean sans-serif font that is installed |
 | Depth of field | Lines further from the one being sung drift slightly out of focus |
 | Animation speed | Speed of every transition: scrolling lines, words, panels and the background fade |
-| Start in fullscreen | Open the window in fullscreen. `F11` switches at any time |
+| Start in fullscreen | Open the window in fullscreen. `F11`, the status bar button or a double-click switch at any time |
 | Hide idle controls | In fullscreen, fade out the pointer, the controls and the status bar after a few seconds without moving the mouse |
 | Frame rate limit | `display` follows the screen's refresh rate; a lower cap saves power on fast screens |
 
@@ -321,7 +325,7 @@ In Settings → Appearance (Mouse is in Settings → Scrolling):
 | Background | `none` (keep the terminal background), `solid` or `gradient` |
 | Line gap | Blank rows between lyric lines |
 | Depth dimming | Makes lines further from the current one fainter (cell renderer) |
-| Syllable spacing | `joined` keeps syllables touching, `separate` scales each one on its own (pixel renderer, Spring style) |
+| Syllable spacing | `joined` keeps syllables touching, `separate` scales each one on its own (pixel renderer, Rise style) |
 | Frame rate / Pixel frame rate | How often each renderer draws |
 | Mouse | Turn it off to keep your terminal's own text selection |
 
