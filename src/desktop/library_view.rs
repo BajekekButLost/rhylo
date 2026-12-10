@@ -97,7 +97,7 @@ fn library_page(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, body: 
         _ => None,
     };
     let this_song = d.track_entry().map(|e| e.id.as_str());
-    let span = 0.26 + 0.04 * n.min(12) as f32;
+    let span = 0.22 + 0.015 * n.min(8) as f32;
     let elapsed = ui.motion.toward(motion::key("library-cards-in", 0), true, span, 0.1, LINEAR) * span;
     let keep = ui.hits.len();
     pen.clip = grid.clip();
@@ -106,7 +106,7 @@ fn library_page(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, body: 
         if base.bottom() < grid.y || base.y > grid.bottom() {
             continue;
         }
-        let k = EASE_OUT.ease(((elapsed - 0.04 * i.min(12) as f32) / 0.26).clamp(0.0, 1.0));
+        let k = EASE_OUT.ease(((elapsed - 0.015 * i.min(8) as f32) / 0.22).clamp(0.0, 1.0));
         let mark = pen.layer.mark();
         let look = CardLook {
             selected: d.selected == i + 1 && ui.keyboard,
