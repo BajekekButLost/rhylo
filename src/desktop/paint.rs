@@ -161,6 +161,21 @@ impl Pen<'_> {
         });
     }
 
+    pub fn triangle(&mut self, r: Rect, color: Color, radius: f32, left: bool) {
+        let r = r.inset(radius);
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [radius, 0.0, radius, 0.0],
+            fill: color,
+            stroke: [0.0; 4],
+            shade: [0.0; 4],
+            clip: self.clip,
+            extra: [0.0, 0.0, 0.0, if left { 2.0 } else { 1.0 }],
+            mat: [0.0; 4],
+            edge: [self.edge[0], self.edge[1], 0.0, 0.0],
+        });
+    }
+
     pub fn fill(&mut self, r: Rect, color: Color, radius: f32) {
         self.panel(r, &Panel::flat(color, radius));
     }

@@ -974,24 +974,40 @@ impl Ui {
             let b = hit_box;
             let main = action == Action::PlayPause;
             let color = [1.0, 1.0, 1.0, 0.8 + 0.2 * hot - 0.15 * down];
-            let glyph_w = b.w * if main { 0.6 } else { 0.56 } / s;
+            let glyph_h = b.h * if main { 0.62 } else { 0.48 };
             let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
             let button = pen.layer.mark();
             match action {
                 Action::PlayPause => {
                     let p = self.motion.latch(motion::key("transport-playing", 0), playing, motion::FADE, motion::FADE, motion::EASE_OUT);
-                    for (glyph, k, nudge) in [(Icon::PAUSE, p, 0.0), (Icon::PLAY, 1.0 - p, b.w * 0.04)] {
+                    for (pause, k) in [(true, p), (false, 1.0 - p)] {
                         if k <= 0.01 {
                             continue;
                         }
                         let mark = pen.layer.mark();
-                        pen.icon(glyph, cx + nudge, cy, glyph_w, color);
+                        let radius = glyph_h * 0.09;
+                        if pause {
+                            let bar = glyph_h * 0.3;
+                            let gap = glyph_h * 0.24;
+                            pen.fill(Rect::new(cx - gap / 2.0 - bar, cy - glyph_h / 2.0, bar, glyph_h), color, radius);
+                            pen.fill(Rect::new(cx + gap / 2.0, cy - glyph_h / 2.0, bar, glyph_h), color, radius);
+                        } else {
+                            let w = glyph_h * 0.88;
+                            pen.triangle(Rect::new(cx - w * 0.42, cy - glyph_h / 2.0, w, glyph_h), color, radius, false);
+                        }
                         pen.layer.fade(mark, k);
                         pen.layer.transform(mark, (cx, cy), 0.6 + 0.4 * k, (0.0, 0.0));
                     }
                 }
-                Action::Previous => pen.icon(Icon::SKIP_BACK, cx, cy, glyph_w, color),
-                _ => pen.icon(Icon::SKIP_FORWARD, cx, cy, glyph_w, color),
+                _ => {
+                    let left = action == Action::Previous;
+                    let w = glyph_h * 0.86;
+                    let x = cx - w;
+                    let radius = glyph_h * 0.08;
+                    for j in 0..2 {
+                        pen.triangle(Rect::new(x + w * j as f32, cy - glyph_h / 2.0, w, glyph_h), color, radius, left);
+                    }
+                }
             }
             pen.layer.transform(button, (cx, cy), 1.0 + 0.08 * hot - 0.14 * down, (0.0, 0.0));
             self.hits.push((hit_box, Hit::Action(action)));

@@ -8,8 +8,6 @@ pub struct Icon(pub char);
 impl Icon {
     pub const PLAY: Icon = Icon('\u{e13c}');
     pub const PAUSE: Icon = Icon('\u{e12e}');
-    pub const SKIP_BACK: Icon = Icon('\u{e15f}');
-    pub const SKIP_FORWARD: Icon = Icon('\u{e160}');
     pub const SHUFFLE: Icon = Icon('\u{e15e}');
     pub const REPEAT: Icon = Icon('\u{e146}');
     pub const REPEAT_ONE: Icon = Icon('\u{e1fd}');
