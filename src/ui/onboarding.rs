@@ -126,7 +126,7 @@ impl Part {
 pub struct Onboarding {
     pub step: Step,
     pub selected: usize,
-    pub editing: Option<String>,
+    pub editing: Option<crate::ui::textedit::TextEdit>,
     pub found_at: Option<Instant>,
     pub auto_advance: bool,
     pub stores_syncs: Option<bool>,
@@ -381,7 +381,7 @@ pub fn row_label(row: &Row, step: Step, app: &App) -> String {
     }
 }
 
-pub fn row_value(row: &Row, app: &App, editing: Option<&str>) -> String {
+pub fn row_value(row: &Row, app: &App, editing: Option<&crate::ui::textedit::TextEdit>) -> String {
     match row {
         Row::Auto => if app.cfg.player.mode == PlayerMode::Auto { "✓" } else { "" }.into(),
         Row::Player(i) => {
@@ -395,8 +395,8 @@ pub fn row_value(row: &Row, app: &App, editing: Option<&str>) -> String {
             }
         }
         Row::Setting(it) => match (editing, &it.kind) {
-            (Some(buf), Kind::Text { secret: true, .. }) => format!("{}▏", "•".repeat(buf.chars().count())),
-            (Some(buf), _) => format!("{buf}▏"),
+            (Some(buf), Kind::Text { secret: true, .. }) => format!("{}▏", "•".repeat(buf.text().chars().count())),
+            (Some(buf), _) => buf.with_caret("▏"),
             _ => settings::value_text(&app.cfg, &it.kind),
         },
         Row::Provider(id) => settings::value_text(&app.cfg, &Kind::Provider(id.clone())),
@@ -878,7 +878,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect, hits: &mut UiHits) {
         nav_started |= nav;
         let is_sel = i == selected;
         let row_bg = if is_sel { sel_bg } else { bg };
-        let editing = guide.editing.as_deref().filter(|_| is_sel);
+        let editing = guide.editing.as_ref().filter(|_| is_sel);
         let label = row_label(row, guide.step, app);
         let mut value = row_value(row, app, editing);
         if is_sel && editing.is_none() && row.adjustable() {

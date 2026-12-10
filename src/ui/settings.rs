@@ -8,6 +8,7 @@ use crate::config::{
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
+use crate::ui::textedit::{Edit, TextEdit};
 
 pub const PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: real fonts with depth blur in the pixel renderer, an album-coloured gradient, syllables that grow on their own and a page that glides as one. Rhylo is the default look.";
 pub const CELL_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics brings the Spicy Lyrics look to text: an album-coloured gradient, glowing words and a page that glides as one. Rhylo is the default look.";
@@ -1533,7 +1534,7 @@ pub struct SettingsState {
     pub section: usize,
     pub item: usize,
     pub page: Option<String>,
-    pub editing: Option<String>,
+    pub editing: Option<TextEdit>,
     pub confirm: Option<SettingsAction>,
     pub pixel: bool,
 }
@@ -1585,6 +1586,7 @@ pub enum SettingsOutcome {
     Changed,
     Action(SettingsAction),
     Locked(String),
+    Copy(String),
 }
 
 pub fn lock_message(o: &crate::overrides::Override) -> String {
@@ -1700,7 +1702,7 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
         match key.code {
             KeyCode::Esc => state.editing = None,
             KeyCode::Enter => {
-                let value = buf.clone();
+                let value = buf.text().to_string();
                 state.editing = None;
                 if let Kind::Text { set, .. } = &current.kind {
                     set(cfg, value);
@@ -1708,23 +1710,15 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
                 }
             }
             KeyCode::Tab if matches!(current.kind, Kind::Text { folder: true, .. }) => {
-                if let Some(done) = crate::ui::library::complete_path(buf, true) {
-                    *buf = done;
+                if let Some(done) = crate::ui::library::complete_path(buf.text(), true) {
+                    buf.set(done);
                 }
             }
-            KeyCode::Backspace => {
-                buf.pop();
-            }
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => buf.clear(),
-            KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                let trimmed = buf.trim_end().len();
-                buf.truncate(trimmed);
-                while buf.chars().last().is_some_and(|c| !c.is_whitespace()) {
-                    buf.pop();
+            _ => {
+                if let Edit::Copy(s) = buf.key(key) {
+                    return SettingsOutcome::Copy(s);
                 }
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => buf.push(c),
-            _ => {}
         }
         return SettingsOutcome::None;
     }
@@ -1826,7 +1820,7 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
                 return SettingsOutcome::Changed;
             }
             Kind::Text { get, secret, .. } => {
-                state.editing = Some(if *secret { String::new() } else { get(cfg) });
+                state.editing = Some(TextEdit::new(if *secret { String::new() } else { get(cfg) }));
             }
             Kind::Provider(id) => {
                 if key.code == KeyCode::Enter {
@@ -1862,7 +1856,7 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
 
 pub fn paste(state: &mut SettingsState, text: &str) {
     if let Some(buf) = state.editing.as_mut() {
-        buf.push_str(text.trim_matches(['\n', '\r']));
+        buf.paste(text);
     }
 }
 
@@ -2054,7 +2048,7 @@ mod tests {
                 section: 0,
                 item: 2,
                 page: Some(crate::providers::lrcred::ID.into()),
-                editing: Some("draft".into()),
+                editing: Some(TextEdit::new("draft")),
                 confirm: Some(SettingsAction::ClearCache),
                 pixel: true,
             };

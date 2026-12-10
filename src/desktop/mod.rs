@@ -678,6 +678,11 @@ impl ApplicationHandler<UserEvent> for Shell {
                 if let Some(key) = input::key_event(&event.logical_key, self.mods) {
                     self.app().key(key);
                 }
+                if let Some(text) = self.app().clipboard_out.take() {
+                    std::thread::spawn(move || {
+                        let _ = input::copy(&text);
+                    });
+                }
                 if self.app().fullscreen_toggle {
                     self.app().fullscreen_toggle = false;
                     self.toggle_fullscreen();

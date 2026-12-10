@@ -24,6 +24,7 @@ use crate::ui::keys::{self, Action};
 use crate::ui::library::{self as library_ui, ImportRequest, LibraryDialog};
 use crate::ui::onboarding::{self, Onboarding, Row as GuideRow, Step};
 use crate::ui::settings::{self, Kind, SettingsAction, SettingsOutcome, SettingsState};
+use crate::ui::textedit::{Edit, TextEdit};
 use crate::update::{self, Release, Status as UpdateStatus};
 
 const FETCH_DEBOUNCE: Duration = Duration::from_millis(350);
@@ -187,6 +188,7 @@ pub struct App {
     settings_left: Option<(SettingsState, Instant)>,
     pub guide: Option<Onboarding>,
     pub toast: Option<(String, Instant)>,
+    pub clipboard_out: Option<String>,
     pub quit: bool,
     start: Instant,
     last_frame: Instant,
@@ -263,6 +265,7 @@ impl App {
             settings_left: None,
             guide: None,
             toast: None,
+            clipboard_out: None,
             quit: false,
             start: now,
             last_frame: now,
@@ -931,6 +934,7 @@ impl App {
                     SettingsOutcome::Changed => self.apply_config(&old),
                     SettingsOutcome::Action(a) => self.settings_action(a),
                     SettingsOutcome::Locked(m) => self.notify(m),
+                    SettingsOutcome::Copy(s) => self.clipboard_out = Some(s),
                 }
                 return;
             }
@@ -964,6 +968,7 @@ impl App {
                     library_ui::Outcome::Import(req) => self.start_import(req),
                     library_ui::Outcome::Apply(entry) => self.apply_entry(entry),
                     library_ui::Outcome::Remove(entry) => self.remove_entry(entry),
+                    library_ui::Outcome::Copy(s) => self.clipboard_out = Some(s),
                 }
                 return;
             }
@@ -2187,14 +2192,13 @@ impl App {
 
     fn on_guide_key(&mut self, key: KeyEvent) -> bool {
         let Some((rows, sel, _, editing)) = self.guide_state() else { return false };
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         if editing {
             let Some(g) = self.guide.as_mut() else { return false };
             match key.code {
                 KeyCode::Esc => g.editing = None,
                 KeyCode::Enter => {
-                    let value = g.editing.take().unwrap_or_default();
+                    let value = g.editing.take().map(TextEdit::into_text).unwrap_or_default();
                     if let Some(Kind::Text { set, .. }) = rows[sel].kind() {
                         let old = self.cfg.clone();
                         set(&mut self.cfg, value);
@@ -2203,23 +2207,18 @@ impl App {
                 }
                 KeyCode::Tab if rows[sel].is_folder() => {
                     if let Some(buf) = g.editing.as_mut()
-                        && let Some(done) = library_ui::complete_path(buf, true)
+                        && let Some(done) = library_ui::complete_path(buf.text(), true)
                     {
-                        *buf = done;
+                        buf.set(done);
                     }
                 }
-                KeyCode::Backspace => {
-                    if let Some(buf) = g.editing.as_mut() {
-                        buf.pop();
+                _ => {
+                    if let Some(buf) = g.editing.as_mut()
+                        && let Edit::Copy(s) = buf.key(key)
+                    {
+                        self.clipboard_out = Some(s);
                     }
                 }
-                KeyCode::Char('u') if ctrl => g.editing = Some(String::new()),
-                KeyCode::Char(c) if !ctrl => {
-                    if let Some(buf) = g.editing.as_mut() {
-                        buf.push(c);
-                    }
-                }
-                _ => {}
             }
             return true;
         }
@@ -2296,7 +2295,7 @@ impl App {
                 Kind::Text { get, secret, .. } => {
                     let start = if *secret { String::new() } else { get(&self.cfg) };
                     if let Some(g) = self.guide.as_mut() {
-                        g.editing = Some(start);
+                        g.editing = Some(TextEdit::new(start));
                     }
                 }
                 kind => self.guide_change(kind, 1, false),
@@ -2310,7 +2309,7 @@ impl App {
                     if let Some(i) = rows.iter().position(GuideRow::is_folder) {
                         g.selected = i;
                         let current = self.cfg.providers.local_library.default_dir.clone();
-                        g.editing = Some(if current.is_empty() { "~/".into() } else { current });
+                        g.editing = Some(TextEdit::new(if current.is_empty() { "~/".into() } else { current }));
                     }
                     self.guide = Some(g);
                 } else {
@@ -2376,8 +2375,8 @@ impl App {
         let is_text = rows[sel].is_text();
         let Some(g) = self.guide.as_mut() else { return };
         match g.editing.as_mut() {
-            Some(buf) => buf.push_str(text),
-            None if is_text => g.editing = Some(text.to_string()),
+            Some(buf) => buf.paste(text),
+            None if is_text => g.editing = Some(TextEdit::new(text)),
             None => {}
         }
     }
@@ -2642,7 +2641,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         let g = app.guide.as_ref().unwrap();
         assert_eq!(g.stores_syncs, Some(true));
-        assert_eq!(g.editing.as_deref(), Some("~/"));
+        assert_eq!(g.editing.as_ref().map(|e| e.text()), Some("~/"));
         assert!(g.rows(&app)[g.selected].is_folder());
         let shown = screen(&mut app, 160, 40);
         assert!(shown.iter().any(|l| l.contains("Library location")));
@@ -2650,9 +2649,9 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("rhylo-tour-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("syncs-folder")).unwrap();
-        app.guide.as_mut().unwrap().editing = Some(format!("{}/syncs-f", dir.display()));
+        app.guide.as_mut().unwrap().editing = Some(TextEdit::new(format!("{}/syncs-f", dir.display())));
         press(&mut app, KeyCode::Tab);
-        assert_eq!(app.guide.as_ref().unwrap().editing.clone(), Some(format!("{}/syncs-folder/", dir.display())));
+        assert_eq!(app.guide.as_ref().unwrap().editing.as_ref().map(|e| e.text().to_string()), Some(format!("{}/syncs-folder/", dir.display())));
         press(&mut app, KeyCode::Esc);
         assert!(app.guide.as_ref().unwrap().editing.is_none());
         assert_eq!(step(&app), Step::Library);
@@ -2833,7 +2832,7 @@ mod tests {
         let key_row = rows.iter().position(|r| r.is_text()).unwrap();
         app.guide_select(key_row);
         app.on_event(Event::Paste("sl_sk_secret\n".into()));
-        assert_eq!(app.guide.as_ref().unwrap().editing.as_deref(), Some("sl_sk_secret"));
+        assert_eq!(app.guide.as_ref().unwrap().editing.as_ref().map(|e| e.text()), Some("sl_sk_secret"));
         let shown = screen(&mut app, 160, 40);
         assert!(shown.iter().any(|l| l.contains("••••••••••••▏")));
         assert!(!shown.iter().any(|l| l.contains("sl_sk_secret")));

@@ -275,7 +275,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> bo
     let pixel = g.pixel;
     let cx = Ctx {
         step,
-        editing: editing.as_deref(),
+        editing: editing.as_ref().map(|e| e.text()),
         stores: g.stores_syncs,
         import: g.import,
     };

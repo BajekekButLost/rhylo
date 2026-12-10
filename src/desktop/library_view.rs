@@ -578,7 +578,7 @@ fn field(ui: &mut Ui, pen: &mut Pen, d: &LibraryDialog, row: usize, ctl: Rect, c
     let tx = r.x + 34.0 * s;
     let max = r.right() - 12.0 * s - tx;
     let (text, dim) = match &d.editing {
-        Some(buf) if editing => (buf.clone(), false),
+        Some(buf) if editing => (buf.text().to_string(), false),
         _ => match d.location() {
             "" if d.form.source == SourceKind::Url => ("https://example.com/song.ttml".to_string(), true),
             "" => ("~/Music/lyrics/song.lrc".to_string(), true),

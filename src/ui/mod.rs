@@ -3,6 +3,7 @@ pub mod keys;
 pub mod library;
 pub mod onboarding;
 pub mod settings;
+pub mod textedit;
 
 pub fn jump_group(starts: &[usize], selected: usize, dir: i32) -> Option<usize> {
     if starts.is_empty() {

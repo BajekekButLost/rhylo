@@ -702,12 +702,12 @@ fn draw_settings(f: &mut Frame, app: &App, hits: &mut UiHits) {
 
 pub fn settings_value(app: &App, state: &settings::SettingsState, it: &settings::Item, is_sel: bool) -> (String, bool) {
     if is_sel && state.editing.is_some() {
-        let buf = state.editing.as_deref().unwrap_or("");
+        let buf = state.editing.clone().unwrap_or_default();
         let shown = match &it.kind {
-            Kind::Text { secret: true, .. } => "•".repeat(buf.chars().count()),
-            _ => buf.to_string(),
+            Kind::Text { secret: true, .. } => format!("{}▏", "•".repeat(buf.text().chars().count())),
+            _ => buf.with_caret("▏"),
         };
-        (format!("{shown}▏"), false)
+        (shown, false)
     } else if matches!(it.kind, Kind::Action(settings::SettingsAction::Update)) {
         (app.update.value(), false)
     } else {
@@ -877,7 +877,7 @@ pub fn library_form_row(app: &App, d: &LibraryDialog, row: LibRow, is_sel: bool)
         LibRow::Location => {
             let url = d.form.source == SourceKind::Url;
             let value = match (&d.editing, d.location()) {
-                (Some(buf), _) if is_sel => format!("{buf}▏"),
+                (Some(buf), _) if is_sel => buf.with_caret("▏"),
                 (_, "") if url => "(https://example.com/song.ttml)".to_string(),
                 (_, "") => "(~/Music/lyrics/song.lrc)".to_string(),
                 (_, loc) => loc.to_string(),
