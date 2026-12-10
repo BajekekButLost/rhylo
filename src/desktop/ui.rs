@@ -992,15 +992,18 @@ impl Ui {
             return false;
         }
         let max_w = (r.w - 80.0 * s).min(680.0 * s);
-        let shaped = pen.shape(&self.toast_text, 14.5, 600, Some(max_w - 40.0 * s), TextAlign::Center);
-        let tw = shaped.width.min(max_w - 40.0 * s);
-        let box_w = tw + 40.0 * s;
+        let pad = 22.0 * s;
+        let natural = pen.measure(&self.toast_text, 14.5, 600).ceil() + 2.0;
+        let tw = natural.min(max_w - pad * 2.0);
+        let shaped = pen.shape(&self.toast_text, 14.5, 600, Some(tw), TextAlign::Center);
+        let box_w = tw + pad * 2.0;
         let box_h = shaped.height + 22.0 * s;
         let x = r.x + (r.w - box_w) / 2.0;
         let y = r.bottom() - box_h - 22.0 * s + (1.0 - k.min(1.0)) * 18.0 * s;
         let alpha = k.min(1.0);
-        pen.panel(Rect::new(x, y, box_w, box_h), &ink.panel(box_h / 2.0, s).faded(alpha));
-        pen.shaped(&shaped, x + 20.0 * s + (tw - shaped.width) / 2.0, y + 11.0 * s, ink.t(0.95 * alpha));
+        let radius = if shaped.lines > 1 { 18.0 * s } else { box_h / 2.0 };
+        pen.panel(Rect::new(x, y, box_w, box_h), &ink.panel(radius, s).faded(alpha));
+        pen.shaped(&shaped, x + pad, y + 11.0 * s, ink.t(0.95 * alpha));
         false
     }
 }
