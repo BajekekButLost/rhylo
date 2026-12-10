@@ -46,6 +46,7 @@ use crate::ui::keys::Action;
 
 pub const APP_ID: &str = "rhylo";
 const IDLE_TICK: Duration = Duration::from_millis(250);
+const FULLSCREEN_SETTLE: Duration = Duration::from_secs(1);
 const CHROME_IDLE: Duration = Duration::from_millis(2600);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const DEFAULT_INTERVAL: f64 = 1.0 / 60.0;
@@ -114,6 +115,8 @@ struct Shell {
     last_motion: Instant,
     fullscreen: bool,
     start_fullscreen: bool,
+    x11: bool,
+    fullscreen_pending: Option<Instant>,
     start: Instant,
     last_frame: Instant,
     animating: bool,
@@ -150,6 +153,8 @@ impl Shell {
             last_motion: now,
             fullscreen: false,
             start_fullscreen,
+            x11: false,
+            fullscreen_pending: None,
             start: now,
             last_frame: now,
             animating: true,
@@ -184,11 +189,14 @@ impl Shell {
         #[cfg(target_os = "linux")]
         {
             use winit::platform::wayland::WindowAttributesExtWayland;
+            use winit::platform::x11::ActiveEventLoopExtX11;
             attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, APP_ID);
+            self.x11 = event_loop.is_x11();
         }
         if self.start_fullscreen {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
             self.fullscreen = true;
+            self.fullscreen_pending = Some(Instant::now());
         }
         let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
         let gpu = Gpu::new(window.clone(), self.display.clone())?;
@@ -330,9 +338,36 @@ impl Shell {
 
     fn toggle_fullscreen(&mut self) {
         let Some(window) = self.window.as_ref() else { return };
-        self.fullscreen = !self.fullscreen;
+        self.fullscreen = !self.detect_fullscreen(window);
         window.set_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)));
         self.last_motion = Instant::now();
+        self.fullscreen_pending = Some(self.last_motion);
+        self.app().dirty = true;
+    }
+
+    fn detect_fullscreen(&self, window: &Window) -> bool {
+        if !self.x11 {
+            return window.fullscreen().is_some();
+        }
+        let Some(monitor) = window.current_monitor() else { return false };
+        let Ok(position) = window.inner_position() else { return false };
+        position == monitor.position() && window.inner_size() == monitor.size() && !window.is_maximized()
+    }
+
+    fn sync_fullscreen(&mut self) {
+        if self.fullscreen_pending.is_some_and(|at| at.elapsed() < FULLSCREEN_SETTLE) {
+            return;
+        }
+        self.fullscreen_pending = None;
+        let Some(window) = self.window.as_ref() else { return };
+        let fullscreen = self.detect_fullscreen(window);
+        if fullscreen != self.fullscreen {
+            self.fullscreen = fullscreen;
+            self.last_motion = Instant::now();
+            if let Some(core) = self.core.as_mut() {
+                core.app.dirty = true;
+            }
+        }
     }
 
     fn open_menu(&mut self) {
@@ -665,6 +700,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                 if let Some(gpu) = self.gpu.as_mut() {
                     gpu.resize(size.width, size.height);
                 }
+                self.fullscreen_pending = None;
+                self.sync_fullscreen();
                 if !self.fullscreen {
                     let maximized = self.window.as_ref().is_some_and(|w| w.is_maximized());
                     let scale = self.scale() as f64;
@@ -681,7 +718,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.measure_refresh();
                 self.app().dirty = true;
             }
-            WindowEvent::Moved(_) => self.measure_refresh(),
+            WindowEvent::Moved(_) => {
+                self.sync_fullscreen();
+                self.measure_refresh();
+            }
             WindowEvent::Occluded(o) => {
                 self.occluded = o;
                 self.app().dirty = true;
@@ -795,6 +835,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.x11 {
+            self.sync_fullscreen();
+        }
         let now = Instant::now();
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
