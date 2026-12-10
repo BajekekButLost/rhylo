@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Rhylo</title>
+  <defs>
+    <clipPath id="tile">
+      <rect x="16" y="16" width="480" height="480" rx="116"/>
+    </clipPath>
+    <filter id="haze" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="58"/>
+    </filter>
+    <filter id="glow" x="-30%" y="-150%" width="160%" height="400%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14" result="b"/>
+      <feFlood flood-color="#FFC2CB" flood-opacity="0.75"/>
+      <feComposite in2="b" operator="in" result="g"/>
+      <feMerge>
+        <feMergeNode in="g"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0E0C14" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0E0C14" stop-opacity="0.3"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.2"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="112" y1="0" x2="408" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.58" stop-color="#FFFFFF"/>
+      <stop offset="0.74" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.3"/>
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect x="16" y="16" width="480" height="480" fill="#17131F"/>
+    <g filter="url(#haze)">
+      <circle cx="140" cy="132" r="190" fill="#F77385"/>
+      <circle cx="420" cy="150" r="170" fill="#8B5CF6"/>
+      <circle cx="360" cy="430" r="190" fill="#FFB877"/>
+      <circle cx="96" cy="420" r="150" fill="#E0508C"/>
+    </g>
+    <rect x="16" y="16" width="480" height="480" fill="url(#shade)"/>
+    <rect x="16" y="16" width="480" height="480" fill="url(#shine)"/>
+
+    <rect x="112" y="128" width="228" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.3"/>
+    <rect x="112" y="204" width="296" height="48" rx="24" fill="url(#sweep)" filter="url(#glow)"/>
+    <rect x="112" y="294" width="188" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.24"/>
+    <rect x="112" y="362" width="112" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.13"/>
+  </g>
+
+  <rect x="17.5" y="17.5" width="477" height="477" rx="114.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+</svg>

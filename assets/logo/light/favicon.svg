@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>Rhylo</title>
+  <defs>
+    <clipPath id="tile">
+      <rect width="32" height="32" rx="7.5"/>
+    </clipPath>
+    <radialGradient id="coral" cx="7" cy="6" r="17" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F77385"/>
+      <stop offset="1" stop-color="#F77385" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="violet" cx="28" cy="8" r="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="peach" cx="23" cy="30" r="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFB877"/>
+      <stop offset="1" stop-color="#FFB877" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sweep" x1="7" y1="0" x2="25" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0.6" stop-color="#FFFFFF"/>
+      <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0.4"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="32" height="32" fill="#2A1F33"/>
+    <rect width="32" height="32" fill="url(#coral)"/>
+    <rect width="32" height="32" fill="url(#violet)"/>
+    <rect width="32" height="32" fill="url(#peach)"/>
+    <rect x="7" y="8" width="13" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.5"/>
+    <rect x="7" y="14" width="18" height="4" rx="2" fill="url(#sweep)"/>
+    <rect x="7" y="21" width="11" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.38"/>
+  </g>
+</svg>

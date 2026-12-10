@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="92 91 336 336" width="512" height="512">
+  <title>Rhylo</title>
+  <defs>
+    <linearGradient id="sweep" x1="112" y1="0" x2="408" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF8A8F"/>
+      <stop offset="0.62" stop-color="#F77385"/>
+      <stop offset="0.62" stop-color="#F77385" stop-opacity="0.35"/>
+    </linearGradient>
+  </defs>
+  <rect x="112" y="128" width="228" height="34" rx="17" fill="#F77385" fill-opacity="0.5"/>
+  <rect x="112" y="204" width="296" height="48" rx="24" fill="url(#sweep)"/>
+  <rect x="112" y="294" width="188" height="34" rx="17" fill="#F77385" fill-opacity="0.42"/>
+  <rect x="112" y="362" width="112" height="28" rx="14" fill="#F77385" fill-opacity="0.26"/>
+</svg>

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <title>Rhylo</title>
+  <defs>
+    <linearGradient id="tile" x1="16" y1="16" x2="496" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF8A8F"/>
+      <stop offset="0.55" stop-color="#F77385"/>
+      <stop offset="1" stop-color="#C9478E"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="112" y1="0" x2="408" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0.62" stop-color="#FFFFFF"/>
+      <stop offset="0.62" stop-color="#FFFFFF" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="#FDF2F3"/>
+  <svg x="180" y="170" width="300" height="300" viewBox="0 0 512 512">
+    <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#tile)"/>
+    <rect x="112" y="128" width="228" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.5"/>
+    <rect x="112" y="204" width="296" height="48" rx="24" fill="url(#sweep)"/>
+    <rect x="112" y="294" width="188" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.42"/>
+    <rect x="112" y="362" width="112" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.28"/>
+  </svg>
+  <path transform="translate(522 390) scale(0.2)" fill="#2A2232" d="M429 0 275 -272H209V0H69V-698H331Q412 -698 469 -669.5Q526 -641 554.5 -592.5Q583 -544 583 -484Q583 -415 543 -359.5Q503 -304 424 -283L591 0ZM209 -377H326Q383 -377 411 -404.5Q439 -432 439 -481Q439 -529 411 -555.5Q383 -582 326 -582H209ZM1238 -325V0H1098V-306Q1098 -372 1065 -407.5Q1032 -443 975 -443Q917 -443 883.5 -407.5Q850 -372 850 -306V0H710V-740H850V-485Q877 -521 922 -541.5Q967 -562 1022 -562Q1085 -562 1134 -534.5Q1183 -507 1210.5 -453.5Q1238 -400 1238 -325ZM1901 -554 1558 262H1409L1529 -14L1307 -554H1464L1607 -167L1752 -554ZM2116 -740V0H1976V-740ZM2219 -277Q2219 -362 2256.5 -427Q2294 -492 2359 -527.5Q2424 -563 2504 -563Q2584 -563 2649 -527.5Q2714 -492 2751.5 -427Q2789 -362 2789 -277Q2789 -192 2750.5 -127Q2712 -62 2646.5 -26.5Q2581 9 2500 9Q2420 9 2356 -26.5Q2292 -62 2255.5 -127Q2219 -192 2219 -277ZM2645 -277Q2645 -356 2603.5 -398.5Q2562 -441 2502 -441Q2442 -441 2401.5 -398.5Q2361 -356 2361 -277Q2361 -198 2400.5 -155.5Q2440 -113 2500 -113Q2538 -113 2571.5 -131.5Q2605 -150 2625 -187Q2645 -224 2645 -277Z"/>
+</svg>
