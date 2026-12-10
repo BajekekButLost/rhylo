@@ -461,6 +461,11 @@ pub fn guide(ui: &mut Ui, pen: &mut Pen, app: &mut App, r: Rect, ink: &Ink) -> b
     let (step_in, step_dir) = ui.motion.enter(super::motion::key("guide-step", 0), index as i64, super::motion::OPEN);
     let origin = view.y - off;
     let mut y = origin + 14.0 * s;
+    if index == 0 {
+        let mark = 64.0 * s;
+        ui.logo(pen, Rect::new(inner.x - mark * 0.03, y + 4.0 * s, mark, mark), 1.0);
+        y += mark + 18.0 * s;
+    }
     pen.label(g.step.title(), inner.x, y, 24.0, 700, ink.t(0.97));
     y += 40.0 * s;
     let intro = onboarding::intro(g.step, app, true);
