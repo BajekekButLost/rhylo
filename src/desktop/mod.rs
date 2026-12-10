@@ -7,6 +7,7 @@ mod lyrics;
 mod menu;
 mod motion;
 mod paint;
+mod players_view;
 mod renderer;
 mod scenery;
 mod scroll;
