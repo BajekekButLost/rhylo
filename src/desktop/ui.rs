@@ -948,7 +948,7 @@ impl Ui {
             let b = Rect::new(x, cy - pill_h / 2.0, pill_h, pill_h);
             let hot = self.hover("status-toggle", j, b);
             let down = self.press("status-toggle", j, b);
-            let lit = self.motion.toward(motion::key("status-toggle-on", j), on, 0.18, 0.18, motion::EASE);
+            let lit = self.motion.latch(motion::key("status-toggle-on", j), on, 0.18, 0.18, motion::EASE);
             let chip = ink.chip(pill_h / 2.0, s, hot, down);
             pen.panel(b.scale_about_center(1.0 - 0.04 * down), &Panel {
                 fill: mix_color(chip.fill, rgba(ink.bright(), 0.42), lit),

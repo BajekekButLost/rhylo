@@ -101,12 +101,21 @@ impl Motion {
     }
 
     pub fn toward(&mut self, key: u64, on: bool, enter: f32, exit: f32, curve: Bezier) -> f32 {
+        self.tween(key, on, false, (enter, exit), curve)
+    }
+
+    pub fn latch(&mut self, key: u64, on: bool, enter: f32, exit: f32, curve: Bezier) -> f32 {
+        self.tween(key, on, on, (enter, exit), curve)
+    }
+
+    fn tween(&mut self, key: u64, on: bool, start: bool, (enter, exit): (f32, f32), curve: Bezier) -> f32 {
         let step = self.dt * self.speed;
         let frame = self.frame;
+        let first = if start { 1.0 } else { 0.0 };
         let item = self.toggles.entry(key).or_insert(Toggle {
-            on: false,
-            from: 0.0,
-            value: 0.0,
+            on: start,
+            from: first,
+            value: first,
             t: 1.0,
             seen: frame,
         });
@@ -207,6 +216,18 @@ mod tests {
             prev = v;
         }
         assert_eq!(prev, 0.0);
+    }
+
+    #[test]
+    fn latches_start_where_they_are_and_animate_changes() {
+        let mut m = Motion::default();
+        let k = key("switch", 1);
+        m.begin(1.0 / 60.0, 1.0);
+        assert_eq!(m.latch(k, true, 0.2, 0.2, EASE_OUT), 1.0);
+        assert!(!m.busy);
+        m.begin(1.0 / 60.0, 1.0);
+        let v = m.latch(k, false, 0.2, 0.2, EASE_OUT);
+        assert!(v > 0.0 && v < 1.0);
     }
 
     #[test]
