@@ -528,6 +528,7 @@ impl Ui {
                     scale: s,
                     text: ink.text,
                     reveal: self.reveal.position as f32,
+                    playing: app.clock.is_playing(),
                 };
                 self.lyrics.image = frame.lyrics.take();
                 let quad_at = frame.scene.quads.len();

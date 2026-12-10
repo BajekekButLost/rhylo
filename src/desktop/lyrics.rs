@@ -35,6 +35,7 @@ pub struct Input<'a> {
     pub scale: f32,
     pub text: Rgb,
     pub reveal: f32,
+    pub playing: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -68,6 +69,7 @@ pub struct LyricsView {
     pub placed: Option<(Rect, f32)>,
     style: Option<VisualStyle>,
     fade: Fade,
+    last_hash: Option<u64>,
 }
 
 fn fonts() -> Fonts {
@@ -95,6 +97,17 @@ impl LyricsView {
             self.fade = Some((img.pixels.clone(), img.width, img.height, 0.0));
         }
         self.style = Some(style);
+    }
+
+    fn unchanged(&mut self, placed: Rect) -> bool {
+        let Some(img) = self.image.as_ref() else { return false };
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (placed.x.to_bits() as u64) << 32 ^ placed.y.to_bits() as u64;
+        for chunk in img.pixels.chunks_exact(8) {
+            h = (h ^ u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8]))).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let same = self.last_hash == Some(h);
+        self.last_hash = Some(h);
+        same
     }
 
     pub fn frame(&mut self, input: &Input, text: &mut Text, layer: &mut Layer) -> Output {
@@ -145,8 +158,9 @@ impl LyricsView {
         let placed = Rect::new(area.x.round(), area.y.round(), canvas.w as f32, canvas.h as f32);
         self.placed = Some((placed, input.reveal.clamp(0.0, 1.0)));
         let info = out.info;
+        let still = !input.playing && !fading && self.unchanged(placed);
         let mut result = Output {
-            animating: info.animating || fading,
+            animating: (info.animating && !still) || fading,
             base: info.base,
             total: info.total,
             viewport: info.viewport,
