@@ -401,7 +401,7 @@ pub fn row_value(row: &Row, app: &App, editing: Option<&str>) -> String {
         },
         Row::Provider(id) => settings::value_text(&app.cfg, &Kind::Provider(id.clone())),
         Row::Answer(b) => if app.guide.as_ref().and_then(|g| g.stores_syncs) == Some(*b) { "✓" } else { "" }.into(),
-        Row::Import(p) => if app.guide.as_ref().is_some_and(|g| p.get(&g.import)) { "on" } else { "off" }.into(),
+        Row::Import(p) => if app.guide.as_ref().is_some_and(|g| p.get(&g.import)) { "On" } else { "Off" }.into(),
         Row::ImportNow | Row::Fresh | Row::Next | Row::Back | Row::Skip => String::new(),
     }
 }

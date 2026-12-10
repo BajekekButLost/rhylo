@@ -237,7 +237,7 @@ pub fn provider_page(id: &str) -> Vec<Item> {
                 "Auto-match",
                 "When the player gives no Spotify id, the worst search match Spicy Lyrics may pick on its own. A different version of a song has different timings, so exact is safest.",
                 Kind::Choice {
-                    options: &["exact", "likely", "version", "other artist", "related"],
+                    options: &["Exact", "Likely", "Version", "Other artist", "Related"],
                     get: |c| MatchTier::ALL.iter().position(|t| *t == c.providers.spicy_lyrics.min_tier).unwrap_or(0),
                     set: |c, i| c.providers.spicy_lyrics.min_tier = MatchTier::ALL[i.min(4)],
                 },
@@ -400,7 +400,7 @@ fn desktop_sections() -> Vec<Section> {
                     "Background",
                     "Drift lets the album's colours float slowly behind the lyrics. Still is a calm gradient of the same colours. Solid uses one colour.",
                     Kind::Choice {
-                        options: &["drift", "still", "solid"],
+                        options: &["Drift", "Still", "Solid"],
                         get: |c| match c.desktop.scenery {
                             Scenery::Drift => 0,
                             Scenery::Still => 1,
@@ -495,7 +495,7 @@ fn desktop_sections() -> Vec<Section> {
                     "Layout",
                     "Auto puts the song beside the lyrics in windows wider than 1080 pixels and above them in narrower ones. Side by side and stacked keep one layout.",
                     Kind::Choice {
-                        options: &["auto", "side by side", "stacked"],
+                        options: &["Auto", "Side by side", "Stacked"],
                         get: |c| match c.desktop.layout {
                             WindowLayout::Auto => 0,
                             WindowLayout::Side => 1,
@@ -646,7 +646,7 @@ fn desktop_sections() -> Vec<Section> {
                     "Frame rate limit",
                     "Display follows the screen's refresh rate. A lower cap saves power on fast screens.",
                     Kind::Choice {
-                        options: &["display", "30 fps", "60 fps", "120 fps"],
+                        options: &["Display", "30 fps", "60 fps", "120 fps"],
                         get: |c| match c.desktop.max_fps {
                             0 => 0,
                             1..=30 => 1,
@@ -738,7 +738,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Follow",
                     "Auto follows whichever player is playing, preferring the list below. Fixed only follows the process named below.",
                     Kind::Choice {
-                        options: &["auto", "fixed process"],
+                        options: &["Auto", "Fixed process"],
                         get: |c| (c.player.mode == PlayerMode::Fixed) as usize,
                         set: |c, i| c.player.mode = if i == 1 { PlayerMode::Fixed } else { PlayerMode::Auto },
                     },
@@ -808,7 +808,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Renderer",
                     "Cell draws with terminal text. Pixel draws real fonts with blur, scale and glow through the kitty graphics protocol (kitty, Ghostty, WezTerm).",
                     Kind::Choice {
-                        options: &["cell", "pixel"],
+                        options: &["Cell", "Pixel"],
                         get: |c| (c.appearance.renderer == Renderer::Pixel) as usize,
                         set: |c, i| c.appearance.renderer = if i == 1 { Renderer::Pixel } else { Renderer::Cell },
                     },
@@ -837,7 +837,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Background",
                     "What to paint behind the lyrics when album art theming is on. None keeps the terminal background.",
                     Kind::Choice {
-                        options: &["none", "solid", "gradient"],
+                        options: &["None", "Solid", "Gradient"],
                         get: |c| match c.appearance.background {
                             Background::None => 0,
                             Background::Solid => 1,
@@ -893,7 +893,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Alignment",
                     "Left keeps duets on opposite sides. Center centres every line.",
                     Kind::Choice {
-                        options: &["left", "center"],
+                        options: &["Left", "Center"],
                         get: |c| (c.appearance.alignment == Alignment::Center) as usize,
                         set: |c, i| c.appearance.alignment = if i == 1 { Alignment::Center } else { Alignment::Left },
                     },
@@ -953,7 +953,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Syllable spacing",
                     "Pixel renderer, Rise style. Joined keeps the syllables of a word touching as they grow and shrink. Separate scales each syllable on its own, like Spicy Lyrics, so small gaps open inside words.",
                     Kind::Choice {
-                        options: &["joined", "separate"],
+                        options: &["Joined", "Separate"],
                         get: |c| (c.appearance.syllable_spacing == SyllableSpacing::Separate) as usize,
                         set: |c, i| {
                             c.appearance.syllable_spacing = if i == 1 { SyllableSpacing::Separate } else { SyllableSpacing::Joined }
@@ -1061,7 +1061,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Animation",
                     "Staggered: each line follows the one above it with a short delay, rippling down the screen. Smooth: the whole page glides as one.",
                     Kind::Choice {
-                        options: &["staggered", "smooth"],
+                        options: &["Staggered", "Smooth"],
                         get: |c| (c.scroll.animation == ScrollAnimation::Smooth) as usize,
                         set: |c, i| {
                             c.scroll.animation = if i == 1 { ScrollAnimation::Smooth } else { ScrollAnimation::Staggered }
@@ -1101,7 +1101,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     "Click to seek",
                     "Clicking the lyrics jumps the song there: to the start of the line, or to the clicked word when the sync has word timings. Needs playback controls and mouse input.",
                     Kind::Choice {
-                        options: &["off", "lines", "words"],
+                        options: &["Off", "Lines", "Words"],
                         get: |c| match c.scroll.click_seek {
                             ClickSeek::Off => 0,
                             ClickSeek::Lines => 1,
@@ -1444,7 +1444,7 @@ pub fn keyed_items() -> Vec<(String, Item)> {
 
 pub fn value_text(cfg: &Config, kind: &Kind) -> String {
     match kind {
-        Kind::Toggle { get, .. } => if get(cfg) { "on" } else { "off" }.into(),
+        Kind::Toggle { get, .. } => if get(cfg) { "On" } else { "Off" }.into(),
         Kind::Choice { options, get, .. } => options.get(get(cfg)).copied().unwrap_or("?").into(),
         Kind::Number {
             get, decimals, unit, ..
@@ -1461,7 +1461,7 @@ pub fn value_text(cfg: &Config, kind: &Kind) -> String {
         } => {
             let v = get(cfg);
             if *secret && cfg.providers.spicy_lyrics.key_from_env() {
-                "set by environment".into()
+                "Set by environment".into()
             } else if v.is_empty() {
                 format!("({placeholder})")
             } else if *secret {
@@ -1474,9 +1474,9 @@ pub fn value_text(cfg: &Config, kind: &Kind) -> String {
         Kind::Provider(id) => {
             let pos = ordered_ids(cfg).iter().position(|p| p == id).map(|p| p + 1).unwrap_or(0);
             let on = cfg.providers.is_enabled(id);
-            format!("#{pos} {}", if on { "on" } else { "off" })
+            format!("#{pos} {}", if on { "On" } else { "Off" })
         }
-        Kind::Preset { pixel } => Preset::detect(cfg, *pixel).map(|p| p.label()).unwrap_or("custom").into(),
+        Kind::Preset { pixel } => Preset::detect(cfg, *pixel).map(|p| p.label()).unwrap_or("Custom").into(),
         Kind::Action(_) => "↵".into(),
         Kind::Info => String::new(),
     }
@@ -2025,7 +2025,7 @@ mod tests {
         assert!(matches!(out, SettingsOutcome::Changed));
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::SpicyLyrics));
         cfg.appearance.glow = false;
-        assert_eq!(value_text(&cfg, &st.items(&cfg)[0].kind), "custom");
+        assert_eq!(value_text(&cfg, &st.items(&cfg)[0].kind), "Custom");
         handle_key(&mut st, &mut cfg, key(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::SpicyLyrics));
     }
