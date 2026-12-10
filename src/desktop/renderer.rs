@@ -94,6 +94,36 @@ impl Layer {
         self.glyphs.clear();
         self.chunks.clear();
     }
+
+    pub fn mark(&self) -> (usize, usize) {
+        (self.quads.len(), self.glyphs.len())
+    }
+
+    pub fn transform(&mut self, from: (usize, usize), origin: (f32, f32), scale: f32, shift: (f32, f32)) {
+        if scale == 1.0 && shift == (0.0, 0.0) {
+            return;
+        }
+        let map = |x: f32, y: f32| [origin.0 + (x - origin.0) * scale + shift.0, origin.1 + (y - origin.1) * scale + shift.1];
+        let rect = |r: [f32; 4]| {
+            let [x, y] = map(r[0], r[1]);
+            [x, y, r[2] * scale, r[3] * scale]
+        };
+        let clip = |c: [f32; 4]| {
+            let ([x0, y0], [x1, y1]) = (map(c[0], c[1]), map(c[2], c[3]));
+            [x0, y0, x1, y1]
+        };
+        for q in self.quads.iter_mut().skip(from.0) {
+            q.rect = rect(q.rect);
+            q.clip = clip(q.clip);
+            q.shape[0] *= scale;
+            q.shape[2] *= scale;
+            q.shade[2] *= scale;
+        }
+        for g in self.glyphs.iter_mut().skip(from.1) {
+            g.rect = rect(g.rect);
+            g.clip = clip(g.clip);
+        }
+    }
 }
 
 #[derive(Default)]

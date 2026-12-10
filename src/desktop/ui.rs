@@ -365,8 +365,11 @@ impl Ui {
         let x = (r.x + r.w / 2.0 - w / 2.0).clamp(4.0 * s, (sw - w - 4.0 * s).max(4.0 * s));
         let y = y + (1.0 - k) * 4.0 * s * if y < r.y { 1.0 } else { -1.0 };
         let b = Rect::new(x, y, w, h);
+        let mark = pen.layer.mark();
         pen.panel(b, &Panel { shadow: 12.0 * s, ..ink.panel(h / 2.0, s) }.faded(k));
         pen.label_mid_center(&text, b.x + b.w / 2.0, b.y + b.h / 2.0, 12.5, 600, ink.t(0.95 * k));
+        let anchor = (r.x + r.w / 2.0, if b.y < r.y { b.bottom() } else { b.y });
+        pen.layer.transform(mark, anchor, 0.94 + 0.06 * k, (0.0, 0.0));
         waiting
     }
 
@@ -572,6 +575,9 @@ impl Ui {
             }
             if modal > 0.001 {
                 let full = Rect::new(0.0, 0.0, w, h);
+                let mark = pen.layer.mark();
+                let (grow, rise) = if overlay_open { (0.04, 12.0) } else { (0.025, 6.0) };
+                let settle = 1.0 - modal.min(1.0);
                 if overlay_open {
                     animating |= super::dialogs::overlay(self, &mut pen, app, full, &ink, modal);
                 } else if let Some(closing) = app.closing.take() {
@@ -582,6 +588,7 @@ impl Ui {
                     self.hits.truncate(keep);
                     self.modal_rect = None;
                 }
+                pen.layer.transform(mark, (w / 2.0, h / 2.0), 1.0 - grow * settle, (0.0, rise * s * settle));
                 pen.chunk();
             }
             animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);

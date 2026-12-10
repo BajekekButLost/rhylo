@@ -20,10 +20,8 @@ pub fn modal(ui: &mut Ui, pen: &mut Pen, full: Rect, (w, h): (f32, f32), title: 
     let s = pen.scale;
     let w = w.min(full.w - 32.0 * s);
     let h = h.min(full.h - 32.0 * s);
-    let k = open.clamp(0.0, 1.2);
-    let fade = k.min(1.0);
-    let r = full.centered(w, h).scale_about_center(0.955 + 0.045 * k);
-    let r = Rect::new(r.x, r.y + (1.0 - fade) * 14.0 * s, r.w, r.h);
+    let fade = open.clamp(0.0, 1.0);
+    let r = full.centered(w, h);
     pen.panel(r, &ink.panel(24.0 * s, s).faded(fade));
     ui.modal_rect = Some(r);
     ui.hits.push((r, Hit::Modal));
