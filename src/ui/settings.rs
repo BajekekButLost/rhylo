@@ -662,6 +662,15 @@ fn desktop_sections() -> Vec<Section> {
                         set: |c, i| c.desktop.max_fps = [0, 30, 60, 120][i.min(3)],
                     },
                 ),
+                setting(
+                    "desktop.showPerformance",
+                    "Performance overlay",
+                    "Show frame rate, frame times, rendering and system usage in a box in the top corner next to the song. F3 toggles it at any time.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.show_performance,
+                        set: |c, v| c.desktop.show_performance = v,
+                    },
+                ),
             ],
         },
     ]

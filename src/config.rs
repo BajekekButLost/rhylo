@@ -91,6 +91,7 @@ pub struct DesktopConfig {
     pub max_fps: u32,
     pub status_style: bool,
     pub status_vocals: bool,
+    pub show_performance: bool,
 }
 
 impl Default for DesktopConfig {
@@ -116,6 +117,7 @@ impl Default for DesktopConfig {
             max_fps: 0,
             status_style: false,
             status_vocals: false,
+            show_performance: false,
         }
     }
 }
