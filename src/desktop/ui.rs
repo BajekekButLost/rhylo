@@ -304,6 +304,7 @@ pub struct Ui {
     pub menu: Option<super::menu::Menu>,
     pub modal_rect: Option<Rect>,
     pub corner: Option<Rect>,
+    pub song_right: bool,
     pub last_item: Option<usize>,
     pub scroll: Scrolls,
     pub keyboard: bool,
@@ -351,6 +352,7 @@ impl Default for Ui {
             menu: None,
             modal_rect: None,
             corner: None,
+            song_right: false,
             last_item: None,
             scroll: Scrolls::default(),
             keyboard: false,
@@ -562,6 +564,7 @@ impl Ui {
                 Some((_, false)) => 1,
                 None => 0,
             };
+            self.song_right = mode == 2 && app.cfg.desktop.song_side == SongSide::Right;
             let (k, _) = self.motion.enter(motion::key("layout", 0), mode, motion::OPEN * 1.4);
             self.layout_in = k;
             match (open_info, docked_info) {

@@ -315,6 +315,7 @@ In Settings → Window:
 | Start in fullscreen | Open the window in fullscreen. `F11`, the status bar button or a double-click switch at any time |
 | Hide idle pointer | In fullscreen, hide the pointer after a few seconds without moving the mouse |
 | Frame rate limit | `display` follows the screen's refresh rate; a lower cap saves power on fast screens |
+| Performance overlay | A box in the top corner next to the song with the frame rate, a frame-time graph, build and render times, CPU and memory use and the graphics adapter. `F3` or the right-click menu toggle it |
 
 ### The terminal (`rhylo tui`)
 

@@ -9,6 +9,7 @@ The terminal (`rhylo tui`) is driven by the keyboard: press `?` there for this l
 | `Ctrl+,` / `F2` | Open or close settings |
 | `Esc` | Close the open menu or dialog, or go back a step; otherwise open settings |
 | `F11` | Fullscreen |
+| `F3` | Show or hide the performance overlay |
 | `Ctrl+Q` / `Ctrl+W` / `q` | Quit (`Ctrl+W` does nothing while you type in a text field) |
 | Mouse back button | Same as `Esc` |
 
@@ -36,7 +37,7 @@ Most of the letter keys below work in the window too. The keys that only move a 
 | Click a lyric | Jump to that line or word (Settings → Scrolling); the line or word under the pointer is softly highlighted |
 | Click or drag the progress bar | Seek, or scrub along it |
 | Double-click the background | Fullscreen |
-| Right-click | Menu: choose a sync, the local library or a player, shift the timing by 50 or 250 ms, reset it, fetch the lyrics again, lyric style and display switches, follow the song, copy the lyric line or the song title, fullscreen, settings and quit |
+| Right-click | Menu: choose a sync, the local library or a player, shift the timing by 50 or 250 ms, reset it, fetch the lyrics again, lyric style and display switches, follow the song, copy the lyric line or the song title, fullscreen, the performance overlay, settings and quit |
 | Drop a file | Import a lyrics file into the library |
 | Click outside a dialog | Close it (the rest of the window is blurred and can't be clicked while a dialog is open) |
 
