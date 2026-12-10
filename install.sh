@@ -7,6 +7,10 @@ INSTALL_DIR="${RHYLO_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${RHYLO_VERSION:-latest}"
 FROM_SOURCE=0
 FORCE=0
+DESKTOP=1
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+APP_DATA="$DATA_HOME/rhylo"
+HICOLOR="$DATA_HOME/icons/hicolor"
 
 say() {
     printf '\033[1;32m==>\033[0m %s\n' "$*"
@@ -32,6 +36,7 @@ Options:
   -d, --dir <path>        Install directory (default: ~/.local/bin)
   -s, --from-source       Build from source with cargo instead of downloading a binary
   -f, --force             Reinstall even if the same version is already installed
+      --no-desktop        Skip the app launcher entry and icon
   -h, --help              Show this help
 
 Environment:
@@ -58,6 +63,10 @@ while [ $# -gt 0 ]; do
             ;;
         -f | --force)
             FORCE=1
+            shift
+            ;;
+        --no-desktop)
+            DESKTOP=0
             shift
             ;;
         -h | --help)
@@ -133,6 +142,86 @@ build_from_source() {
     cp "$TMP/target/release/$BIN" "$TMP/$BIN"
 }
 
+fetch_logo() {
+    out="$TMP/$1.svg"
+    rm -f "$out"
+    if [ -f "$TMP/src/assets/logo/$1/icon.svg" ]; then
+        cp "$TMP/src/assets/logo/$1/icon.svg" "$out"
+    elif [ -f "$0" ] && [ -f "$(dirname -- "$0")/assets/logo/$1/icon.svg" ]; then
+        cp "$(dirname -- "$0")/assets/logo/$1/icon.svg" "$out"
+    else
+        for ref in "$TAG" main; do
+            fetch "https://raw.githubusercontent.com/$REPO/$ref/assets/logo/$1/icon.svg" "$out" 2>/dev/null && break
+            rm -f "$out"
+        done
+    fi
+    [ -f "$out" ] && grep -q '<svg' "$out"
+}
+
+desktop_quote() {
+    printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')"
+}
+
+refresh_icons() {
+    touch "$HICOLOR"
+    if has gtk-update-icon-cache && [ -f "$HICOLOR/icon-theme.cache" ]; then
+        gtk-update-icon-cache -q -t -f "$HICOLOR" >/dev/null 2>&1 || true
+    fi
+}
+
+install_icon() {
+    icon="$HICOLOR/scalable/apps/$BIN.svg"
+    mkdir -p "$APP_DATA/icons" "${icon%/*}"
+
+    if ! fetch_logo light; then
+        warn "could not get the Rhylo icon, the launcher will show a generic one"
+        return
+    fi
+    cp "$TMP/light.svg" "$APP_DATA/icons/light.svg"
+    cp "$TMP/light.svg" "$icon"
+    refresh_icons
+}
+
+install_desktop() {
+    apps="$DATA_HOME/applications"
+    entry="$apps/$BIN.desktop"
+    case "$DEST" in
+        /*) exec=$(desktop_quote "$DEST") ;;
+        *) exec=$(desktop_quote "$PWD/$DEST") ;;
+    esac
+    mkdir -p "$apps"
+
+    {
+        cat <<EOF
+[Desktop Entry]
+Type=Application
+Name=Rhylo
+GenericName=Lyrics Viewer
+Comment=Synced lyrics for whatever is playing
+Exec=$exec
+Icon=$BIN
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=lyrics;synced;karaoke;music;song;mpris;
+StartupWMClass=$BIN
+EOF
+        if has xdg-terminal-exec; then
+            printf 'Actions=tui;\n\n[Desktop Action tui]\nName=Open in Terminal\nExec=xdg-terminal-exec %s tui\n' "$exec"
+        fi
+    } >"$apps/.$BIN.desktop.new"
+    mv -f "$apps/.$BIN.desktop.new" "$entry"
+
+    if has desktop-file-validate && ! desktop-file-validate "$entry"; then
+        warn "$entry did not pass desktop-file-validate"
+    fi
+    if has update-desktop-database; then
+        update-desktop-database -q "$apps" >/dev/null 2>&1 || true
+    fi
+
+    install_icon
+    say "Added Rhylo to the app launcher"
+}
+
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
@@ -142,29 +231,32 @@ DEST="$INSTALL_DIR/$BIN"
 
 if [ "$FORCE" -eq 0 ] && [ -x "$DEST" ] && [ "$("$DEST" --version 2>/dev/null || true)" = "$WANT" ]; then
     say "$WANT is already installed at $DEST"
-    exit 0
+else
+    TARGET=$(prebuilt_target)
+    if [ "$FROM_SOURCE" -eq 1 ]; then
+        build_from_source
+    elif [ -z "$TARGET" ]; then
+        warn "no prebuilt binary for $(uname -s) $(uname -m), building from source"
+        build_from_source
+    elif ! download_binary "$TARGET"; then
+        warn "no prebuilt binary for $TAG, building from source"
+        build_from_source
+    fi
+
+    chmod 755 "$TMP/$BIN"
+    GOT=$("$TMP/$BIN" --version 2>/dev/null || true)
+    [ "$GOT" = "$WANT" ] || die "the downloaded binary reports '$GOT', expected '$WANT'"
+
+    mkdir -p "$INSTALL_DIR"
+    cp "$TMP/$BIN" "$INSTALL_DIR/.$BIN.new"
+    mv -f "$INSTALL_DIR/.$BIN.new" "$DEST"
+
+    say "Installed $WANT to $DEST"
 fi
 
-TARGET=$(prebuilt_target)
-if [ "$FROM_SOURCE" -eq 1 ]; then
-    build_from_source
-elif [ -z "$TARGET" ]; then
-    warn "no prebuilt binary for $(uname -s) $(uname -m), building from source"
-    build_from_source
-elif ! download_binary "$TARGET"; then
-    warn "no prebuilt binary for $TAG, building from source"
-    build_from_source
+if [ "$DESKTOP" -eq 1 ]; then
+    install_desktop
 fi
-
-chmod 755 "$TMP/$BIN"
-GOT=$("$TMP/$BIN" --version 2>/dev/null || true)
-[ "$GOT" = "$WANT" ] || die "the downloaded binary reports '$GOT', expected '$WANT'"
-
-mkdir -p "$INSTALL_DIR"
-cp "$TMP/$BIN" "$INSTALL_DIR/.$BIN.new"
-mv -f "$INSTALL_DIR/.$BIN.new" "$DEST"
-
-say "Installed $WANT to $DEST"
 
 case ":$PATH:" in
     *":$INSTALL_DIR:"*)
