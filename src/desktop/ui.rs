@@ -67,6 +67,7 @@ pub struct Ink {
     pub text: Rgb,
     pub accent: Rgb,
     pub tint: Rgb,
+    pub sheer: Rgb,
 }
 
 impl Ink {
@@ -77,6 +78,7 @@ impl Ink {
             text,
             accent,
             tint: Rgb::new(0.085, 0.085, 0.1).mix(accent, 0.12),
+            sheer: Rgb::new(0.62, 0.62, 0.66).mix(accent, 0.3),
         }
     }
 
@@ -105,6 +107,49 @@ impl Ink {
             sheen: 0.045,
             cap: 0.2,
             inset: 0.0,
+        }
+    }
+
+    pub fn control(&self, radius: f32, scale: f32, hot: f32, down: f32) -> Panel {
+        Panel {
+            fill: rgba(self.sheer, 0.2 + 0.08 * hot - 0.08 * down),
+            radius,
+            border: scale.max(1.0),
+            stroke: self.rim(0.26 + 0.22 * hot - 0.1 * down),
+            shadow: (8.0 + 4.0 * hot - 4.0 * down) * scale,
+            shadow_alpha: 0.2,
+            glass: 1.0,
+            rim: 1.0,
+            sheen: 0.07 + 0.04 * hot - 0.05 * down,
+            cap: 0.26 + 0.05 * hot - 0.06 * down,
+            inset: down,
+        }
+    }
+
+    pub fn bright(&self) -> Rgb {
+        let l = self.accent.luminance();
+        self.accent.mix(Rgb::WHITE, (0.62 - l).clamp(0.18, 0.5))
+    }
+
+    pub fn gloss(&self, fill: Color, radius: f32, scale: f32) -> Panel {
+        Panel {
+            border: scale.max(1.0),
+            stroke: with_alpha([1.0, 1.0, 1.0, 0.55], fill[3]),
+            rim: 1.0,
+            sheen: 0.16 * fill[3],
+            ..Panel::flat(fill, radius)
+        }
+    }
+
+    pub fn knob(&self, radius: f32, scale: f32) -> Panel {
+        Panel {
+            border: scale.max(1.0),
+            stroke: [1.0, 1.0, 1.0, 1.0],
+            shadow: 7.0 * scale,
+            shadow_alpha: 0.36,
+            rim: 1.0,
+            sheen: 0.6,
+            ..Panel::flat(rgba(Rgb::new(0.84, 0.84, 0.87).mix(self.accent, 0.06), 1.0), radius)
         }
     }
 }
@@ -585,17 +630,21 @@ impl Ui {
         let zone = Rect::new(track.x - 6.0 * s, track.y - 10.0 * s, track.w + 12.0 * s, 24.0 * s);
         let on = self.hovered(zone, ctx) || self.scrub.is_some();
         let hot = self.motion.hover(motion::key("progress", 0), on);
-        let thick = (5.0 + 2.0 * hot) * s;
+        let thick = (8.0 + 2.0 * hot) * s;
         let bar = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
-        pen.fill(bar, ink.t(0.16), thick / 2.0);
-        pen.fill(Rect::new(bar.x, bar.y, bar.w * frac, bar.h), ink.t(0.88), thick / 2.0);
+        pen.panel(bar, &Panel {
+            shadow: 4.0 * s,
+            shadow_alpha: 0.14,
+            sheen: 0.04,
+            ..ink.control(thick / 2.0, s, hot * 0.6, 0.0)
+        });
+        let lit = Rect::new(bar.x, bar.y, bar.w * frac, bar.h).inset(1.0 * s);
+        if lit.w > 0.5 {
+            pen.panel(lit, &ink.gloss(rgba(ink.bright(), 0.96), lit.h / 2.0, s));
+        }
         if hot > 0.01 {
-            let k = (8.0 + 6.0 * hot) * s;
-            pen.panel(Rect::new(bar.x + bar.w * frac - k / 2.0, bar.y + thick / 2.0 - k / 2.0, k, k), &Panel {
-                shadow: 10.0 * s * hot,
-                shadow_alpha: 0.4 * hot,
-                ..Panel::flat(ink.t(hot), k / 2.0)
-            });
+            let k = (10.0 + 10.0 * hot) * s;
+            pen.panel(Rect::new(bar.x + bar.w * frac - k / 2.0, bar.y + thick / 2.0 - k / 2.0, k, k), &ink.knob(k / 2.0, s).faded(hot));
         }
         let hit = Rect::new(track.x - 8.0 * s, track.y - 12.0 * s, track.w + 16.0 * s, 26.0 * s);
         self.bar = Some(bar);
