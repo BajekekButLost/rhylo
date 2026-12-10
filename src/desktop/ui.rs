@@ -817,7 +817,7 @@ impl Ui {
             self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx, false);
             y += 44.0 * s;
         }
-        self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), ink, false);
+        self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), false);
     }
 
     fn draw_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx) {
@@ -855,7 +855,7 @@ impl Ui {
         let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s + drop, body.w - 48.0 * s, bar_h);
         let controls_w = 150.0 * s;
         let mark = pen.layer.mark();
-        self.transport(pen, app, Rect::new(r.x, r.y, controls_w, bar_h), ink, true);
+        self.transport(pen, app, Rect::new(r.x, r.y, controls_w, bar_h), true);
         if app.cfg.appearance.show_progress {
             self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y, r.w - controls_w - 18.0 * s, bar_h), ink, ctx, true);
         }
@@ -920,7 +920,7 @@ impl Ui {
         }
     }
 
-    fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, compact: bool) {
+    fn transport(&mut self, pen: &mut Pen, app: &App, r: Rect, compact: bool) {
         self.avoid.push(r);
         let s = pen.scale;
         let playing = app.snapshot.as_ref().is_some_and(|x| x.status == Status::Playing);
@@ -938,24 +938,12 @@ impl Ui {
         for (i, (hit_box, action)) in buttons.into_iter().enumerate() {
             let hot = self.hover("transport", i, hit_box);
             let down = self.press("transport", i, hit_box);
-            let b = hit_box.scale_about_center(1.0 - 0.03 * down);
+            let b = hit_box;
             let main = action == Action::PlayPause;
-            let panel = if main {
-                Panel {
-                    fill: rgba(Rgb::WHITE.mix(ink.accent, 0.14), 0.7 + 0.08 * hot - 0.1 * down),
-                    stroke: [1.0, 1.0, 1.0, 0.9],
-                    shadow: (16.0 + 4.0 * hot - 6.0 * down) * s,
-                    shadow_alpha: 0.32,
-                    sheen: 0.22 + 0.06 * hot - 0.1 * down,
-                    cap: 0.0,
-                    ..ink.control(b.w / 2.0, s, hot, down)
-                }
-            } else {
-                ink.control(b.w / 2.0, s, hot, down)
-            };
-            pen.panel(b, &panel);
-            let color = if main { [0.07, 0.07, 0.09, 0.9] } else { ink.t(0.84 + 0.14 * hot) };
+            let color = [1.0, 1.0, 1.0, 0.8 + 0.2 * hot - 0.15 * down];
+            let glyph_w = b.w * if main { 0.6 } else { 0.56 } / s;
             let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+            let button = pen.layer.mark();
             match action {
                 Action::PlayPause => {
                     let p = self.motion.latch(motion::key("transport-playing", 0), playing, motion::FADE, motion::FADE, motion::EASE_OUT);
@@ -964,14 +952,15 @@ impl Ui {
                             continue;
                         }
                         let mark = pen.layer.mark();
-                        pen.icon(glyph, cx + nudge, cy, b.w * 0.42 / s, color);
+                        pen.icon(glyph, cx + nudge, cy, glyph_w, color);
                         pen.layer.fade(mark, k);
                         pen.layer.transform(mark, (cx, cy), 0.6 + 0.4 * k, (0.0, 0.0));
                     }
                 }
-                Action::Previous => pen.icon(Icon::SKIP_BACK, cx, cy, b.w * 0.42 / s, color),
-                _ => pen.icon(Icon::SKIP_FORWARD, cx, cy, b.w * 0.42 / s, color),
+                Action::Previous => pen.icon(Icon::SKIP_BACK, cx, cy, glyph_w, color),
+                _ => pen.icon(Icon::SKIP_FORWARD, cx, cy, glyph_w, color),
             }
+            pen.layer.transform(button, (cx, cy), 1.0 + 0.08 * hot - 0.14 * down, (0.0, 0.0));
             self.hits.push((hit_box, Hit::Action(action)));
             let tip = match action {
                 Action::PlayPause if playing => "Pause",
