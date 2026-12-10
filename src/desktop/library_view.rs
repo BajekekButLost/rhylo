@@ -19,6 +19,7 @@ const DROP: Icon = Icon('\u{e0c5}');
 const ALERT: Icon = Icon('\u{e077}');
 const DONE: Icon = Icon('\u{e226}');
 const IMPORT: Icon = Icon('\u{e22f}');
+const WATCH: Icon = Icon('\u{e145}');
 
 const CARD_MIN: f32 = 280.0;
 const CARD_H: f32 = 88.0;
@@ -179,10 +180,21 @@ fn card(ui: &mut Ui, pen: &mut Pen, e: &Entry, i: usize, base: Rect, look: CardL
     }
     let artists = if e.track.artists.is_empty() { "Unknown artist".to_string() } else { e.track.artist_line() };
     pen.fitted(&artists, tx, r.y + 38.0 * s, text_w, 13.0, 500, ink.t(0.68 * fade));
+    let mut watch = None;
     if look.confirming {
         pen.fitted("Click the bin again to remove", tx, r.y + 59.0 * s, text_w, 12.5, 600, ink.a(fade));
     } else {
-        pen.fitted(&e.summary(), tx, r.y + 60.0 * s, text_w, 12.0, 500, ink.t(0.46 * fade));
+        let watching = e.watch && e.source.can_watch();
+        let mut parts = vec![e.source.label().to_string()];
+        parts.extend(e.detected.or(e.format).map(|f| f.label().to_string()));
+        parts.extend(e.kind.map(|k| k.label().to_string()));
+        let room = if watching { text_w - 22.0 * s } else { text_w };
+        let mw = pen.fitted(&parts.join(" · "), tx, r.y + 60.0 * s, room, 12.0, 500, ink.t(0.46 * fade));
+        if watching {
+            let mid = pen.middle_of(r.y + 60.0 * s, 12.0, 500);
+            pen.icon(WATCH, tx + mw + 12.0 * s, mid, 12.0, ink.a(0.85 * fade));
+            watch = Some(Rect::new(base.x + tx - r.x + mw + 2.0 * s, base.y + mid - r.y - 10.0 * s, 20.0 * s, 20.0 * s));
+        }
     }
     let reveal = if look.confirming { 1.0 } else { hot };
     let bin = Rect::new(r.right() - 12.0 * s - 34.0 * s + 3.0 * s, cy - 17.0 * s, 34.0 * s, 34.0 * s);
@@ -191,6 +203,10 @@ fn card(ui: &mut Ui, pen: &mut Pen, e: &Entry, i: usize, base: Rect, look: CardL
     }
     ui.hits.push((base, Hit::Target(Target::Row(i + 1))));
     ui.tip(base, if look.shown { "In use for the playing song" } else { "Use for the playing song" });
+    if let Some(w) = watch {
+        ui.hits.push((w, Hit::Target(Target::Row(i + 1))));
+        ui.tip(w, "Checks the source for changes");
+    }
     if reveal > 0.01 {
         let own = ui.hover("lib-bin", i, bin);
         let pressed = ui.press("lib-bin", i, bin);
