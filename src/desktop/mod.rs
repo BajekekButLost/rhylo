@@ -2,6 +2,7 @@ mod dialogs;
 mod gpu;
 mod icons;
 mod input;
+mod logo;
 mod lyrics;
 mod menu;
 mod motion;
@@ -113,6 +114,8 @@ struct Shell {
     animating: bool,
     occluded: bool,
     art_url: Option<String>,
+    art_lightness: Option<f32>,
+    icon: Option<logo::Variant>,
     chrome: f32,
     cursor_hidden: bool,
     cursor_icon: CursorIcon,
@@ -146,6 +149,8 @@ impl Shell {
             animating: true,
             occluded: false,
             art_url: None,
+            art_lightness: None,
+            icon: None,
             chrome: 1.0,
             cursor_hidden: false,
             cursor_icon: CursorIcon::Default,
@@ -187,6 +192,7 @@ impl Shell {
         self.renderer = Some(renderer);
         window.request_redraw();
         self.window = Some(window);
+        self.icon = None;
         self.measure_refresh();
         Ok(())
     }
@@ -212,6 +218,7 @@ impl Shell {
             return;
         }
         self.art_url = url.clone();
+        self.art_lightness = image.as_deref().and_then(logo::lightness);
         let slot = self.ui.art.change(image.is_some());
         if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
             r.set_cover(gpu, image.as_deref(), slot);
@@ -223,9 +230,23 @@ impl Shell {
         self.scenery.set_palette(url, colors);
     }
 
+    fn sync_logo(&mut self) {
+        let Some(core) = self.core.as_ref() else { return };
+        let app = &core.app;
+        let themed = app.cfg.appearance.album_theming && app.track.is_some() && app.artwork.is_some();
+        self.ui.logo = self.ui.logo.pick(self.art_lightness.filter(|_| themed));
+        if self.icon != Some(self.ui.logo)
+            && let Some(window) = self.window.as_ref()
+        {
+            window.set_window_icon(self.ui.logo.window_icon());
+            self.icon = Some(self.ui.logo);
+        }
+    }
+
     fn redraw(&mut self) {
         let now = Instant::now();
         self.sync_artwork();
+        self.sync_logo();
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;

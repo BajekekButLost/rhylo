@@ -3,6 +3,7 @@ use std::time::Instant;
 use winit::window::CursorIcon;
 
 use super::icons::Icon;
+use super::logo::Variant;
 use super::lyrics::{self, LyricsView};
 use super::motion::{self, Motion};
 use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color, rgba, with_alpha};
@@ -273,6 +274,7 @@ pub struct Ui {
     pub scroll: Scrolls,
     pub keyboard: bool,
     pub focus: f32,
+    pub logo: Variant,
 }
 
 impl Default for Ui {
@@ -303,6 +305,7 @@ impl Default for Ui {
             scroll: Scrolls::default(),
             keyboard: false,
             focus: 0.0,
+            logo: Variant::Light,
         }
     }
 }
