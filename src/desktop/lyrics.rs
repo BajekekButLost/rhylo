@@ -9,7 +9,7 @@ use crate::anim::Rgb;
 use crate::config::{Alignment, Background, Config, Renderer, VisualStyle};
 use crate::lyrics::Credits;
 use crate::lyrics::process::Prepared;
-use crate::render::pixel::{PixelRenderer, load_fonts};
+use crate::render::pixel::{Fonts, PixelRenderer, load_fonts};
 use crate::render::{Follow, FrameInput};
 use crate::theme::Theme;
 
@@ -63,13 +63,26 @@ struct CreditLine {
 #[derive(Default)]
 pub struct LyricsView {
     pixel: Option<PixelRenderer>,
+    loading: Option<std::thread::JoinHandle<Fonts>>,
     pub image: Option<Image>,
     pub placed: Option<(Rect, f32)>,
     style: Option<VisualStyle>,
     fade: Fade,
 }
 
+fn fonts() -> Fonts {
+    let mut fonts = load_fonts();
+    super::text::prefer_sans(&mut fonts.system);
+    fonts
+}
+
 impl LyricsView {
+    pub fn preload(&mut self) {
+        if self.pixel.is_none() && self.loading.is_none() {
+            self.loading = std::thread::Builder::new().name("lyric-fonts".into()).spawn(fonts).ok();
+        }
+    }
+
     pub fn restyled(&self, cfg: &Config) -> bool {
         self.style.is_some_and(|s| s != cfg.appearance.style)
     }
@@ -86,11 +99,8 @@ impl LyricsView {
 
     pub fn frame(&mut self, input: &Input, text: &mut Text, layer: &mut Layer) -> Output {
         self.begin_fade(input);
-        let pixel = self.pixel.get_or_insert_with(|| {
-            let mut fonts = load_fonts();
-            super::text::prefer_sans(&mut fonts.system);
-            PixelRenderer::new(fonts)
-        });
+        let loading = self.loading.take();
+        let pixel = self.pixel.get_or_insert_with(|| PixelRenderer::new(loading.and_then(|h| h.join().ok()).unwrap_or_else(fonts)));
         let d = &input.cfg.desktop;
         let area = input.area;
         let size = (d.text_size * input.scale).max(8.0);

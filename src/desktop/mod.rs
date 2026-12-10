@@ -178,6 +178,7 @@ impl Shell {
         let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
         let gpu = Gpu::new(window.clone(), self.display.clone())?;
         let renderer = Renderer::new(&gpu);
+        self.ui.lyrics.preload();
         self.text = Some(Text::new());
         self.gpu = Some(gpu);
         self.renderer = Some(renderer);
