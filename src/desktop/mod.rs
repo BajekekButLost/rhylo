@@ -42,6 +42,7 @@ pub const APP_ID: &str = "rhylo";
 const IDLE_TICK: Duration = Duration::from_millis(250);
 const CHROME_IDLE: Duration = Duration::from_millis(2600);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+const DEFAULT_INTERVAL: f64 = 1.0 / 60.0;
 
 pub enum UserEvent {
     Player(PlayerEvent),
@@ -117,6 +118,7 @@ struct Shell {
     cursor_icon: CursorIcon,
     last_click: Option<(Instant, (f32, f32))>,
     title: String,
+    interval: f64,
     error: Option<anyhow::Error>,
 }
 
@@ -149,6 +151,7 @@ impl Shell {
             cursor_icon: CursorIcon::Default,
             last_click: None,
             title: "Rhylo".to_string(),
+            interval: DEFAULT_INTERVAL,
             error: None,
         }
     }
@@ -184,7 +187,13 @@ impl Shell {
         self.renderer = Some(renderer);
         window.request_redraw();
         self.window = Some(window);
+        self.measure_refresh();
         Ok(())
+    }
+
+    fn measure_refresh(&mut self) {
+        let hz = self.window.as_ref().and_then(|w| w.current_monitor()).and_then(|m| m.refresh_rate_millihertz());
+        self.interval = hz.filter(|mhz| *mhz >= 20_000).map(|mhz| 1000.0 / mhz as f64).unwrap_or(DEFAULT_INTERVAL);
     }
 
     fn scale(&self) -> f32 {
@@ -220,6 +229,7 @@ impl Shell {
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
         let dt = app.begin_frame(now);
+        let dt = if self.animating { dt.max(self.interval) } else { dt.min(self.interval) };
         let (Some(gpu), Some(renderer), Some(text)) = (self.gpu.as_mut(), self.renderer.as_mut(), self.text.as_mut()) else { return };
         let (w, h) = gpu.size();
         let playing = app.clock.is_playing();
@@ -613,9 +623,14 @@ impl ApplicationHandler<UserEvent> for Shell {
                         self.app().state.window = Some([logical.width.round() as u32, logical.height.round() as u32]);
                     }
                 }
+                self.measure_refresh();
                 self.app().dirty = true;
             }
-            WindowEvent::ScaleFactorChanged { .. } => self.app().dirty = true,
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.measure_refresh();
+                self.app().dirty = true;
+            }
+            WindowEvent::Moved(_) => self.measure_refresh(),
             WindowEvent::Occluded(o) => {
                 self.occluded = o;
                 self.app().dirty = true;
