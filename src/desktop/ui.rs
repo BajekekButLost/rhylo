@@ -315,6 +315,7 @@ pub struct Ui {
     lyric_slot: Option<(usize, Rect, [f32; 4])>,
     lyric_hover: Vec<(f64, f32, Rect)>,
     dock_moving: bool,
+    lyric_marks: Vec<(Rect, f64)>,
 }
 
 impl Default for Ui {
@@ -363,6 +364,7 @@ impl Default for Ui {
             lyric_slot: None,
             lyric_hover: Vec::new(),
             dock_moving: false,
+            lyric_marks: Vec::new(),
         }
     }
 }
@@ -485,6 +487,7 @@ impl Ui {
         self.guide_rect = None;
         self.modal_rect = None;
         self.lyric_slot = None;
+        self.lyric_marks.clear();
         frame.scene.clear();
         frame.overlay.clear();
         frame.lyrics_dirty = false;
@@ -640,6 +643,7 @@ impl Ui {
             app.frame.cursor_item = out.cursor_item;
             app.frame.animating = out.animating;
             animating |= out.animating;
+            self.lyric_marks = out.marks;
             for (r, time) in out.hits {
                 self.hits.push((r, Hit::Lyric(time)));
             }
@@ -1340,9 +1344,22 @@ impl Ui {
             return None;
         }
         match self.hits.iter().rev().find(|(r, _)| r.contains(x, y))? {
-            (r, Hit::Lyric(time)) => Some((*time, lyric_group(&self.hits, *r, *time))),
+            (r, Hit::Lyric(time)) => Some((*time, self.lyric_box(*time, lyric_group(&self.hits, *r, *time)))),
             _ => None,
         }
+    }
+
+    fn lyric_box(&self, time: f64, group: Rect) -> Rect {
+        let near = Rect::new(group.x - 1.0, group.y - 1.0, group.w + 2.0, group.h + 2.0);
+        self.lyric_marks
+            .iter()
+            .filter(|(r, t)| *t == time && r.intersect(&near).is_some())
+            .map(|(r, _)| *r)
+            .reduce(|a, b| {
+                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+            })
+            .unwrap_or(group)
     }
 
     fn locate_lyric(&self, time: f64, last: Rect) -> Option<Rect> {
@@ -1359,7 +1376,7 @@ impl Ui {
                 };
                 d(a).total_cmp(&d(b))
             })
-            .map(|r| lyric_group(&self.hits, r, time))
+            .map(|r| self.lyric_box(time, lyric_group(&self.hits, r, time)))
     }
 
     fn draw_lyric_hover(&mut self, frame: &mut Frame, app: &App, ink: &Ink, ctx: &Ctx) {
@@ -1391,7 +1408,8 @@ impl Ui {
         let s = ctx.scale;
         let ch = lyrics::row_height(&app.cfg, s);
         let words = app.cfg.scroll.click_seek == ClickSeek::Words;
-        let (px, py) = if words { (ch * 0.45, 0.0) } else { (ch * 0.7, ch * 0.12) };
+        let pad = if words { ch * 0.3 } else { ch * 0.45 };
+        let (px, py) = (pad + ch * 0.26, pad);
         for (i, (time, k, r)) in self.lyric_hover.iter().enumerate() {
             let on = target.is_some_and(|(t, _)| t == *time);
             let grow = 0.94 + 0.06 * k;

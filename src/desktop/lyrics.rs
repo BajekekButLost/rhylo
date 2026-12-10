@@ -47,6 +47,7 @@ pub struct Output {
     pub viewport: f64,
     pub cursor_item: Option<usize>,
     pub hits: Vec<(Rect, f64)>,
+    pub marks: Vec<(Rect, f64)>,
     pub links: Vec<(Rect, String)>,
 }
 
@@ -174,6 +175,11 @@ impl LyricsView {
                 .hits
                 .iter()
                 .map(|h| (Rect::new(placed.x + h.x0 as f32 * cw, placed.y + h.y as f32 * ch, (h.x1 - h.x0) as f32 * cw, ch), h.time))
+                .collect(),
+            marks: info
+                .marks
+                .iter()
+                .map(|m| (Rect::new(placed.x + m.x0, placed.y + m.y0, m.x1 - m.x0, m.y1 - m.y0), m.time))
                 .collect(),
             links: Vec::new(),
         };

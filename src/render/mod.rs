@@ -87,6 +87,16 @@ pub struct FrameInfo {
     pub cursor_item: Option<usize>,
     pub links: Vec<LinkSpan>,
     pub hits: Vec<Hit>,
+    pub marks: Vec<Mark>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Mark {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub time: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
