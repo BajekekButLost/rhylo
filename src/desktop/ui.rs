@@ -5,7 +5,7 @@ use winit::window::CursorIcon;
 use super::icons::Icon;
 use super::lyrics::{self, LyricsView};
 use super::motion::{self, Motion};
-use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, rgba, with_alpha};
+use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color, rgba, with_alpha};
 use super::renderer::Frame;
 use super::scroll::Scrolls;
 use super::text::Text;
@@ -123,6 +123,30 @@ impl Ink {
             sheen: 0.07 + 0.04 * hot - 0.05 * down,
             cap: 0.26 + 0.05 * hot - 0.06 * down,
             inset: down,
+        }
+    }
+
+    pub fn chip(&self, radius: f32, scale: f32, hot: f32, down: f32) -> Panel {
+        Panel {
+            fill: rgba(self.sheer, 0.1 + 0.1 * hot - 0.04 * down),
+            stroke: self.rim(0.16 + 0.24 * hot - 0.06 * down),
+            shadow: (4.0 + 2.0 * hot) * scale,
+            shadow_alpha: 0.12,
+            sheen: 0.025 + 0.045 * hot - 0.02 * down,
+            cap: 0.24 + 0.04 * hot - 0.04 * down,
+            ..self.control(radius, scale, hot, down)
+        }
+    }
+
+    pub fn lens(&self, radius: f32, scale: f32) -> Panel {
+        Panel {
+            fill: rgba(self.sheer, 0.34),
+            stroke: self.rim(0.55),
+            shadow: 5.0 * scale,
+            shadow_alpha: 0.22,
+            sheen: 0.12,
+            cap: 0.34,
+            ..self.control(radius, scale, 0.0, 0.0)
         }
     }
 
@@ -771,9 +795,7 @@ impl Ui {
         let player_chip = Rect::new(r.x + margin, cy - pill_h / 2.0, chip_w(pen, &left, true), pill_h);
         let hot = self.hover("status-player", 0, player_chip);
         let down = self.press("status-player", 0, player_chip);
-        if hot > 0.0 {
-            pen.fill(player_chip.scale_about_center(1.0 - 0.03 * down), ink.t(0.1 * hot * a), pill_h / 2.0);
-        }
+        pen.panel(player_chip.scale_about_center(1.0 - 0.03 * down), &ink.chip(pill_h / 2.0, s, hot, down).faded(a));
         self.status_content(pen, player_chip, Some(icon), &left, player_color);
         self.hits.push((player_chip, Hit::Action(Action::Players)));
         let mut parts: Vec<(String, Option<Icon>, Option<Action>, Option<&str>)> = Vec::new();
@@ -802,10 +824,10 @@ impl Ui {
             let chip = Rect::new(x, cy - pill_h / 2.0, w, pill_h);
             let hot = if action.is_some() { self.hover("status", n, chip) } else { 0.0 };
             let down = if action.is_some() { self.press("status", n, chip) } else { 0.0 };
-            if hot > 0.0 {
-                pen.fill(chip.scale_about_center(1.0 - 0.03 * down), ink.t(0.1 * hot * a), pill_h / 2.0);
+            if action.is_some() {
+                pen.panel(chip.scale_about_center(1.0 - 0.03 * down), &ink.chip(pill_h / 2.0, s, hot, down).faded(a));
             }
-            let alpha = if action.is_some() { 0.55 + 0.4 * hot } else { 0.75 };
+            let alpha = if action.is_some() { 0.74 + 0.24 * hot } else { 0.75 };
             self.status_content(pen, chip, *icon, label, ink.t(alpha * a));
             if let Some(act) = action {
                 self.hits.push((chip, Hit::Action(*act)));
@@ -850,7 +872,7 @@ impl Ui {
         }
         let x0 = (mid - total / 2.0).min(hi - total).max(lo);
         let seg = Rect::new(x0, cy - pill_h / 2.0, seg_w, pill_h);
-        pen.fill(seg, ink.t(0.07 * a), pill_h / 2.0);
+        pen.panel(seg, &ink.chip(pill_h / 2.0, s, 0.0, 0.0).faded(a));
         let cur = styles.iter().position(|(_, v, _)| *v == app.cfg.appearance.style).unwrap_or(0);
         let mut sx = seg.x + inset;
         let mut spans = Vec::with_capacity(styles.len());
@@ -862,11 +884,7 @@ impl Ui {
         let px = self.motion.slide(motion::key("status-style", 0), cx - seg.x, motion::SLIDE);
         let pw = self.motion.slide(motion::key("status-style", 1), cw, motion::SLIDE);
         let knob_h = pill_h - inset * 2.0;
-        pen.panel(Rect::new(seg.x + px, seg.y + inset, pw, knob_h), &Panel {
-            shadow: 6.0 * s,
-            shadow_alpha: 0.22 * a,
-            ..Panel::flat(ink.t(0.18 * a), knob_h / 2.0)
-        });
+        pen.panel(Rect::new(seg.x + px, seg.y + inset, pw, knob_h), &ink.lens(knob_h / 2.0, s).faded(a));
         for (j, ((label, _, tip), (x, w))) in styles.iter().zip(spans).enumerate() {
             let b = Rect::new(x, seg.y, w, seg.h);
             let on = j == cur;
@@ -884,11 +902,15 @@ impl Ui {
             let hot = self.hover("status-toggle", j, b);
             let down = self.press("status-toggle", j, b);
             let lit = self.motion.toward(motion::key("status-toggle-on", j), on, 0.18, 0.18, motion::EASE);
-            let fill = ink.t((0.1 * hot + 0.14 * lit) * a);
-            if fill[3] > 0.0 {
-                pen.fill(b.scale_about_center(1.0 - 0.04 * down), fill, pill_h / 2.0);
-            }
-            let alpha = 0.5 + 0.3 * hot + 0.45 * lit;
+            let chip = ink.chip(pill_h / 2.0, s, hot, down);
+            pen.panel(b.scale_about_center(1.0 - 0.04 * down), &Panel {
+                fill: mix_color(chip.fill, rgba(ink.bright(), 0.42), lit),
+                stroke: ink.rim(chip.stroke[3] + 0.2 * lit),
+                sheen: chip.sheen + 0.06 * lit,
+                cap: chip.cap + 0.04 * lit,
+                ..chip
+            }.faded(a));
+            let alpha = 0.66 + 0.2 * hot + 0.34 * lit;
             pen.icon(icon, b.x + b.w / 2.0, cy, STATUS_ICON + 1.0, ink.t(alpha.min(1.0) * a));
             self.hits.push((b, Hit::Action(action)));
             self.tip(b, tip);

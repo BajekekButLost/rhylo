@@ -17,6 +17,10 @@ pub fn rgba(c: Rgb, a: f32) -> Color {
 pub fn with_alpha(c: Color, a: f32) -> Color {
     [c[0], c[1], c[2], c[3] * a]
 }
+
+pub fn mix_color(a: Color, b: Color, t: f32) -> Color {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub x: f32,
