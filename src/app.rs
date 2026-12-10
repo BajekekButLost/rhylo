@@ -30,6 +30,8 @@ use crate::update::{self, Release, Status as UpdateStatus};
 const FETCH_DEBOUNCE: Duration = Duration::from_millis(350);
 const TOAST_FOR: Duration = Duration::from_secs(3);
 const SYNC_CACHE_FOR: Duration = Duration::from_secs(300);
+
+type SyncCache = (String, Instant, Vec<(String, Vec<Candidate>)>);
 const MOUSE_SCROLL_ROWS: f64 = 4.0;
 const CONFIG_CHECK_EVERY: Duration = Duration::from_secs(1);
 
@@ -173,7 +175,7 @@ pub struct App {
     pub lyrics: LyricsState,
     generation: u64,
     picker_seq: u64,
-    sync_cache: Option<(String, Instant, Vec<(String, Vec<Candidate>)>)>,
+    sync_cache: Option<SyncCache>,
     fetch_due: Option<Instant>,
     bypass_cache: bool,
     pub artwork: Option<Artwork>,

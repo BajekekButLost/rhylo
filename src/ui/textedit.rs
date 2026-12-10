@@ -145,13 +145,11 @@ impl TextEdit {
     }
 
     fn go(&mut self, to: usize, extend: bool) -> Edit {
-        if !extend {
-            if let Some((a, b)) = self.selection() {
-                let to = if to < self.cursor { a } else if to > self.cursor { b } else { to };
-                self.cursor = to;
-                self.anchor = to;
-                return Edit::Moved;
-            }
+        if !extend && let Some((a, b)) = self.selection() {
+            let to = if to < self.cursor { a } else if to > self.cursor { b } else { to };
+            self.cursor = to;
+            self.anchor = to;
+            return Edit::Moved;
         }
         self.place(to, extend);
         Edit::Moved
