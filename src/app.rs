@@ -1923,6 +1923,10 @@ impl App {
         self.dirty = true;
     }
 
+    pub fn can_control(&self) -> bool {
+        self.cfg.controls.enabled && self.snapshot.as_ref().is_some_and(|s| s.caps.can_control)
+    }
+
     fn controls_allowed(&mut self) -> bool {
         if !self.cfg.controls.enabled {
             self.notify(format!("Playback controls are off: {} → Controls", crate::front::settings_entry()));

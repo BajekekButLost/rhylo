@@ -271,6 +271,7 @@ impl Shell {
             wall: now.saturating_duration_since(self.start).as_secs_f64(),
             fullscreen: self.fullscreen,
             cursor: self.cursor,
+            cursor_hidden: self.cursor_hidden,
             family,
         };
         let moving = self.scenery.update(dt, playing, &app.cfg.desktop);
@@ -821,6 +822,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 w.set_cursor_visible(false);
             }
             self.cursor_hidden = true;
+            app.dirty = true;
         }
         let wants = app.dirty || self.animating || app.needs_animation();
         let max_fps = app.cfg.desktop.max_fps;

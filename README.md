@@ -396,7 +396,7 @@ Settings → Controls → Playback controls (on by default) lets Rhylo play, pau
 
 - set how far `h` / `l` seek (Seek step),
 - click or drag the progress bar,
-- click a lyric to jump to its line, or to the exact word when the sync has word timings (Settings → Scrolling → Click to seek).
+- click a lyric to jump to its line, or to the exact word when the sync has word timings (Settings → Scrolling → Click to seek). In the window, the line or word under the pointer gets a soft highlight so you see what a click will jump to.
 
 ### Choosing a player
 

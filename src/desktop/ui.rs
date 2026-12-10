@@ -12,7 +12,7 @@ use super::scroll::Scrolls;
 use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
-use crate::config::{SongSide, ToastPosition, VisualStyle, WindowLayout};
+use crate::config::{ClickSeek, SongSide, ToastPosition, VisualStyle, WindowLayout};
 use crate::player::{Repeat, Status};
 use crate::ui::draw::{Target, fmt_time, source_line};
 use crate::ui::keys::Action;
@@ -64,6 +64,7 @@ pub struct Ctx {
     pub wall: f64,
     pub fullscreen: bool,
     pub cursor: Option<(f32, f32)>,
+    pub cursor_hidden: bool,
     pub family: String,
 }
 
@@ -295,6 +296,8 @@ pub struct Ui {
     pub focus: f32,
     pub logo: Variant,
     logo_dark: f32,
+    lyric_slot: Option<(usize, Rect, [f32; 4])>,
+    lyric_hover: Option<(f64, Rect, Rect)>,
 }
 
 impl Default for Ui {
@@ -338,6 +341,8 @@ impl Default for Ui {
             focus: 0.0,
             logo: Variant::Light,
             logo_dark: 0.0,
+            lyric_slot: None,
+            lyric_hover: None,
         }
     }
 }
@@ -459,6 +464,7 @@ impl Ui {
         self.bar = None;
         self.guide_rect = None;
         self.modal_rect = None;
+        self.lyric_slot = None;
         frame.scene.clear();
         frame.overlay.clear();
         frame.lyrics_dirty = false;
@@ -594,6 +600,8 @@ impl Ui {
                 frame.lyrics_dirty = true;
                 if let Some((r, alpha)) = self.lyrics.placed {
                     let clip = [lyrics_area.x, lyrics_area.y, lyrics_area.right(), lyrics_area.bottom()];
+                    let f = (lyrics_area.h * 0.14).min(110.0 * s);
+                    let edge = [f, f, 0.0, 0.0];
                     frame.scene.quads.insert(quad_at, super::renderer::Quad {
                         rect: [r.x, r.y, r.w, r.h],
                         shape: [0.0; 4],
@@ -603,11 +611,10 @@ impl Ui {
                         clip,
                         extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in), 0.0, 0.0],
                         mat: [0.0; 4],
-                        edge: {
-                            let f = (lyrics_area.h * 0.14).min(110.0 * s);
-                            [f, f, 0.0, 0.0]
-                        },
+                        edge,
                     });
+                    frame.scene.quads.insert(quad_at, super::renderer::Quad { clip, edge, ..Default::default() });
+                    self.lyric_slot = Some((quad_at, lyrics_area, edge));
                 }
                 out
             };
@@ -717,6 +724,7 @@ impl Ui {
         if frame.overlay.quads.iter().any(|q| q.shape[3] > 0.0) {
             frame.blur = frame.blur.max(app.cfg.desktop.glass_blur.clamp(0.05, 1.0));
         }
+        self.draw_lyric_hover(frame, app, &ink, ctx);
         animating |= self.motion.busy || self.scroll.busy;
         Built { animating }
     }
@@ -1269,6 +1277,88 @@ impl Ui {
         pen.label_mid(label, x, cy, STATUS_TEXT, 600, color);
     }
 
+    fn lyric_target(&self, app: &App, ctx: &Ctx) -> Option<(f64, Rect)> {
+        if app.cfg.scroll.click_seek == ClickSeek::Off || !app.can_control() || ctx.cursor_hidden {
+            return None;
+        }
+        if !matches!(app.overlay, Overlay::None) || self.menu.as_ref().is_some_and(|m| m.open) {
+            return None;
+        }
+        let (x, y) = ctx.cursor?;
+        if self.placed_fields.iter().any(|p| p.area.contains(x, y)) {
+            return None;
+        }
+        match self.hits.iter().rev().find(|(r, _)| r.contains(x, y))? {
+            (r, Hit::Lyric(time)) => Some((*time, lyric_group(&self.hits, *r, *time))),
+            _ => None,
+        }
+    }
+
+    fn relocate_lyric(&self, time: f64, last: Rect) -> Rect {
+        let center = |r: &Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let (lx, ly) = center(&last);
+        self.hits
+            .iter()
+            .filter(|(_, h)| matches!(h, Hit::Lyric(t) if *t == time))
+            .map(|(r, _)| *r)
+            .min_by(|a, b| {
+                let d = |r: &Rect| {
+                    let (x, y) = center(r);
+                    (x - lx).abs() + (y - ly).abs()
+                };
+                d(a).total_cmp(&d(b))
+            })
+            .map(|r| lyric_group(&self.hits, r, time))
+            .unwrap_or(last)
+    }
+
+    fn draw_lyric_hover(&mut self, frame: &mut Frame, app: &App, ink: &Ink, ctx: &Ctx) {
+        let target = self.lyric_target(app, ctx);
+        let key = motion::key("lyric-hover", 0);
+        let k = self.motion.toward(key, target.is_some(), motion::FADE, motion::HOVER_IN, motion::EASE_OUT);
+        let down = self.motion.press(key, target.is_some() && self.pressed.is_some());
+        let Some((slot, area, edge)) = self.lyric_slot else {
+            self.lyric_hover = None;
+            return;
+        };
+        let last = self.lyric_hover;
+        let shown = target.or_else(|| last.map(|(time, r, _)| (time, self.relocate_lyric(time, r))));
+        if k <= 0.001 {
+            self.lyric_hover = None;
+            return;
+        }
+        let Some((time, r)) = shown else { return };
+        let edges = [r.x, r.y, r.right(), r.bottom()];
+        let from = last.filter(|(t, _, _)| *t != time && k > 0.3).map(|(_, _, d)| [d.x, d.y, d.right(), d.bottom()]);
+        let mut at = [0.0; 4];
+        for (i, e) in edges.iter().enumerate() {
+            let glide = motion::key("lyric-hover-glide", i);
+            if let Some(f) = from {
+                self.motion.glide(glide, f[i] - e, true);
+            }
+            at[i] = e + self.motion.glide(glide, 0.0, false);
+        }
+        let drawn = Rect::new(at[0], at[1], at[2] - at[0], at[3] - at[1]);
+        self.lyric_hover = Some((time, r, drawn));
+        let r = drawn;
+        let s = ctx.scale;
+        let ch = lyrics::row_height(&app.cfg, s);
+        let words = app.cfg.scroll.click_seek == ClickSeek::Words;
+        let (px, py) = if words { (ch * 0.45, 0.0) } else { (ch * 0.7, ch * 0.12) };
+        let b = Rect::new(r.x - px, r.y - py, r.w + px * 2.0, r.h + py * 2.0);
+        let radius = if words { b.h * 0.5 } else { (b.h * 0.5).min(ch * 0.75) };
+        let Some(q) = frame.scene.quads.get_mut(slot) else { return };
+        *q = super::renderer::Quad {
+            rect: [b.x, b.y, b.w, b.h],
+            shape: [radius, s.max(1.0), 0.0, 0.0],
+            fill: ink.t((0.07 + 0.04 * down) * k),
+            stroke: ink.rim(0.07 * k),
+            clip: area.clip(),
+            edge,
+            ..Default::default()
+        };
+    }
+
     fn draw_toast(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) -> bool {
         let s = pen.scale;
         if let Some((msg, _)) = &app.toast {
@@ -1319,4 +1409,22 @@ impl Ui {
         }
         (x, y.clamp(r.y + gap, (r.bottom() - gap - h).max(r.y + gap)))
     }
+}
+
+fn lyric_group(hits: &[(Rect, Hit)], seed: Rect, time: f64) -> Rect {
+    let mut group = seed;
+    let mut grown = true;
+    while grown {
+        grown = false;
+        for (r, _) in hits.iter().filter(|(_, h)| matches!(h, Hit::Lyric(t) if *t == time)) {
+            let touches = r.y <= group.bottom() + 1.0 && r.bottom() >= group.y - 1.0 && r.x < group.right() && r.right() > group.x;
+            let inside = r.x >= group.x && r.right() <= group.right() && r.y >= group.y && r.bottom() <= group.bottom();
+            if touches && !inside {
+                let (x, y) = (group.x.min(r.x), group.y.min(r.y));
+                group = Rect::new(x, y, group.right().max(r.right()) - x, group.bottom().max(r.bottom()) - y);
+                grown = true;
+            }
+        }
+    }
+    group
 }

@@ -33,7 +33,7 @@ Most of the letter keys below work in the window too. The keys that only move a 
 | Mouse | Action |
 | --- | --- |
 | Wheel or touchpad | Scroll the lyrics, or the list under the pointer |
-| Click a lyric | Jump to that line or word (Settings → Scrolling) |
+| Click a lyric | Jump to that line or word (Settings → Scrolling); the line or word under the pointer is softly highlighted |
 | Click or drag the progress bar | Seek, or scrub along it |
 | Double-click the background | Fullscreen |
 | Right-click | Menu: choose a sync, the local library or a player, shift the timing by 50 or 250 ms, reset it, fetch the lyrics again, lyric style and display switches, follow the song, copy the lyric line or the song title, fullscreen, settings and quit |
