@@ -29,6 +29,7 @@ use crate::update::{self, Release, Status as UpdateStatus};
 
 const FETCH_DEBOUNCE: Duration = Duration::from_millis(350);
 const TOAST_FOR: Duration = Duration::from_secs(3);
+const SYNC_CACHE_FOR: Duration = Duration::from_secs(300);
 const MOUSE_SCROLL_ROWS: f64 = 4.0;
 const CONFIG_CHECK_EVERY: Duration = Duration::from_secs(1);
 
@@ -172,6 +173,7 @@ pub struct App {
     pub lyrics: LyricsState,
     generation: u64,
     picker_seq: u64,
+    sync_cache: Option<(String, Instant, Vec<(String, Vec<Candidate>)>)>,
     fetch_due: Option<Instant>,
     bypass_cache: bool,
     pub artwork: Option<Artwork>,
@@ -249,6 +251,7 @@ impl App {
             lyrics: LyricsState::NoPlayer,
             generation: 0,
             picker_seq: 0,
+            sync_cache: None,
             fetch_due: None,
             bypass_cache: false,
             artwork: None,
@@ -678,6 +681,10 @@ impl App {
                 if let Overlay::Syncs(p) = &mut self.overlay
                     && p.generation == generation
                 {
+                    if let (Ok(found), Some((_, _, cache))) = (&result, self.sync_cache.as_mut()) {
+                        cache.retain(|(x, _)| *x != provider);
+                        cache.push((provider.clone(), found.clone()));
+                    }
                     p.pending.retain(|x| *x != provider);
                     p.results.retain(|(x, _)| *x != provider);
                     p.results.push((provider, result));
@@ -1003,7 +1010,7 @@ impl App {
                             picker.selected = i;
                         }
                     }
-                    KeyCode::Char('r') => self.open_syncs(),
+                    KeyCode::Char('r') => self.open_syncs(true),
                     KeyCode::Enter => match rows.get(picker.selected) {
                         Some(SyncRow::Auto) => {
                             if let Some(key) = self.track_key() {
@@ -1541,24 +1548,34 @@ impl App {
         self.set_overlay(Overlay::Players { selected });
     }
 
-    fn open_syncs(&mut self) {
+    fn open_syncs(&mut self, refresh: bool) {
         let Some(track) = &self.track else {
             self.notify("Nothing is playing");
             return;
         };
         let q: TrackQuery = track.query();
+        let key = q.key();
+        let fresh = !refresh && self.sync_cache.as_ref().is_some_and(|(k, at, _)| *k == key && at.elapsed() < SYNC_CACHE_FOR);
+        if !fresh {
+            self.sync_cache = Some((key, Instant::now(), Vec::new()));
+        }
+        let cached: Vec<(String, Vec<Candidate>)> = self.sync_cache.as_ref().map(|(_, _, r)| r.clone()).unwrap_or_default();
         self.picker_seq += 1;
         let generation = self.picker_seq;
-        let pending: Vec<String> = self.registry.providers.iter().map(|p| p.id().to_string()).collect();
+        let selected = match &self.overlay {
+            Overlay::Syncs(p) => p.selected,
+            _ => 0,
+        };
+        let search: Vec<_> = self.registry.providers.iter().filter(|p| !cached.iter().any(|(id, _)| id == p.id())).cloned().collect();
         self.set_overlay(Overlay::Syncs(SyncPicker {
             generation,
-            pending,
-            results: Vec::new(),
-            selected: 0,
+            pending: search.iter().map(|p| p.id().to_string()).collect(),
+            results: cached.into_iter().map(|(id, c)| (id, Ok(c))).collect(),
+            selected,
             applying: None,
             error: None,
         }));
-        for p in self.registry.providers.clone() {
+        for p in search {
             let q = q.clone();
             let tx = self.msg_tx.clone();
             tokio::spawn(async move {
@@ -1692,6 +1709,7 @@ impl App {
     }
 
     fn on_library(&mut self, seq: u64, result: Result<LibraryDone, String>) {
+        self.sync_cache = None;
         let open = matches!(&self.overlay, Overlay::Library(d) if d.seq == seq);
         if open && let Overlay::Library(d) = &mut self.overlay {
             d.busy = None;
@@ -1931,7 +1949,7 @@ impl App {
             Action::Help => self.set_overlay(Overlay::Help),
             Action::Settings => self.open_settings(),
             Action::Players => self.open_players(),
-            Action::Syncs => self.open_syncs(),
+            Action::Syncs => self.open_syncs(false),
             Action::Library => self.open_library(),
             Action::Updates => self.open_updates(),
             Action::Refetch => {
