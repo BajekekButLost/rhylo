@@ -678,13 +678,21 @@ impl Ui {
             let down = self.press("transport", i, hit_box);
             let b = hit_box.scale_about_center(1.0 - 0.03 * down);
             let main = action == Action::PlayPause;
-            let fill = if main { ink.t(0.92 + 0.08 * hot) } else { ink.t(0.16 * hot) };
-            pen.panel(b, &Panel {
-                shadow: if main { 18.0 * s } else { 0.0 },
-                shadow_alpha: 0.3,
-                ..Panel::flat(fill, b.w / 2.0)
-            });
-            let color = if main { with_alpha(rgba(Rgb::new(0.06, 0.06, 0.08), 1.0), 0.92) } else { ink.t(0.9) };
+            let panel = if main {
+                Panel {
+                    fill: rgba(Rgb::WHITE.mix(ink.accent, 0.14), 0.7 + 0.08 * hot - 0.1 * down),
+                    stroke: [1.0, 1.0, 1.0, 0.9],
+                    shadow: (16.0 + 4.0 * hot - 6.0 * down) * s,
+                    shadow_alpha: 0.32,
+                    sheen: 0.22 + 0.06 * hot - 0.1 * down,
+                    cap: 0.0,
+                    ..ink.control(b.w / 2.0, s, hot, down)
+                }
+            } else {
+                ink.control(b.w / 2.0, s, hot, down)
+            };
+            pen.panel(b, &panel);
+            let color = if main { [0.07, 0.07, 0.09, 0.9] } else { ink.t(0.84 + 0.14 * hot) };
             let glyph = match action {
                 Action::PlayPause if playing => Icon::PAUSE,
                 Action::PlayPause => Icon::PLAY,
