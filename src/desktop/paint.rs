@@ -230,12 +230,6 @@ impl Pen<'_> {
         shaped.width
     }
 
-    pub fn label_right(&mut self, s: &str, right: f32, y: f32, size: f32, weight: u16, color: Color) -> f32 {
-        let shaped = self.shape(s, size, weight, None, Align::Left);
-        self.shaped(&shaped, right - shaped.width, y, color);
-        shaped.width
-    }
-
     pub fn label_mid(&mut self, s: &str, x: f32, cy: f32, size: f32, weight: u16, color: Color) -> f32 {
         let shaped = self.shape(s, size, weight, None, Align::Left);
         self.shaped(&shaped, x, shaped.top_for_middle(cy), color);

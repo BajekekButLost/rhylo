@@ -236,6 +236,10 @@ pub struct Art {
 }
 
 impl Art {
+    pub fn current(&self) -> Option<u32> {
+        self.current
+    }
+
     pub fn change(&mut self, image: bool) -> u32 {
         self.previous = self.current;
         self.generation += 1;

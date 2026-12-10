@@ -2,6 +2,7 @@ mod dialogs;
 mod gpu;
 mod icons;
 mod input;
+mod library_view;
 mod logo;
 mod lyrics;
 mod menu;
