@@ -736,17 +736,17 @@ impl Ui {
         }
     }
 
-    fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink) {
+    fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, floating: bool) {
         let shown = |slot: Option<u32>| slot.filter(|_| app.cfg.appearance.album_art);
         let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
         let hot = self.hover("cover", 0, r);
         let r = r.scale_about_center(1.0 + 0.012 * hot);
         let lift = 1.0 + 0.25 * hot;
         if k < 1.0 {
-            self.art_layer(pen, shown(self.art.previous), r, ink, 1.0 - k.powi(3), lift);
+            self.art_layer(pen, shown(self.art.previous), r, ink, 1.0 - k.powi(3), lift, floating);
         }
         let mark = pen.layer.mark();
-        self.art_layer(pen, shown(self.art.current), r, ink, k, lift);
+        self.art_layer(pen, shown(self.art.current), r, ink, k, lift, floating);
         pen.layer.transform(mark, (r.x + r.w / 2.0, r.y + r.h / 2.0), 0.96 + 0.04 * k, (0.0, 0.0));
     }
 
@@ -755,16 +755,24 @@ impl Ui {
         self.motion.enter(motion::key("track-text", 0), token as i64, motion::OPEN * 1.4).0
     }
 
-    fn art_layer(&self, pen: &mut Pen, slot: Option<u32>, r: Rect, ink: &Ink, alpha: f32, lift: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn art_layer(&self, pen: &mut Pen, slot: Option<u32>, r: Rect, ink: &Ink, alpha: f32, lift: f32, floating: bool) {
         let radius = r.w * 0.06;
         let s = pen.scale;
         match slot {
+            Some(slot) if floating => pen.floating_picture(r, radius, alpha, slot, lift),
             Some(slot) => pen.picture(r, radius, alpha, 34.0 * s * lift, slot),
             None => {
                 let mark = pen.layer.mark();
+                let base = ink.panel(radius, s);
+                let panel = if floating {
+                    Panel { shadow: r.w * 0.15 * lift, shadow_alpha: 0.45, ..base }
+                } else {
+                    base
+                };
                 pen.panel(r, &Panel {
                     fill: [ink.accent.r * 0.35, ink.accent.g * 0.35, ink.accent.b * 0.35, 0.55],
-                    ..ink.panel(radius, s)
+                    ..panel
                 });
                 pen.icon(Icon::MUSIC, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.3 / s, ink.t(0.5));
                 pen.layer.fade(mark, alpha);
@@ -782,7 +790,7 @@ impl Ui {
         let width = art.max(260.0 * s);
         let r = Rect::new(r.x + ((r.w - width) / 2.0).max(0.0), r.y, width, r.h);
         let cover = Rect::new(r.x + (width - art) / 2.0, top, art, art);
-        self.cover(pen, app, cover, ink);
+        self.cover(pen, app, cover, ink, true);
         let mut y = cover.bottom() + 26.0 * s;
         let text_in = self.track_in(track);
         let mark = pen.layer.mark();
@@ -823,7 +831,7 @@ impl Ui {
         self.avoid.push(r);
         let art = r.h.min(84.0 * s);
         let cover = Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art);
-        self.cover(pen, app, cover, ink);
+        self.cover(pen, app, cover, ink, false);
         let x = cover.right() + 18.0 * s;
         let width = r.right() - x;
         let mut y = cover.y + 2.0 * s;

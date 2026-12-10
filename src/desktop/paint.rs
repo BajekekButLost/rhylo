@@ -179,6 +179,21 @@ impl Pen<'_> {
         });
     }
 
+    pub fn floating_picture(&mut self, r: Rect, radius: f32, alpha: f32, slot: u32, lift: f32) {
+        let soft = r.w * 0.15 * lift;
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [radius, 0.0, soft, 0.0],
+            fill: [0.0; 4],
+            stroke: [0.0; 4],
+            shade: [1.0, -r.w * 0.045, r.w * 0.055 * lift, 0.66 * alpha],
+            clip: self.clip,
+            extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 0.0],
+            mat: [0.0; 4],
+            edge: [self.edge[0], self.edge[1], 0.0, 0.0],
+        });
+    }
+
     pub fn logo(&mut self, variant: Variant, r: Rect, alpha: f32) {
         if alpha <= 0.001 {
             return;

@@ -160,7 +160,8 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let ds = rounded(o.screen - center - vec2<f32>(0.0, o.shade.z), half, radius) - o.shade.y;
     let ambient = pow(1.0 - smoothstep(-soft * 0.35, soft, ds), 2.0);
     let dc = rounded(o.screen - center - vec2<f32>(0.0, o.shade.z * 0.3), half, radius);
-    let contact = 1.0 - smoothstep(-1.0, max(soft * 0.16, 1.5), dc);
+    let grounded = select(1.0 - clamp(o.shade.x, 0.0, 1.0), 1.0, o.extra.w > 2.5);
+    let contact = (1.0 - smoothstep(-1.0, max(soft * 0.16, 1.5), dc)) * grounded;
     let shadow_alpha = o.shade.w * clamp(ambient * 0.8 + contact * 0.45, 0.0, 1.0) * (1.0 - inside) * step(0.001, o.shape.z);
     let shadow = vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
     var clip_in = step(o.clip.x, o.screen.x) * step(o.clip.y, o.screen.y) * step(o.screen.x, o.clip.z) * step(o.screen.y, o.clip.w);
