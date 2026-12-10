@@ -255,6 +255,25 @@ impl Pen<'_> {
         chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"
     }
 
+    pub fn clamp_lines(&mut self, s: &str, size: f32, weight: u16, width: f32, max_lines: usize) -> Shaped {
+        let full = self.shape(s, size, weight, Some(width), Align::Left);
+        if full.lines <= max_lines {
+            return full;
+        }
+        let chars: Vec<char> = s.chars().collect();
+        let cut = |n: usize| chars[..n].iter().collect::<String>().trim_end().to_string() + "…";
+        let (mut lo, mut hi) = (0usize, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if self.shape(&cut(mid), size, weight, Some(width), Align::Left).lines <= max_lines {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        self.shape(&cut(lo), size, weight, Some(width), Align::Left)
+    }
+
     pub fn shaped(&mut self, shaped: &Shaped, x: f32, y: f32, color: Color) {
         for g in &shaped.glyphs {
             let (key, px, py) = g.place(x, y);

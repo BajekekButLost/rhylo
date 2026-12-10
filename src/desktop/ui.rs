@@ -792,8 +792,20 @@ impl Ui {
     fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
-        let below = 26.0 * s + 92.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
-        let art = r.w.min(r.h - below).max(120.0 * s);
+        let source = source_line(app);
+        let artists = track.artists.join(", ");
+        let controls = 26.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
+        let below_for = |pen: &mut Pen, w: f32| {
+            let t = pen.clamp_lines(&track.title, 25.0, 700, w, 2).height + 4.0 * s;
+            let a = pen.clamp_lines(&artists, 17.0, 500, w, 2).height + 3.0 * s;
+            controls + t + a + if source.is_empty() { 0.0 } else { 22.0 * s }
+        };
+        let mut below = below_for(pen, r.w.max(260.0 * s));
+        let mut art = r.w.min(r.h - below).max(120.0 * s);
+        if art < r.w {
+            below = below_for(pen, art.max(260.0 * s));
+            art = art.min(r.h - below).max(120.0 * s);
+        }
         let block_h = art + below;
         let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
         let width = art.max(260.0 * s);
@@ -803,18 +815,12 @@ impl Ui {
         let mut y = cover.bottom() + 26.0 * s;
         let text_in = self.track_in(track);
         let mark = pen.layer.mark();
-        let title = pen.shape(&track.title, 25.0, 700, Some(width), TextAlign::Left);
-        let title = if title.lines > 2 {
-            let short = pen.fit(&track.title, 25.0, 700, width * 1.8);
-            pen.shape(&short, 25.0, 700, Some(width), TextAlign::Left)
-        } else {
-            title
-        };
+        let title = pen.clamp_lines(&track.title, 25.0, 700, width, 2);
         pen.shaped(&title, r.x, y, ink.t(0.97));
         y += title.height + 4.0 * s;
-        pen.fitted(&track.artists.join(", "), r.x, y, width, 17.0, 500, ink.t(0.74));
-        y += 24.0 * s;
-        let source = source_line(app);
+        let artists = pen.clamp_lines(&artists, 17.0, 500, width, 2);
+        pen.shaped(&artists, r.x, y, ink.t(0.74));
+        y += artists.height + 3.0 * s;
         if !source.is_empty() {
             pen.fitted(&source, r.x, y + 2.0 * s, width, 13.0, 600, ink.a(0.9));
             y += 22.0 * s;
