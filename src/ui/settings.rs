@@ -677,7 +677,7 @@ pub fn sections_for(cfg: &Config, pixel: bool, desktop: bool) -> Vec<Section> {
                     "Track header" => i.desc = "Cover, title, artist, album and the sync source beside or above the lyrics.".into(),
                     "Progress bar" => i.desc = "Song position with a bar you can click and drag to seek.".into(),
                     "Status bar" => {
-                        i.desc = "Player, display switches, offset, Syncs, Library, Settings and fullscreen along the bottom of the window. Hidden in fullscreen; F11 or Esc leaves it.".into()
+                        i.desc = "Player, display switches, offset, Syncs, Library, Settings and fullscreen along the bottom of the window. Hidden in fullscreen; F11 or a double-click leaves it.".into()
                     }
                     "Seek step" => i.desc = "How far the ← and → keys seek.".into(),
                     "Global offset" => i.desc = "Shifts every song's lyrics. Positive shows lines earlier. Per-track offsets add to this.".into(),

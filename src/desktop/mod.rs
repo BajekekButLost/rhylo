@@ -591,9 +591,7 @@ impl Shell {
                 true
             }
             Key::Named(NamedKey::Escape) if !overlay && self.app().guide.is_none() => {
-                if self.fullscreen {
-                    self.toggle_fullscreen();
-                }
+                self.app().on_action(Action::Settings);
                 true
             }
             _ => false,
