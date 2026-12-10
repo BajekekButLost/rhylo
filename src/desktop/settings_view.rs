@@ -34,7 +34,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let side = ui.dock;
     let lerp = |a: f32, b: f32| a + (b - a) * k;
     let area = Rect::new(lerp(card.x, side.x), lerp(card.y, side.y), lerp(card.w, side.w), lerp(card.h, side.h));
-    let f = framed(ui, pen, area, "Settings", ink, open, 1.0);
+    let f = framed(ui, pen, area, "Settings", ink, open, 1.0 - k);
     let fade = f.fade;
     let dock = Rect::new(f.close.x - 40.0 * s, f.close.y, f.close.w, f.close.h);
     let dock_hot = ui.hover("dock", 0, dock);
