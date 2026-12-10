@@ -2079,6 +2079,19 @@ mod tests {
     }
 
     #[test]
+    fn shows_desktop_only_settings_in_the_desktop_app_only() {
+        let cfg = Config::default();
+        let labels = |pixel: bool, desktop: bool| -> Vec<String> {
+            sections_for(&cfg, pixel, desktop).into_iter().flat_map(|s| s.items).map(|i| i.label).collect()
+        };
+        for label in DESKTOP_ONLY {
+            assert!(labels(true, true).iter().any(|l| l == label), "{label} missing on the desktop");
+            assert!(!labels(true, false).iter().any(|l| l == label), "{label} shown in the terminal");
+            assert!(!labels(false, false).iter().any(|l| l == label), "{label} shown in the terminal");
+        }
+    }
+
+    #[test]
     fn reopens_where_settings_were_left() {
         let mut cfg = Config::default();
         let at = Instant::now();
