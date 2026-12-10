@@ -63,7 +63,10 @@ The GIFs below show `rhylo tui`, the terminal mode:
   - **Scenery**: a background that lets the album's colours drift slowly behind the lyrics. It only uses the cover's colours and rests while the music is paused.
   - **Glass everywhere**: settings, dialogs, menus, tooltips, the progress bar and every button are frosted glass with a soft rim light.
   - **Made for the mouse**: every feature has a button, the wheel scrolls whatever is under the pointer, a right-click opens a menu with the common actions, and icon buttons explain themselves in tooltips. A few standard shortcuts (`Ctrl+,`, `Esc`, `F11`, `Ctrl+Q`) sit on top.
-  - **Status bar** with the player, translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
+  - **Status bar** with the logo, the player, translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
+  - **Focused dialogs**: the window behind an open dialog softly blurs and stays out of the way until you close it.
+  - **Settings beside the lyrics**: snap settings to the side and the lyrics move next to them, so you see every change as you make it.
+  - **Proper text fields**: a movable cursor, selection with the mouse or `Shift`, `Ctrl+A`, copy, cut and paste.
   - **Smooth motion**: dialogs and menus scale in, settings pages slide, the cover crossfades between songs, and play/pause morphs.
   - **Depth of field**: lines further from the one being sung drift out of focus.
   - **Soft edges**: the lyrics fade out at the top and bottom instead of being cut off.
@@ -171,7 +174,7 @@ From a shell, `rhylo update` does the same, and `rhylo update --from-source` bui
    - the most useful keys.
 
    You can skip it at any time and run it again from Settings → About → Welcome tour.
-4. In the window, click Settings in the status bar (or press `Ctrl+,`) and right-click for more; `F11` switches to fullscreen. In the terminal, press `Esc` for settings and `?` for every key.
+4. In the window, click Settings in the status bar (or press `Esc` or `Ctrl+,`) and right-click for more; `F11` switches to fullscreen. In the terminal, press `Esc` for settings and `?` for every key.
 
 ## Command line
 
@@ -210,7 +213,7 @@ When a song starts, every enabled provider is asked at the same time. The result
 
 Rhylo stops waiting as soon as the winner is certain, so a slow provider doesn't hold up the lyrics.
 
-Not happy with the pick? Press `s` to see every result from every provider and choose another. Your choice is remembered for that song. Press `R` to fetch everything again without the cache.
+Not happy with the pick? Press `s` to see every result from every provider and choose another. Your choice is remembered for that song. The results are kept for 5 minutes, so opening the picker again is instant; "Search again" (`r`) asks every provider anew. Press `R` to fetch everything again without the cache.
 
 ## Lyrics providers
 
