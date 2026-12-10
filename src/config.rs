@@ -42,6 +42,13 @@ pub enum WindowLayout {
     Stacked,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SongSide {
+    Left,
+    Right,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DesktopConfig {
@@ -58,6 +65,7 @@ pub struct DesktopConfig {
     pub font_weight: u16,
     pub depth_blur: bool,
     pub layout: WindowLayout,
+    pub song_side: SongSide,
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
     pub max_fps: u32,
@@ -81,6 +89,7 @@ impl Default for DesktopConfig {
             font_weight: 700,
             depth_blur: true,
             layout: WindowLayout::Auto,
+            song_side: SongSide::Left,
             start_fullscreen: false,
             hide_cursor: true,
             max_fps: 0,

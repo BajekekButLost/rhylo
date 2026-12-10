@@ -12,7 +12,7 @@ use super::scroll::Scrolls;
 use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
-use crate::config::{VisualStyle, WindowLayout};
+use crate::config::{SongSide, VisualStyle, WindowLayout};
 use crate::player::Status;
 use crate::ui::draw::{Target, album_line, fmt_time, source_line};
 use crate::ui::keys::Action;
@@ -469,11 +469,15 @@ impl Ui {
 
         let header = app.cfg.appearance.show_header && app.track.is_some();
         let (lyrics_area, info_area) = if side && header {
-            let col = (body.w * 0.36).clamp(300.0 * s, if ctx.fullscreen { 560.0 } else { 470.0 } * s);
+            let half = body.w / 2.0;
             let pad = if ctx.fullscreen { 72.0 } else { 40.0 } * s;
+            let song_right = app.cfg.desktop.song_side == SongSide::Right;
+            let (song_x, lyrics_x) = if song_right { (body.x + half, body.x) } else { (body.x, body.x + half) };
+            let col = (body.w * 0.36).clamp(300.0 * s, if ctx.fullscreen { 560.0 } else { 470.0 } * s) - pad * 0.5;
+            let col = col.min(half - pad * 2.0);
             (
-                Rect::new(body.x + col + pad * 1.2, body.y, body.w - col - pad * 2.4, body.h),
-                Some((Rect::new(body.x + pad, body.y + pad, col - pad * 0.5, body.h - pad * 2.0), true)),
+                Rect::new(lyrics_x + pad, body.y, half - pad * 2.0, body.h),
+                Some((Rect::new(song_x + (half - col) / 2.0, body.y + pad, col, body.h - pad * 2.0), true)),
             )
         } else if header {
             let top = 112.0 * s;
@@ -509,7 +513,8 @@ impl Ui {
             }
             pen.layer.fade(mark, k);
             let away = (1.0 - k) * 12.0 * s;
-            pen.layer.slide(mark, if mode == 2 { (-away, 0.0) } else { (0.0, if mode == 1 { -away } else { away }) });
+            let from_side = if app.cfg.desktop.song_side == SongSide::Right { away } else { -away };
+            pen.layer.slide(mark, if mode == 2 { (from_side, 0.0) } else { (0.0, if mode == 1 { -away } else { away }) });
         }
 
         if let LyricsState::Ready { prepared, id, .. } = &app.lyrics {
@@ -705,10 +710,11 @@ impl Ui {
         let text_h = 150.0 * s;
         let block_h = art + 28.0 * s + text_h + 96.0 * s;
         let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
-        let cover = Rect::new(r.x, top, art, art);
+        let width = art.max(260.0 * s);
+        let r = Rect::new(r.x + ((r.w - width) / 2.0).max(0.0), r.y, width, r.h);
+        let cover = Rect::new(r.x + (width - art) / 2.0, top, art, art);
         self.cover(pen, app, cover, ink);
         let mut y = cover.bottom() + 26.0 * s;
-        let width = art.max(260.0 * s);
         let text_in = self.track_in(track);
         let mark = pen.layer.mark();
         let title = pen.shape(&track.title, 25.0, 700, Some(width), TextAlign::Left);
