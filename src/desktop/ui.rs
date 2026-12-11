@@ -552,8 +552,9 @@ impl Ui {
         let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, app, ctx);
         let lyrics_area = open_lyrics.lerp(&docked_lyrics, dock_k);
         let moving = dock_k > 0.0 && dock_k < 1.0;
-        let wrap = if moving { open_lyrics.w.min(docked_lyrics.w) } else { lyrics_area.w };
-        let lyrics_render = Rect::new(lyrics_area.x + (lyrics_area.w - wrap) / 2.0, lyrics_area.y, wrap, lyrics_area.h);
+        let goal = if self.docked && settings_open { docked_lyrics } else { open_lyrics };
+        let lyrics_render = if moving { reflow_rect(lyrics_area, goal, open_lyrics.x.min(docked_lyrics.x)) } else { lyrics_area };
+        let lyrics_clip = union(lyrics_area, lyrics_render);
         let reflow = moving || self.dock_moving;
         self.dock_moving = moving;
 
@@ -625,7 +626,7 @@ impl Ui {
                 frame.lyrics = self.lyrics.image.take();
                 frame.lyrics_dirty = true;
                 if let Some((r, alpha)) = self.lyrics.placed {
-                    let clip = [lyrics_area.x, lyrics_area.y, lyrics_area.right(), lyrics_area.bottom()];
+                    let clip = [lyrics_clip.x, lyrics_clip.y, lyrics_clip.right(), lyrics_clip.bottom()];
                     let f = (lyrics_area.h * 0.14).min(110.0 * s);
                     let edge = [f, f, 0.0, 0.0];
                     frame.scene.quads.insert(quad_at, super::renderer::Quad {
@@ -1530,6 +1531,16 @@ impl Ui {
 fn stacked_cover(r: Rect, s: f32) -> Rect {
     let art = r.h.min(84.0 * s);
     Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art)
+}
+
+fn reflow_rect(area: Rect, goal: Rect, left: f32) -> Rect {
+    let x = (area.x + (area.w - goal.w) / 2.0).max(left);
+    Rect::new(x, area.y, goal.w, area.h)
+}
+
+fn union(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
 }
 
 fn areas(body: Rect, side: bool, header: bool, app: &App, ctx: &Ctx) -> (Rect, Option<(Rect, bool)>) {
