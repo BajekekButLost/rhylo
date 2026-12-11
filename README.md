@@ -61,6 +61,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - **Word-, line- and unsynced lyrics** from six sources, all queried at the same time. The best sync wins.
 - **A desktop window** (`rhylo`), drawn on the GPU:
   - **Scenery**: a background that lets the album's colours drift slowly behind the lyrics. It only uses the cover's colours and rests while the music is paused.
+  - **Animated covers**: albums with motion artwork on Apple Music play it in place of the still cover: square next to the lyrics, tall when the immersive cover fills its side of the window. Covers are saved to disk after the first play, or streamed every time if you prefer.
   - **Glass everywhere**: settings, dialogs, menus, tooltips, the progress bar and every button are frosted glass with a soft rim light.
   - **Made for the mouse**: every feature has a button, the wheel scrolls whatever is under the pointer, a right-click opens a menu with the common actions, and icon buttons explain themselves in tooltips. A few standard shortcuts (`Ctrl+,`, `Esc`, `F11`, `Ctrl+Q`) sit on top.
   - **Status bar** with the logo, the player (click it to pick another one from a pop-out menu), translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
@@ -99,6 +100,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - **For `rhylo tui`**: a truecolor terminal. For the pixel renderer and cover art, the terminal also needs the kitty graphics protocol, such as kitty, Ghostty or WezTerm. It doesn't work inside tmux or screen. Without it, Rhylo uses the cell renderer and hides the settings that only work with images.
 - **A music player that speaks MPRIS**: Spotifast, Spotify, most browsers, mpv with an MPRIS plugin, and so on.
 - **Optional, for importing from the clipboard**: `wl-paste` (Wayland), `xclip` or `xsel`.
+- **Optional, for animated covers**: `ffmpeg`. Without it the window shows the still cover.
 
 ## Installation
 
@@ -300,6 +302,19 @@ In Settings → Scenery:
 | Dim | Darkens the background so the lyrics stand out |
 | Glass blur | How strongly the frosted glass (settings, dialogs, menus, tooltips, the tour) blurs what is behind it |
 | Window opacity | Below 1 the window turns see-through, and compositors such as Hyprland blur whatever is behind it |
+| Immersive album cover | In the side by side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it. `off`, `animated only` (the default, only for albums with an animated cover) or `on` |
+
+In Settings → Animated covers:
+
+| Setting | What it does |
+| --- | --- |
+| Animated covers | Plays the album's motion artwork from Apple Music in place of the still cover when it has one (on by default, needs `ffmpeg`) |
+| Cover quality | Resolution of the square cover, `1080x1080` by default. The two largest only come as HEVC, which takes more processing power |
+| Immersive cover quality | Resolution of the tall cover used by the immersive album cover, `1080x1440` by default |
+| Cover caching | `save to disk` (the default) streams a cover the first time and keeps a copy; `always stream` fetches it every time and writes nothing |
+| Cover cache size | How much disk space saved covers may take, 1 GB by default. The ones played longest ago go first |
+| Remember missing covers for | How long Rhylo remembers that an album has no animated cover before asking again, 30 days by default |
+| Clear cover cache | Deletes every saved cover and lookup. The button shows how much space they take |
 
 In Settings → Window:
 
@@ -307,7 +322,6 @@ In Settings → Window:
 | --- | --- |
 | Layout | `auto` puts the song next to the lyrics when the window is wider than 1080 pixels, with the lyrics taking 60% of the width, and stacks them in narrower ones; `side by side` and `stacked` keep one layout |
 | Song side | Which side holds the cover and song details in the side by side layout, `left` by default |
-| Immersive album cover | In the side by side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it (off by default) |
 | Notification position | Where short messages appear: `top`, `bottom` (the default) or a corner. They move aside so they never cover the controls |
 | Style switch | Shows a Rise / Flow switch in the status bar (off by default) |
 | Background vocals button | Shows a button in the status bar that hides or shows background vocals when the song has them (off by default) |
