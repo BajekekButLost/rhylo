@@ -63,7 +63,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
   - **Scenery**: a background that lets the album's colours drift slowly behind the lyrics. It only uses the cover's colours and rests while the music is paused.
   - **Glass everywhere**: settings, dialogs, menus, tooltips, the progress bar and every button are frosted glass with a soft rim light.
   - **Made for the mouse**: every feature has a button, the wheel scrolls whatever is under the pointer, a right-click opens a menu with the common actions, and icon buttons explain themselves in tooltips. A few standard shortcuts (`Ctrl+,`, `Esc`, `F11`, `Ctrl+Q`) sit on top.
-  - **Status bar** with the logo, the player, translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
+  - **Status bar** with the logo, the player (click it to pick another one from a pop-out menu), translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
   - **Focused dialogs**: the window behind an open dialog softly blurs and stays out of the way until you close it.
   - **Settings beside the lyrics**: snap settings to the right edge of the window (the bottom edge on narrow windows), where they blend into the background and the lyrics move next to them, so you see every change as you make it.
   - **Proper text fields**: a movable cursor, selection with the mouse or `Shift`, `Ctrl+A`, copy, cut and paste.
@@ -151,7 +151,7 @@ To update, pull and run the same `cargo install` command again.
 
 ### Updating
 
-Rhylo looks for a new release on GitHub when it starts and every 12 hours while it runs. When one is out, it says so and shows "update vX.Y.Z" in the status bar. Click that (or press `U`) to open Settings → Updates and download it from there (Enter in the terminal). The download is checked with `--version` before it replaces the running copy, and the same button (or Enter) once more restarts into the new version. Otherwise the new version starts the next time you open Rhylo.
+Rhylo looks for a new release on GitHub when it starts and every 12 hours while it runs. When the start-up check finds one, the window opens an update dialog with the release notes of every version you would get, where you can update, choose later or skip that version. Later checks only say so and show "update vX.Y.Z" in the status bar; click that to open the same dialog. Settings → Updates shows the same release notes too. In the terminal, press `U` to open Settings → Updates and press Enter there to download it. The download is checked with `--version` before it replaces the running copy, and the same button (or Enter) once more restarts into the new version. Otherwise the new version starts the next time you open Rhylo.
 
 - **Check for updates** (on by default): turn it off and Rhylo never contacts GitHub on its own. Clicking "Rhylo update" (Enter in the terminal) still checks by hand.
 - **Install updates automatically** (off by default): download and install a new release as soon as it is found.
@@ -305,6 +305,7 @@ In Settings → Window:
 | --- | --- |
 | Layout | `auto` puts the song next to the lyrics when the window is wider than 1080 pixels, with the lyrics taking 60% of the width, and stacks them in narrower ones; `side by side` and `stacked` keep one layout |
 | Song side | Which side holds the cover and song details in the side by side layout, `left` by default |
+| Immersive album cover | In the side by side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it (off by default) |
 | Notification position | Where short messages appear: `top`, `bottom` (the default) or a corner. They move aside so they never cover the controls |
 | Style switch | Shows a Rise / Flow switch in the status bar (off by default) |
 | Background vocals button | Shows a button in the status bar that hides or shows background vocals when the song has them (off by default) |
@@ -314,7 +315,7 @@ In Settings → Window:
 | Animation speed | Speed of every transition: scrolling lines, words, panels and the background fade |
 | Start in fullscreen | Open the window in fullscreen. `F11`, the status bar button or a double-click switch at any time |
 | Hide idle pointer | In fullscreen, hide the pointer after a few seconds without moving the mouse |
-| Frame rate limit | `display` follows the screen's refresh rate; a lower cap saves power on fast screens |
+| Frame rate limit | `display` follows the screen's refresh rate; a lower cap saves power on fast screens. The screen's refresh rate is always the ceiling, so `120 fps` only matters on 120 Hz and faster screens |
 | Performance overlay | A box in the top corner next to the song with the frame rate, a frame-time graph, build and render times, CPU and memory use and the graphics adapter. `F3` or the right-click menu toggle it |
 
 ### The terminal (`rhylo tui`)
