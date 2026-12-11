@@ -974,6 +974,7 @@ impl PixelRenderer {
                     let group = part_group(part.kind, line);
                     let times = glyph_times(part, group, input.scroll.click_seek, kind, it.start);
                     hovered |= input.hover.iter().any(|(h, k)| *k > 0.0 && times.contains(h));
+                    hovered |= style == VisualStyle::Flow && input.press.is_some_and(|(h, _)| times.contains(&h));
                     let chain = if style == VisualStyle::Rise && kind == SyncKind::Syllable && group.is_some() {
                         let anims = &self.anims;
                         part.syllable_chain(input.appearance.syllable_spacing, |si| {
@@ -1145,7 +1146,8 @@ impl PixelRenderer {
         let roman_k = if matches!(part.kind, PartKind::Roman { timed: true, .. }) { 0.82 } else { 1.0 };
         let (active, fade) = (block.active, block.fade);
         let mix = move |act: f32| ((rest + (act * roman_k - rest) * active) * contrast * fade).clamp(0.0, 1.0);
-        let times = if input.hover.is_empty() {
+        let press = input.press.filter(|_| style == VisualStyle::Flow);
+        let times = if input.hover.is_empty() && press.is_none() {
             Vec::new()
         } else {
             glyph_times(part, part_group(part.kind, line), input.scroll.click_seek, kind, block.start)
@@ -1161,6 +1163,25 @@ impl PixelRenderer {
             flow_zoom(part, block.height, block.active, (block.fx, block.fy))
         } else {
             Zoom::NONE
+        };
+        let pressed = press.and_then(|(at, amount)| {
+            let (lo, hi) = part
+                .glyphs
+                .iter()
+                .zip(&times)
+                .filter(|(g, t)| !g.blank && **t == at)
+                .fold(((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)), |(lo, hi), (g, _)| {
+                    let (x, y) = (px + g.glyph.x, py + g.baseline);
+                    ((lo.0.min(x), lo.1.min(y - size * MARK_ASCENT)), (hi.0.max(x + g.glyph.w), hi.1.max(y + size * MARK_DESCENT)))
+                });
+            (lo.0 <= hi.0).then(|| {
+                let k = 1.0 + (bloom::TOUCH_DOWN_SCALE - 1.0) * amount;
+                (at, Zoom::about(((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0), k).then(zoom))
+            })
+        });
+        let zoom_of = |gi: usize| match pressed {
+            Some((at, z)) if times.get(gi) == Some(&at) => z,
+            _ => zoom,
         };
 
         let Some(group) = part_group(part.kind, line).filter(|_| kind == SyncKind::Syllable) else {
@@ -1183,7 +1204,8 @@ impl PixelRenderer {
             let alpha = mix(act);
             for (gi, g) in part.glyphs.iter().enumerate().filter(|(_, g)| !g.blank) {
                 let alpha = raise(alpha, hover_of(gi));
-                let placed = self.stamp_glyph(layer, &g.glyph, zoom.apply((px + g.glyph.x, py + g.baseline)), zoom.k, |_| alpha);
+                let z = zoom_of(gi);
+                let placed = self.stamp_glyph(layer, &g.glyph, z.apply((px + g.glyph.x, py + g.baseline)), z.k, |_| alpha);
                 if glow > 0.02
                     && let Some((key, gx, gy)) = placed
                 {
@@ -1359,11 +1381,12 @@ impl PixelRenderer {
                     let done = state == State::Sung;
                     let s_end = s.end;
                     let origin = scale_about(origin0, (gx0 + gw / 2.0, baseline), scale);
-                    let origin = zoom.apply((origin.0, origin.1 - lift as f32 * size));
-                    let scale = scale * zoom.k;
+                    let z = zoom_of(gi);
+                    let origin = z.apply((origin.0, origin.1 - lift as f32 * size));
+                    let scale = scale * z.k;
                     let placed = self.stamp_glyph(layer, &g.glyph, origin, scale, move |x| {
                         let lit_amt = match edge {
-                            Some(e) => effects::bloom_edge_lit(e, ((x as f32 - zoom.tx) / zoom.k - px) as f64, fade_w),
+                            Some(e) => effects::bloom_edge_lit(e, ((x as f32 - z.tx) / z.k - px) as f64, fade_w),
                             None => {
                                 if done || t >= s_end { 1.0 } else { 0.0 }
                             }
@@ -1597,6 +1620,17 @@ mod tests {
     }
 
     #[test]
+    fn zooms_keep_their_pivot_and_compose_in_order() {
+        let inner = Zoom::about((10.0, 20.0), 0.95);
+        let outer = Zoom::about((0.0, 50.0), 0.98);
+        assert_eq!(inner.apply((10.0, 20.0)), (10.0, 20.0));
+        let p = (130.0, 44.0);
+        let (a, b) = (inner.then(outer).apply(p), outer.apply(inner.apply(p)));
+        assert!((a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4);
+        assert!((inner.then(outer).k - 0.95 * 0.98).abs() < 1e-6);
+    }
+
+    #[test]
     fn syllables_stay_joined_while_scaled() {
         let mut renderer = PixelRenderer::new(load_fonts());
         let group = words("brigh|ter to|night", 0.0, 0.3);
@@ -1658,6 +1692,7 @@ mod tests {
                     screen_height: 34,
                     show_cursor: false,
                     hover: &[],
+                    press: None,
                 };
                 renderer.render(&input, 1 + name.len(), screen, area, (10.0, 22.0));
             }
@@ -1706,6 +1741,7 @@ mod tests {
                         screen_height: 34,
                         show_cursor: false,
                         hover: &[],
+                        press: None,
                     };
                     renderer.render(&input, 7, screen, area, (10.0, 22.0));
                     frame += 1;

@@ -323,6 +323,7 @@ pub struct Ui {
     logo_dark: f32,
     lyric_slot: Option<(usize, Rect, [f32; 4])>,
     lyric_hover: Vec<(f64, f32, Rect)>,
+    lyric_press: Option<(f64, f32)>,
     dock_moving: bool,
     lyric_marks: Vec<(Rect, f64)>,
     immersive: Option<Rect>,
@@ -374,6 +375,7 @@ impl Default for Ui {
             logo_dark: 0.0,
             lyric_slot: None,
             lyric_hover: Vec::new(),
+            lyric_press: None,
             dock_moving: false,
             lyric_marks: Vec::new(),
             immersive: None,
@@ -660,6 +662,7 @@ impl Ui {
                     reveal: self.reveal.position as f32,
                     playing: app.clock.is_playing(),
                     hover: &hover,
+                    press: self.lyric_press,
                 };
                 self.lyrics.image = frame.lyrics.take();
                 let quad_at = frame.scene.quads.len();
@@ -1533,7 +1536,16 @@ impl Ui {
         let excess = hover.len().saturating_sub(if tint { LYRIC_TINTS } else { LYRIC_BOXES });
         hover.drain(..excess);
         self.lyric_hover = hover;
-        let down = self.motion.press(motion::key("lyric-hover", 0), target.is_some() && pressed);
+        let down = if flow {
+            let held = target.is_some() && pressed;
+            let down = self.motion.spring(motion::key("lyric-press", 0), held, bloom::HIGHLIGHT_SPRING, bloom::RELEASE_SPRING);
+            let time = target.filter(|_| held).map(|(t, _)| t).or(self.lyric_press.map(|(t, _)| t));
+            self.lyric_press = time.filter(|_| down.abs() > 0.001).map(|t| (t, down));
+            down
+        } else {
+            self.lyric_press = None;
+            self.motion.press(motion::key("lyric-hover", 0), target.is_some() && pressed)
+        };
         let Some((slot, area, edge)) = self.lyric_slot else { return };
         if app.cfg.desktop.hover_highlight != HoverHighlight::Box {
             return;
@@ -1547,13 +1559,17 @@ impl Ui {
             let em = (app.cfg.desktop.text_size * s).max(8.0);
             let margin = em * bloom::HIGHLIGHT_MARGIN as f32;
             let radius = em * bloom::HIGHLIGHT_RADIUS as f32;
-            for (i, (_, k, r)) in self.lyric_hover.iter().enumerate() {
-                let (w, h) = (r.w + margin * 2.0, r.h + margin * 2.0);
+            for (i, (time, k, r)) in self.lyric_hover.iter().enumerate() {
+                let squeeze = match self.lyric_press {
+                    Some((t, p)) if t == *time => 1.0 + (bloom::TOUCH_DOWN_SCALE - 1.0) * p,
+                    _ => 1.0,
+                };
+                let (w, h) = ((r.w + margin * 2.0) * squeeze, (r.h + margin * 2.0) * squeeze);
                 let b = Rect::new(r.x + r.w / 2.0 - w / 2.0, r.y + r.h / 2.0 - h / 2.0, w, h);
                 let Some(q) = frame.scene.quads.get_mut(slot + i) else { continue };
                 *q = super::renderer::Quad {
                     rect: [b.x, b.y, b.w, b.h],
-                    shape: [radius.min(b.h * 0.5), 0.0, 0.0, 0.0],
+                    shape: [(radius * squeeze).min(b.h * 0.5), 0.0, 0.0, 0.0],
                     fill: ink.t(bloom::HIGHLIGHT_FILL * k.max(0.0)),
                     clip: area.clip(),
                     edge,

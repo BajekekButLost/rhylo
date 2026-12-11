@@ -707,6 +707,7 @@ mod tests {
             screen_height: 3,
             show_cursor: false,
             hover: &[],
+            press: None,
         };
         let info = CellRenderer::default().render(&input, 1, area, &mut buf);
         assert_eq!(info.base, -1.0);

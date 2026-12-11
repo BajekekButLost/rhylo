@@ -321,6 +321,7 @@ fn draw_lyrics(f: &mut Frame, app: &mut App, area: Rect, now: Instant, dt: f64, 
                     screen_height,
                     show_cursor,
                     hover: &[],
+                    press: None,
                 };
                 let pixel = app.pixel.as_mut().unwrap();
                 let out = pixel.render(&input, id, screen, area, cell);
@@ -349,6 +350,7 @@ fn draw_lyrics(f: &mut Frame, app: &mut App, area: Rect, now: Instant, dt: f64, 
                 screen_height,
                 show_cursor,
                 hover: &[],
+                press: None,
             };
             let info = app.cell.render(&input, id, area, f.buffer_mut());
             links.extend(info.links.iter().cloned());
