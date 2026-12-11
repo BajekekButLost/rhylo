@@ -102,6 +102,43 @@ pub struct DesktopConfig {
     pub status_vocals: bool,
     pub show_performance: bool,
     pub hover_highlight: HoverHighlight,
+    pub animated_covers: AnimatedCoversConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoverCache {
+    Disk,
+    Stream,
+}
+
+pub const SQUARE_QUALITIES: [u32; 6] = [486, 768, 960, 1080, 1920, 2160];
+pub const TALL_QUALITIES: [(u32, u32); 6] = [(486, 648), (664, 886), (830, 1108), (1080, 1440), (1662, 2216), (2048, 2732)];
+pub const COVER_CACHE_LIMITS_MB: [u32; 6] = [256, 512, 1024, 2048, 5120, 0];
+pub const COVER_LOOKUP_DAYS: [u32; 4] = [1, 7, 30, 0];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AnimatedCoversConfig {
+    pub enabled: bool,
+    pub square_quality: u32,
+    pub tall_quality: u32,
+    pub cache: CoverCache,
+    pub cache_limit_mb: u32,
+    pub lookup_days: u32,
+}
+
+impl Default for AnimatedCoversConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            square_quality: 1080,
+            tall_quality: 1440,
+            cache: CoverCache::Disk,
+            cache_limit_mb: 1024,
+            lookup_days: 30,
+        }
+    }
 }
 
 impl Default for DesktopConfig {
@@ -130,6 +167,7 @@ impl Default for DesktopConfig {
             status_vocals: false,
             show_performance: false,
             hover_highlight: HoverHighlight::Colored,
+            animated_covers: AnimatedCoversConfig::default(),
         }
     }
 }

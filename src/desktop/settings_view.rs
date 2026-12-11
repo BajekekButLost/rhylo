@@ -424,11 +424,15 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let label = match a {
                 SettingsAction::Update => app.update.value(),
                 SettingsAction::ClearCache => "Clear".into(),
+                SettingsAction::ClearCovers => match app.covers_usage {
+                    Some(0) | None => "Clear".into(),
+                    Some(bytes) => format!("Clear {}", crate::covers::store::human_size(bytes)),
+                },
                 SettingsAction::ResetDefaults => "Reset".into(),
                 SettingsAction::PickPlayer => "Choose".into(),
                 SettingsAction::Onboarding => "Start".into(),
             };
-            let danger = matches!(a, SettingsAction::ClearCache | SettingsAction::ResetDefaults);
+            let danger = matches!(a, SettingsAction::ClearCache | SettingsAction::ClearCovers | SettingsAction::ResetDefaults);
             let tw = pen.measure(&label, 13.0, 600).min(ctl.w - 30.0 * s);
             let r = Rect::new(ctl.right() - tw - 30.0 * s, cy - 16.0 * s, tw + 30.0 * s, 32.0 * s);
             let hot = ui.hover("button", i, r);

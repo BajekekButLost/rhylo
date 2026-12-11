@@ -2,6 +2,7 @@ mod anim;
 mod app;
 mod cli;
 mod config;
+mod covers;
 mod desktop;
 mod front;
 mod ipc;
