@@ -83,6 +83,8 @@ pub struct Layout {
     pub align: Option<String>,
     #[arg(long, value_name = "PX", help = "Space between the widget's edges and the lyrics in pixels [default: 16]")]
     pub padding: Option<String>,
+    #[arg(long, value_name = "EDGES", help = "Soft gradient on these edges of the lyrics area so lines don't appear out of nowhere, like in the app: top, bottom, top,bottom, all or none [default: top,bottom]")]
+    pub inner_fade: Option<String>,
 }
 
 #[derive(Args, Debug, Default)]
@@ -176,6 +178,7 @@ impl WidgetArgs {
             ("focus", l.focus.clone()),
             ("align", l.align.clone()),
             ("padding", l.padding.clone()),
+            ("inner-fade", l.inner_fade.clone()),
             ("font", f.font.clone()),
             ("font-weight", f.font_weight.clone()),
             ("font-size", f.font_size.clone()),

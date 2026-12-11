@@ -242,13 +242,14 @@ impl View {
             frame.lyrics = self.lyrics.image.take();
             frame.lyrics_dirty = out.changed;
             if let Some((r, alpha)) = self.lyrics.placed {
-                let window = if opts.lines > 0 { area } else { content };
-                let f = if opts.lines > 0 { (opts.fade_size * s).min(gap * 0.5) } else { 0.0 };
+                let window = area;
+                let f = if opts.lines > 0 { gap * 0.5 } else { (window.h * 0.14).min(110.0 * s) };
+                let [top, bottom] = opts.inner_fade.map(|on| if on { f } else { 0.0 });
                 frame.scene.quads.insert(quad_at, Quad {
                     rect: [r.x, r.y, r.w, r.h],
                     clip: [window.x, window.y, window.right(), window.bottom()],
                     extra: [2.0, alpha, 0.0, 0.0],
-                    edge: [f, f, 0.0, 0.0],
+                    edge: [top, bottom, 0.0, 0.0],
                     ..Default::default()
                 });
             }

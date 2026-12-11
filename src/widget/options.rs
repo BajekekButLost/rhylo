@@ -13,6 +13,7 @@ pub const NAMES: &[&str] = &[
     "focus",
     "align",
     "padding",
+    "inner-fade",
     "font",
     "font-weight",
     "font-size",
@@ -77,6 +78,7 @@ pub struct Options {
     pub focus: f32,
     pub align: Option<TextAlign>,
     pub padding: f32,
+    pub inner_fade: [bool; 2],
     pub font: Option<String>,
     pub font_weight: Option<u16>,
     pub font_size: Option<f32>,
@@ -112,6 +114,7 @@ impl Default for Options {
             focus: 0.5,
             align: None,
             padding: 16.0,
+            inner_fade: [true, true],
             font: None,
             font_weight: None,
             font_size: None,
@@ -282,6 +285,7 @@ impl Options {
             }
             .into(),
             "padding" => trim(self.padding),
+            "inner-fade" => edge_list([self.inner_fade[0], self.inner_fade[1], false, false]),
             "font" => auto(self.font.clone()),
             "font-weight" => auto(self.font_weight.map(|w| w.to_string())),
             "font-size" => auto(self.font_size.map(trim)),
@@ -370,6 +374,14 @@ impl Options {
                 }
             }
             "padding" => self.padding = number(flag, v, 0.0, 2000.0, "a number of pixels")?,
+            "inner-fade" => {
+                let bad = || format!("--inner-fade needs top, bottom, top,bottom, all or none, not “{value}”");
+                let e = edges(flag, v).map_err(|_| bad())?;
+                if (e.left || e.right) && !(e.left && e.right && e.top && e.bottom) {
+                    return Err(bad());
+                }
+                self.inner_fade = [e.top, e.bottom];
+            }
             "font" => self.font = (!v.is_empty() && v != "auto").then(|| v.to_string()),
             "font-weight" => {
                 self.font_weight = match v.to_lowercase().as_str() {
@@ -452,6 +464,14 @@ mod tests {
         assert!(o.set("name", "../x").is_err());
         assert!(o.set("clip", "1,2,3").is_err());
         assert!(o.set("nope", "1").is_err());
+        assert_eq!(o.inner_fade, [true, true]);
+        o.set("inner-fade", "bottom").unwrap();
+        assert_eq!(o.inner_fade, [false, true]);
+        o.set("inner-fade", "none").unwrap();
+        assert_eq!(o.inner_fade, [false, false]);
+        o.set("inner-fade", "all").unwrap();
+        assert_eq!(o.inner_fade, [true, true]);
+        assert!(o.set("inner-fade", "left").unwrap_err().contains("top, bottom"));
         assert_eq!(color("c", "#00000080").unwrap()[3], 128.0 / 255.0);
         assert!(o.placement_error().is_none());
         o.set("anchor", "top").unwrap();
@@ -461,7 +481,7 @@ mod tests {
     #[test]
     fn shown_values_read_back_the_same() {
         let mut o = Options::default();
-        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on")] {
+        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("inner-fade", "top"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on")] {
             o.set(k, v).unwrap();
         }
         let mut again = Options::default();
