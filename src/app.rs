@@ -215,6 +215,8 @@ pub struct App {
     next_config_check: Instant,
     base: Config,
     selection: u64,
+    layers: (Vec<crate::overrides::Override>, Vec<crate::overrides::Override>),
+    pub persist: bool,
 }
 
 impl App {
@@ -296,6 +298,8 @@ impl App {
             next_config_check: now + CONFIG_CHECK_EVERY,
             base,
             selection: 0,
+            layers: (Vec::new(), Vec::new()),
+            persist: true,
         };
         app.ensure_fonts();
         app
@@ -884,12 +888,24 @@ impl App {
         self.dirty = true;
     }
 
+    pub fn state_changed(&mut self, mut state: State) {
+        state.read_only = self.state.read_only;
+        let key = self.track_key();
+        let chosen = |s: &State| key.as_ref().and_then(|k| s.choices.get(k)).map(|c| (c.provider.clone(), c.id.clone()));
+        let refetch = chosen(&state) != chosen(&self.state);
+        self.state = state;
+        if refetch && self.track.is_some() && self.temporary.is_none() {
+            self.schedule_fetch(Duration::ZERO);
+        }
+        self.dirty = true;
+    }
+
     pub fn reload_config(&mut self) -> Result<(), String> {
         let stamp = Config::stamp();
         let base = Config::load().map_err(|e| format!("{e:#}"))?;
         self.config_stamp = stamp;
         let mut cfg = base.clone();
-        crate::overrides::apply(&mut cfg);
+        self.layer(&mut cfg);
         self.base = base;
         let old = std::mem::replace(&mut self.cfg, cfg);
         self.apply_changes(&old);
@@ -1537,9 +1553,15 @@ impl App {
     pub fn apply_config(&mut self, old: &Config) {
         let json = |v: &dyn erased::Json| v.json();
         let wanted = json(&self.cfg);
-        crate::overrides::apply(&mut self.cfg);
+        let mut cfg = std::mem::take(&mut self.cfg);
+        self.layer(&mut cfg);
+        self.cfg = cfg;
         if json(&self.cfg) != wanted {
             self.notify("That setting is locked by a launch flag for this session");
+        }
+        if !self.persist {
+            self.apply_changes(old);
+            return;
         }
         let file = crate::overrides::persisted(&self.cfg, &self.base);
         if let Err(e) = file.save() {
@@ -1548,6 +1570,20 @@ impl App {
         self.base = file;
         self.config_stamp = Config::stamp();
         self.apply_changes(old);
+    }
+
+    fn layer(&self, cfg: &mut Config) {
+        crate::overrides::apply_list(&self.layers.0, cfg);
+        crate::overrides::apply(cfg);
+        crate::overrides::apply_list(&self.layers.1, cfg);
+    }
+
+    pub fn set_layers(&mut self, before: Vec<crate::overrides::Override>, after: Vec<crate::overrides::Override>) {
+        self.layers = (before, after);
+        let mut cfg = self.base.clone();
+        self.layer(&mut cfg);
+        let old = std::mem::replace(&mut self.cfg, cfg);
+        self.apply_changes(&old);
     }
 
     fn watch_config(&mut self, now: Instant) {

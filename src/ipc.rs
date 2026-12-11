@@ -41,8 +41,8 @@ impl LibraryChange {
     }
 }
 
-pub struct Incoming {
-    pub request: Request,
+pub struct Incoming<R = Request> {
+    pub request: R,
     pub reply: oneshot::Sender<Value>,
 }
 
@@ -82,7 +82,10 @@ fn reclaim(path: &Path) -> bool {
     }
 }
 
-pub fn serve(path: PathBuf, tx: mpsc::UnboundedSender<Incoming>) -> Option<Server> {
+pub fn serve<R>(path: PathBuf, tx: mpsc::UnboundedSender<Incoming<R>>) -> Option<Server>
+where
+    R: serde::de::DeserializeOwned + Send + 'static,
+{
     if !reclaim(&path) {
         return None;
     }
@@ -104,11 +107,14 @@ pub fn serve(path: PathBuf, tx: mpsc::UnboundedSender<Incoming>) -> Option<Serve
     Some(Server { path })
 }
 
-async fn handle(stream: UnixStream, tx: mpsc::UnboundedSender<Incoming>) {
+async fn handle<R>(stream: UnixStream, tx: mpsc::UnboundedSender<Incoming<R>>)
+where
+    R: serde::de::DeserializeOwned + Send + 'static,
+{
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     while let Ok(Some(line)) = lines.next_line().await {
-        let answer = match serde_json::from_str::<Request>(&line) {
+        let answer = match serde_json::from_str::<R>(&line) {
             Ok(request) => {
                 let (reply, rx) = oneshot::channel();
                 if tx.send(Incoming { request, reply }).is_err() {
