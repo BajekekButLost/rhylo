@@ -10,6 +10,7 @@ mod menu;
 mod motion;
 mod paint;
 mod perf;
+mod player_menu;
 mod players_view;
 mod renderer;
 mod scenery;
@@ -480,6 +481,41 @@ impl Shell {
         true
     }
 
+    fn close_popover(&mut self) -> bool {
+        if !self.ui.popover.open {
+            return false;
+        }
+        self.ui.popover.open = false;
+        self.app().dirty = true;
+        true
+    }
+
+    fn pick_player(&mut self, choice: usize) {
+        self.close_popover();
+        self.app().choose_player(choice);
+    }
+
+    fn popover_key(&mut self, key: &Key) -> bool {
+        if !self.ui.popover.open {
+            return false;
+        }
+        let last = self.app().players.len();
+        let focus = self.ui.popover.focus;
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.close_popover();
+            }
+            Key::Named(NamedKey::ArrowDown) => self.ui.popover.focus = (focus + 1).min(last),
+            Key::Named(NamedKey::ArrowUp) => self.ui.popover.focus = focus.saturating_sub(1),
+            Key::Named(NamedKey::Home) => self.ui.popover.focus = 0,
+            Key::Named(NamedKey::End) => self.ui.popover.focus = last,
+            Key::Named(NamedKey::Enter | NamedKey::Space) => self.pick_player(focus),
+            _ => return false,
+        }
+        self.app().dirty = true;
+        true
+    }
+
     fn current_line(&self) -> Option<String> {
         let app = &self.core.as_ref()?.app;
         let (prepared, _) = app.prepared()?;
@@ -551,6 +587,16 @@ impl Shell {
                 Some(Hit::MenuArea) => {}
                 _ => {
                     self.close_menu();
+                }
+            }
+            return;
+        }
+        if self.ui.popover.open {
+            match hit {
+                Some(Hit::PlayerPick(i)) => self.pick_player(i),
+                Some(Hit::PlayerArea) => {}
+                _ => {
+                    self.close_popover();
                 }
             }
             return;
@@ -652,6 +698,9 @@ impl Shell {
         if matches!(key, Key::Named(NamedKey::Escape)) && self.close_menu() {
             return true;
         }
+        if self.popover_key(key) {
+            return true;
+        }
         let is = |c: &str| matches!(key, Key::Character(s) if s.eq_ignore_ascii_case(c));
         let overlay = !matches!(self.app().overlay, Overlay::None);
         if ctrl && (is("q") || is("w") && !self.app().editing()) {
@@ -688,12 +737,15 @@ impl Shell {
         let (x, y) = self.cursor.unwrap_or((0.0, 0.0));
         self.ui.keyboard = false;
         self.close_menu();
+        if !self.ui.popover.covers(self.cursor) {
+            self.close_popover();
+        }
         let (dy, smooth) = match delta {
             MouseScrollDelta::LineDelta(_, l) => (-l * scroll::LINE * scale, true),
             MouseScrollDelta::PixelDelta(p) => (-p.y as f32, false),
         };
         self.app().dirty = true;
-        if self.ui.scroll.wheel(x, y, dy, smooth).is_some() {
+        if self.ui.scroll.wheel(x, y, dy, smooth).is_some() || self.ui.popover.covers(self.cursor) {
             return;
         }
         let overlay = !matches!(self.app().overlay, Overlay::None) && !self.ui.beside_dock(&self.core.as_ref().expect("core").app, x, y);
@@ -863,13 +915,15 @@ impl ApplicationHandler<UserEvent> for Shell {
                 }
             },
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => {
-                if !self.close_menu() {
+                if !self.close_menu() && !self.close_popover() {
                     self.app().press(crossterm::event::KeyCode::Esc);
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
                 self.ui.keyboard = false;
-                self.open_menu();
+                if !self.close_popover() {
+                    self.open_menu();
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WindowEvent::DroppedFile(path) => self.app().drop_file(&path),

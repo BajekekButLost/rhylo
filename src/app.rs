@@ -955,15 +955,8 @@ impl App {
                     KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
                     KeyCode::Enter | KeyCode::Char(' ') => {
                         let choice = *selected;
-                        let old = self.cfg.clone();
-                        if choice == 0 {
-                            self.cfg.player.mode = PlayerMode::Auto;
-                        } else if let Some(p) = self.players.get(choice - 1) {
-                            self.cfg.player.mode = PlayerMode::Fixed;
-                            self.cfg.player.target = p.process.clone().unwrap_or_else(|| p.short_bus().to_string());
-                        }
                         self.set_overlay(Overlay::None);
-                        self.apply_config(&old);
+                        self.choose_player(choice);
                     }
                     _ => {}
                 }
@@ -1536,6 +1529,17 @@ impl App {
             self.cell.reset();
         }
         self.dirty = true;
+    }
+
+    pub fn choose_player(&mut self, choice: usize) {
+        let old = self.cfg.clone();
+        if choice == 0 {
+            self.cfg.player.mode = PlayerMode::Auto;
+        } else if let Some(p) = self.players.get(choice - 1) {
+            self.cfg.player.mode = PlayerMode::Fixed;
+            self.cfg.player.target = p.process.clone().unwrap_or_else(|| p.short_bus().to_string());
+        }
+        self.apply_config(&old);
     }
 
     fn open_players(&mut self) {
