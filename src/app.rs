@@ -2749,6 +2749,7 @@ mod tests {
                 url: "https://example.com/rhylo".into(),
                 size: 10,
             }),
+            notes: Vec::new(),
         };
         app.on_msg(AppMsg::UpdateChecked {
             manual: false,
