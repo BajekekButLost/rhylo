@@ -524,7 +524,13 @@ impl PixelRenderer {
     fn build_layout(&mut self, prepared: &Prepared, key: LayoutKey, content_w: f32, input: &FrameInput) {
         let size = key.size as f32;
         let has_duets = prepared.lyrics.lines.iter().any(|l| l.opposite);
-        let inset = if has_duets && !key.center { content_w * 0.15 } else { 0.0 };
+        let inset = if key.bloom {
+            content_w * (1.0 - bloom::GROUP_WIDTH as f32)
+        } else if has_duets && !key.center {
+            content_w * 0.15
+        } else {
+            0.0
+        };
         let width = content_w - inset;
         let gap = if key.bloom { size * bloom::LINE_SPACING as f32 } else { size * 0.6 };
         let leading = if key.bloom { bloom::LEADING as f32 } else { 1.22 };
@@ -536,7 +542,7 @@ impl PixelRenderer {
         let mut top = 0.0f32;
         for (idx, item) in prepared.items.iter().enumerate() {
             let (align, x) = if key.center {
-                (Align::Center, 0.0)
+                (Align::Center, inset / 2.0)
             } else if item.opposite {
                 (Align::Right, inset)
             } else {

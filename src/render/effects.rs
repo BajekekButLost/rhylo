@@ -59,6 +59,7 @@ pub mod bloom {
     pub const LINE_SPACING: f64 = 25.0 / 34.0;
     pub const BG_TOP_SPACING: f64 = 15.0 / 34.0;
     pub const BREAK_HEIGHT: f64 = 40.0 / FONT_PT;
+    pub const GROUP_WIDTH: f64 = 0.85;
     pub const LIFT_SPRING: (f64, f64, f64) = (1.0, 14.0, 7.0);
 }
 
