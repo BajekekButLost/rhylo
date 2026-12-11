@@ -192,7 +192,8 @@ impl View {
         let font_px = (cfg.desktop.text_size * s).max(8.0);
         let (pitch, gap) = crate::render::pixel::line_pitch(cfg.appearance.style, font_px, opts.line_height);
         let area = if opts.lines > 0 {
-            let tall = (pitch * opts.lines as f32).min(content.h).max(font_px);
+            let row = lyrics::row_height(&cfg, s);
+            let tall = ((pitch * opts.lines as f32 / row).ceil() * row).min(content.h).max(font_px);
             Rect::new(inner.x, content.y + (content.h - tall) * opts.focus, inner.w, tall)
         } else {
             inner

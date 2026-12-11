@@ -311,7 +311,7 @@ fn place(layer: &LayerSurface, opts: &Options) {
     layer.set_size(opts.size.0, opts.size.1);
     let [t, r, b, l] = opts.margin;
     layer.set_margin(t, r, b, l);
-    layer.set_exclusive_zone(0);
+    layer.set_exclusive_zone(-1);
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
 }
 
