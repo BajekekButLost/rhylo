@@ -16,6 +16,9 @@ const COLLAPSE_BELOW: f32 = 720.0;
 const NAV_ROW: f32 = 38.0;
 const CONTROL_W: f32 = 300.0;
 const HERO: f32 = 172.0;
+const NOTES_GAP: f32 = 30.0;
+const NOTES_HEAD: f32 = 40.0;
+const NOTES_PAD: f32 = 22.0;
 
 struct RowBox {
     y: f32,
@@ -171,12 +174,19 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let total = y;
     let about = state.page.is_none() && secs[section].title == "About";
     let lead = if about { HERO * s } else { 0.0 };
+    let updates = state.page.is_none() && secs[section].title == settings::UPDATES_SECTION;
+    let notes_w = list.w - NOTES_PAD * 2.0 * s;
+    let notes_h = match app.update_release().filter(|r| updates && !r.notes.is_empty()) {
+        Some(r) => super::notes_view::height(ui, pen, &r.notes, notes_w, ink),
+        None => 0.0,
+    };
+    let trail = if notes_h > 0.0 { (NOTES_GAP + NOTES_HEAD) * s + notes_h + NOTES_PAD * 2.0 * s } else { 0.0 };
     let sel_box = boxes.get(selected).map(|b| (b.y, b.h)).unwrap_or((0.0, 0.0));
     let scroll_key = motion::key(&format!("scroll-{section}-{}", state.page.as_deref().unwrap_or("")), 0);
     if ui.keyboard {
         ui.scroll.reveal(scroll_key, lead + sel_box.0, lead + sel_box.0 + sel_box.1, list.h);
     }
-    let offset = ui.scroll.view(scroll_key, list, lead + total);
+    let offset = ui.scroll.view(scroll_key, list, lead + total + trail);
     let list_keep = ui.hits.len();
 
     let defaults = crate::config::Config::default();
@@ -254,6 +264,22 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
             }
         }
     }
+    if notes_h > 0.0
+        && let Some(r) = app.update_release()
+    {
+        let top = card.bottom() + NOTES_GAP * s;
+        let cy = top + 12.0 * s;
+        let lw = pen.label_mid("What's new", card.x + 4.0 * s, cy, 17.0, 700, ink.t(0.95 * fade));
+        let since = match r.notes.len() {
+            1 => format!("Since v{}", crate::update::CURRENT),
+            n => format!("{n} releases since v{}", crate::update::CURRENT),
+        };
+        pen.fitted_mid(&since, card.x + 4.0 * s + lw + 12.0 * s, cy + 1.0 * s, card.w - lw - 20.0 * s, 13.0, 500, ink.t(0.5 * fade));
+        let pane = Rect::new(card.x, top + NOTES_HEAD * s, card.w, notes_h + NOTES_PAD * 2.0 * s);
+        pen.panel(pane, &ink.pane(18.0 * s, s, 0.0).faded(fade));
+        let at = Rect::new(pane.x + NOTES_PAD * s, pane.y + NOTES_PAD * s, notes_w, 0.0);
+        super::notes_view::draw(ui, pen, &r.notes, at, list, ink, fade);
+    }
     pen.clip = NO_CLIP;
     pen.edge = [0.0; 2];
     pen.layer.fade(mark, sec_in.min(page_in));
@@ -281,7 +307,8 @@ fn row_desc(app: &App, state: &settings::SettingsState, items: &[Item], it: &Ite
         return draw::settings_desc(app, state, items, selected);
     }
     if matches!(it.kind, Kind::Action(SettingsAction::Update)) {
-        return app.update.desc();
+        let notes = app.update_release().is_some_and(|r| !r.notes.is_empty());
+        return if notes { app.update.brief() } else { app.update.desc() };
     }
     if matches!(it.kind, Kind::Provider(_)) && (i != selected || !keyboard) {
         return String::new();

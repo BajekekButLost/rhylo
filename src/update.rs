@@ -67,15 +67,25 @@ impl Status {
     }
 
     pub fn desc(&self) -> String {
+        self.describe(true)
+    }
+
+    pub fn brief(&self) -> String {
+        self.describe(false)
+    }
+
+    fn describe(&self, with_notes: bool) -> String {
         let notes = |r: &Release| {
-            if r.summary.is_empty() {
+            if !with_notes {
+                String::new()
+            } else if r.summary.is_empty() {
                 format!("Release notes: {}", r.url)
             } else {
                 format!("{} Release notes: {}", r.summary, r.url)
             }
         };
         let key = crate::front::confirm_key();
-        match self {
+        let text = match self {
             Status::Idle => format!("You have Rhylo v{CURRENT}. {key} looks for a newer release on GitHub."),
             Status::Checking => "Looking for a newer release on GitHub…".into(),
             Status::UpToDate => format!("Rhylo v{CURRENT} is the latest release. {key} checks again."),
@@ -96,7 +106,8 @@ impl Status {
                 path.display()
             ),
             Status::Failed(e) => format!("The update failed: {e}. {key} tries again."),
-        }
+        };
+        text.trim_end().to_string()
     }
 
     pub fn hint(&self) -> Option<String> {
