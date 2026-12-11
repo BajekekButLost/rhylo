@@ -1153,7 +1153,8 @@ impl PixelRenderer {
         let hover_of = |gi: usize| {
             times.get(gi).map_or(0.0, |t| input.hover.iter().filter(|(h, _)| h == t).map(|(_, k)| *k).fold(0.0, f32::max))
         };
-        let raise = move |a: f32, k: f32| a + (HOVER_TONE * fade - a).max(0.0) * k;
+        let tone = if style == VisualStyle::Flow { bloom::HIGHLIGHT_ALPHA } else { HOVER_TONE };
+        let raise = move |a: f32, k: f32| a + (tone * fade - a).max(0.0) * k;
         let px = part.x + block.fx;
         let py = part.top + block.fy;
         let zoom = if style == VisualStyle::Flow && kind != SyncKind::Static {
