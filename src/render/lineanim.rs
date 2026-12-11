@@ -20,13 +20,28 @@ pub struct LineLook {
     pub settled: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct LineAnims {
     map: HashMap<usize, Entry>,
     frame: u64,
+    active_spring: (f64, f64),
+}
+
+impl Default for LineAnims {
+    fn default() -> Self {
+        Self {
+            map: HashMap::new(),
+            frame: 0,
+            active_spring: (ACTIVE_FREQ, 1.0),
+        }
+    }
 }
 
 impl LineAnims {
+    pub fn tune(&mut self, spring: Option<(f64, f64)>) {
+        self.active_spring = spring.unwrap_or((ACTIVE_FREQ, 1.0));
+    }
+
     pub fn reset(&mut self) {
         self.map.clear();
     }
@@ -50,6 +65,7 @@ impl LineAnims {
             e.depth.snap(depth);
         }
         e.frame = frame;
+        (e.active.frequency, e.active.damping) = self.active_spring;
         e.active.set_goal(active);
         e.depth.set_goal(depth);
         e.active.step(dt);

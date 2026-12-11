@@ -13,7 +13,7 @@ use super::lineanim::LineAnims;
 use super::scroll::{ScrollInput, Scroller};
 use super::{FrameInfo, FrameInput, Mark, push_px_hit};
 use crate::config::ClickSeek;
-use crate::anim::{Rgb, Spring, lerp};
+use crate::anim::{Rgb, Spring, lerp, physical};
 use crate::config::{Alignment, Background, SyllableSpacing, VisualStyle};
 use crate::lyrics::process::{self, ItemKind, Prepared, State, WordSpan};
 use crate::lyrics::{LyricLine, SyncKind, VocalGroup};
@@ -66,6 +66,7 @@ struct Part {
     top: f32,
     height: f32,
     x: f32,
+    anchor_x: f32,
     glyphs: Vec<PGlyph>,
     syl_boxes: Vec<(f32, f32)>,
     syl_letters: Vec<usize>,
@@ -342,6 +343,44 @@ fn scale_about(p: (f32, f32), pivot: (f32, f32), s: f32) -> (f32, f32) {
     (pivot.0 + (p.0 - pivot.0) * s, pivot.1 + (p.1 - pivot.1) * s)
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Zoom {
+    k: f32,
+    tx: f32,
+    ty: f32,
+}
+
+impl Zoom {
+    const NONE: Zoom = Zoom { k: 1.0, tx: 0.0, ty: 0.0 };
+
+    fn about(pivot: (f32, f32), k: f32) -> Zoom {
+        Zoom { k, tx: pivot.0 * (1.0 - k), ty: pivot.1 * (1.0 - k) }
+    }
+
+    fn then(self, outer: Zoom) -> Zoom {
+        Zoom {
+            k: self.k * outer.k,
+            tx: outer.k * self.tx + outer.tx,
+            ty: outer.k * self.ty + outer.ty,
+        }
+    }
+
+    fn apply(self, p: (f32, f32)) -> (f32, f32) {
+        (self.k * p.0 + self.tx, self.k * p.1 + self.ty)
+    }
+}
+
+fn flow_zoom(part: &Part, block_height: f32, active: f32, offset: (f32, f32)) -> Zoom {
+    let k = lerp(bloom::DESELECTED_SCALE, 1.0, active as f64) as f32;
+    let line = Zoom::about((part.anchor_x + offset.0, block_height / 2.0 + offset.1), k);
+    if matches!(part.kind, PartKind::Bg(_)) {
+        let k = lerp(bloom::BG_DESELECTED_SCALE, 1.0, active as f64) as f32;
+        Zoom::about((part.anchor_x + offset.0, part.top + part.height / 2.0 + offset.1), k).then(line)
+    } else {
+        line
+    }
+}
+
 fn bloom_lift(tau: f64) -> f64 {
     effects::spring_step(tau, bloom::LIFT_SPRING)
 }
@@ -512,6 +551,11 @@ impl PixelRenderer {
             top: 0.0,
             height,
             x,
+            anchor_x: match align {
+                Align::Center => x + width / 2.0,
+                Align::Right | Align::End => x + width,
+                _ => x,
+            },
             glyphs,
             syl_boxes,
             syl_letters,
@@ -657,6 +701,12 @@ impl PixelRenderer {
                 && group.is_some();
             let rest_scale = effects::SPLINES.word_scale.at(0.0) as f32;
             let chain = part.syllable_chain(input.appearance.syllable_spacing, |_| rest_scale);
+            let zoom = if input.style() == VisualStyle::Flow && input.prepared.lyrics.kind != SyncKind::Static {
+                let height = self.layout.as_ref().map_or(0.0, |l| l.blocks[bi].height);
+                flow_zoom(&part, height, 0.0, (fx, fy))
+            } else {
+                Zoom::NONE
+            };
             for g in part.glyphs.iter().filter(|g| !g.blank) {
                 let baseline = part.top + g.baseline;
                 let (origin, scale) = if spring_idle {
@@ -680,7 +730,8 @@ impl PixelRenderer {
                 } else {
                     ((part.x + g.glyph.x, baseline), 1.0)
                 };
-                self.stamp_glyph(&mut mask, &g.glyph, (origin.0 + fx, origin.1 + fy), scale, |_| 1.0);
+                let origin = zoom.apply((origin.0 + fx, origin.1 + fy));
+                self.stamp_glyph(&mut mask, &g.glyph, origin, scale * zoom.k, |_| 1.0);
             }
             let blurred = if blur > 0 { mask.blurred(blur as f32 / BLUR_KEY_SCALE) } else { mask };
             self.masks.insert(key, (blurred, self.frame));
@@ -865,6 +916,7 @@ impl PixelRenderer {
         let glow_color = input.theme.accent.mix(Rgb::WHITE, 0.45);
         let mut animating = self.scroller.is_animating() || self.space.is_animating();
         let block_count = self.layout.as_ref().map(|l| l.blocks.len()).unwrap_or(0);
+        self.lines.tune((style == VisualStyle::Flow).then(|| physical(bloom::LINE_CHANGE_SPRING)));
         self.lines.begin_frame();
         for bi in 0..block_count {
             let (item_idx, btop, bheight) = {
@@ -973,6 +1025,7 @@ impl PixelRenderer {
                     start: it.start,
                     state,
                     t,
+                    height: bheight,
                     active: look.active as f32,
                     blur: look.depth as f32,
                     fade,
@@ -1097,6 +1150,11 @@ impl PixelRenderer {
         let raise = move |a: f32, k: f32| a + (HOVER_TONE * fade - a).max(0.0) * k;
         let px = part.x + block.fx;
         let py = part.top + block.fy;
+        let zoom = if style == VisualStyle::Flow && kind != SyncKind::Static {
+            flow_zoom(part, block.height, block.active, (block.fx, block.fy))
+        } else {
+            Zoom::NONE
+        };
 
         let Some(group) = part_group(part.kind, line).filter(|_| kind == SyncKind::Syllable) else {
             let act = match (part.kind, kind, style) {
@@ -1118,7 +1176,7 @@ impl PixelRenderer {
             let alpha = mix(act);
             for (gi, g) in part.glyphs.iter().enumerate().filter(|(_, g)| !g.blank) {
                 let alpha = raise(alpha, hover_of(gi));
-                let placed = self.stamp_glyph(layer, &g.glyph, (px + g.glyph.x, py + g.baseline), 1.0, |_| alpha);
+                let placed = self.stamp_glyph(layer, &g.glyph, zoom.apply((px + g.glyph.x, py + g.baseline)), zoom.k, |_| alpha);
                 if glow > 0.02
                     && let Some((key, gx, gy)) = placed
                 {
@@ -1294,10 +1352,11 @@ impl PixelRenderer {
                     let done = state == State::Sung;
                     let s_end = s.end;
                     let origin = scale_about(origin0, (gx0 + gw / 2.0, baseline), scale);
-                    let origin = (origin.0, origin.1 - lift as f32 * size);
+                    let origin = zoom.apply((origin.0, origin.1 - lift as f32 * size));
+                    let scale = scale * zoom.k;
                     let placed = self.stamp_glyph(layer, &g.glyph, origin, scale, move |x| {
                         let lit_amt = match edge {
-                            Some(e) => effects::bloom_edge_lit(e, (x as f32 - px) as f64, fade_w),
+                            Some(e) => effects::bloom_edge_lit(e, ((x as f32 - zoom.tx) / zoom.k - px) as f64, fade_w),
                             None => {
                                 if done || t >= s_end { 1.0 } else { 0.0 }
                             }
@@ -1329,6 +1388,7 @@ struct LiveBlock {
     start: f64,
     state: State,
     t: f64,
+    height: f32,
     active: f32,
     blur: f32,
     fade: f32,
