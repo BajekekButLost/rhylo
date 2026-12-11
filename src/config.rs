@@ -93,7 +93,7 @@ pub struct DesktopConfig {
     pub depth_blur: bool,
     pub layout: WindowLayout,
     pub song_side: SongSide,
-    pub immersive_cover: bool,
+    pub immersive_cover: ImmersiveCover,
     pub toast_position: ToastPosition,
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
@@ -103,6 +103,38 @@ pub struct DesktopConfig {
     pub show_performance: bool,
     pub hover_highlight: HoverHighlight,
     pub animated_covers: AnimatedCoversConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ImmersiveCover {
+    Off,
+    Animated,
+    On,
+}
+
+impl ImmersiveCover {
+    pub const ALL: [ImmersiveCover; 3] = [Self::Off, Self::Animated, Self::On];
+}
+
+impl<'de> Deserialize<'de> for ImmersiveCover {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Flag(bool),
+            Name(String),
+        }
+        match Raw::deserialize(d)? {
+            Raw::Flag(on) => Ok(if on { Self::On } else { Self::Off }),
+            Raw::Name(name) => match name.as_str() {
+                "off" => Ok(Self::Off),
+                "animated" => Ok(Self::Animated),
+                "on" => Ok(Self::On),
+                other => Err(serde::de::Error::unknown_variant(other, &["off", "animated", "on"])),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,7 +190,7 @@ impl Default for DesktopConfig {
             depth_blur: true,
             layout: WindowLayout::Auto,
             song_side: SongSide::Left,
-            immersive_cover: false,
+            immersive_cover: ImmersiveCover::Animated,
             toast_position: ToastPosition::Bottom,
             start_fullscreen: false,
             hide_cursor: true,
@@ -896,6 +928,16 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir(&temp);
         let _ = fs::remove_dir(&other);
+    }
+
+    #[test]
+    fn immersive_cover_reads_old_switches_and_new_modes() {
+        let read = |v: &str| Config::parse(&format!(r#"{{"desktop": {{"immersiveCover": {v}}}}}"#)).unwrap().desktop.immersive_cover;
+        assert_eq!(read("true"), ImmersiveCover::On);
+        assert_eq!(read("false"), ImmersiveCover::Off);
+        assert_eq!(read(r#""animated""#), ImmersiveCover::Animated);
+        assert_eq!(Config::parse("{}").unwrap().desktop.immersive_cover, ImmersiveCover::Animated);
+        assert!(serde_json::to_string(&ImmersiveCover::Animated).unwrap().contains("animated"));
     }
 
     #[test]

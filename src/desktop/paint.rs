@@ -12,6 +12,18 @@ pub type Color = [f32; 4];
 
 pub const NO_CLIP: [f32; 4] = [-1.0e9, -1.0e9, 1.0e9, 1.0e9];
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cover {
+    Picture(u32),
+    Video(u32, f32),
+}
+
+const CROP_BIAS: f32 = 0.35;
+
+fn fit(relative: f32) -> (f32, f32) {
+    if relative > 1.0 { (1.0, 1.0 / relative) } else { (relative, 1.0) }
+}
+
 pub fn rgba(c: Rgb, a: f32) -> Color {
     [c.r, c.g, c.b, a]
 }
@@ -217,10 +229,40 @@ impl Pen<'_> {
         });
     }
 
-    pub fn immersive_picture(&mut self, r: Rect, radius: f32, alpha: f32, slot: u32, fades: [f32; 4], (vignette, blur): (f32, f32)) {
-        let aspect = r.w / r.h.max(1.0);
-        let (cw, ch) = if aspect > 1.0 { (1.0, 1.0 / aspect) } else { (aspect, 1.0) };
-        let crop = [(1.0 - cw) / 2.0, (1.0 - ch) * 0.35, cw, ch];
+    pub fn shadow_only(&mut self) {
+        if let Some(q) = self.layer.quads.last_mut() {
+            q.extra[0] = 0.0;
+        }
+    }
+
+    pub fn video(&mut self, r: Rect, radius: f32, alpha: f32, tex: u32, aspect: f32) {
+        if alpha <= 0.001 {
+            return;
+        }
+        let (cw, ch) = fit(r.w / r.h.max(1.0) / aspect.max(0.01));
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [radius, 0.0, 0.0, 0.0],
+            fill: [(1.0 - cw) / 2.0, (1.0 - ch) * CROP_BIAS, cw, ch],
+            stroke: [0.0; 4],
+            shade: [0.0; 4],
+            clip: self.clip,
+            extra: [1.0, alpha, 2.0 + tex.min(3) as f32, 0.0],
+            mat: [0.0; 4],
+            edge: [self.edge[0], self.edge[1], 0.0, 0.0],
+        });
+    }
+
+    pub fn immersive_picture(&mut self, r: Rect, radius: f32, alpha: f32, cover: Cover, fades: [f32; 4], (vignette, blur): (f32, f32)) {
+        if alpha <= 0.001 {
+            return;
+        }
+        let (source, aspect) = match cover {
+            Cover::Picture(slot) => (slot.min(1) as f32 * 0.5, 1.0),
+            Cover::Video(tex, aspect) => (2.0 + tex.min(3) as f32, aspect.max(0.01)),
+        };
+        let (cw, ch) = fit(r.w / r.h.max(1.0) / aspect);
+        let crop = [(1.0 - cw) / 2.0, (1.0 - ch) * CROP_BIAS, cw, ch];
         self.layer.quads.push(Quad {
             rect: [r.x, r.y, r.w, r.h],
             shape: [radius, 0.0, 0.0, 0.0],
@@ -228,7 +270,7 @@ impl Pen<'_> {
             stroke: [0.0; 4],
             shade: crop,
             clip: self.clip,
-            extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 5.0],
+            extra: [1.0, alpha, source, 5.0],
             mat: fades,
             edge: [self.edge[0], self.edge[1], vignette, blur],
         });

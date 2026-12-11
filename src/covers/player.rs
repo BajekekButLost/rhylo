@@ -220,39 +220,6 @@ fn kill(shared: &Shared) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    #[ignore]
-    async fn streams_and_decodes_live() {
-        let dir = std::env::temp_dir().join(format!("rhylo-covers-play-{}", std::process::id()));
-        let store = Store::new(dir);
-        let client = crate::providers::http_client();
-        let artists = vec!["Gorillaz".to_string()];
-        let found = super::super::lookup(&client, &store, &artists, "Plastic Beach", 30).await.unwrap().unwrap();
-        let spec = prepare(&client, &store, found.tall.as_deref().unwrap(), 1440, CoverCache::Disk).await.unwrap();
-        assert_eq!((spec.meta.width, spec.meta.height), (1080, 1440));
-        assert!(matches!(spec.source, Source::Stream(_)) && spec.save.is_some());
-        let part = spec.save.clone().unwrap().part;
-        let started = Instant::now();
-        let player = Player::start(spec, || {});
-        while !player.started() && player.failed().is_none() && started.elapsed() < Duration::from_secs(15) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(player.failed(), None);
-        eprintln!("first frame after {:?}", started.elapsed());
-        let frame = player.take().unwrap();
-        assert_eq!(frame.data.len(), 1080 * 1440 * 3 / 2);
-        assert!(frame.data.iter().any(|b| *b > 20));
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(part.exists());
-        drop(player);
-        store.clear().unwrap();
-    }
-}
-
 fn pump(shared: &Shared, mut out: ChildStdout, meta: VideoMeta, wake: &dyn Fn()) -> u64 {
     let size = (meta.width * meta.height * 3 / 2) as usize;
     let interval = Duration::from_secs_f64(1.0 / meta.fps.max(1.0) as f64);
@@ -294,5 +261,38 @@ fn pump(shared: &Shared, mut out: ChildStdout, meta: VideoMeta, wake: &dyn Fn())
         count += 1;
         shared.frames.fetch_add(1, Ordering::Relaxed);
         wake();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore]
+    async fn streams_and_decodes_live() {
+        let dir = std::env::temp_dir().join(format!("rhylo-covers-play-{}", std::process::id()));
+        let store = Store::new(dir);
+        let client = crate::providers::http_client();
+        let artists = vec!["Gorillaz".to_string()];
+        let found = super::super::lookup(&client, &store, &artists, "Plastic Beach", 30).await.unwrap().unwrap();
+        let spec = prepare(&client, &store, found.tall.as_deref().unwrap(), 1440, CoverCache::Disk).await.unwrap();
+        assert_eq!((spec.meta.width, spec.meta.height), (1080, 1440));
+        assert!(matches!(spec.source, Source::Stream(_)) && spec.save.is_some());
+        let part = spec.save.clone().unwrap().part;
+        let started = Instant::now();
+        let player = Player::start(spec, || {});
+        while !player.started() && player.failed().is_none() && started.elapsed() < Duration::from_secs(15) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(player.failed(), None);
+        eprintln!("first frame after {:?}", started.elapsed());
+        let frame = player.take().unwrap();
+        assert_eq!(frame.data.len(), 1080 * 1440 * 3 / 2);
+        assert!(frame.data.iter().any(|b| *b > 20));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(part.exists());
+        drop(player);
+        store.clear().unwrap();
     }
 }

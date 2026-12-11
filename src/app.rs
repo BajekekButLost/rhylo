@@ -182,7 +182,7 @@ pub struct App {
     fetch_due: Option<Instant>,
     bypass_cache: bool,
     pub artwork: Option<Artwork>,
-    art_loading: Option<String>,
+    pub art_loading: Option<String>,
     pub theme: Theme,
     pub cell: CellRenderer,
     pub pixel: Option<PixelRenderer>,

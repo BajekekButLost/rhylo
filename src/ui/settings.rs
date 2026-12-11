@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, HoverHighlight, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS,
+    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS,
     SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
@@ -496,6 +496,16 @@ fn desktop_sections() -> Vec<Section> {
                         set: |c, v| c.desktop.window_opacity = v as f32,
                     },
                 ),
+                setting(
+                    "desktop.immersiveCover",
+                    "Immersive album cover",
+                    "In the side-by-side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it. Animated only does this for albums with an animated cover.",
+                    Kind::Choice {
+                        options: &["Off", "Animated only", "On"],
+                        get: |c| ImmersiveCover::ALL.iter().position(|m| *m == c.desktop.immersive_cover).unwrap_or(1),
+                        set: |c, i| c.desktop.immersive_cover = ImmersiveCover::ALL[i.min(2)],
+                    },
+                ),
             ],
         },
         Section {
@@ -529,15 +539,6 @@ fn desktop_sections() -> Vec<Section> {
                         options: &["Left", "Right"],
                         get: |c| (c.desktop.song_side == SongSide::Right) as usize,
                         set: |c, i| c.desktop.song_side = if i == 1 { SongSide::Right } else { SongSide::Left },
-                    },
-                ),
-                setting(
-                    "desktop.immersiveCover",
-                    "Immersive album cover",
-                    "In the side-by-side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it.",
-                    Kind::Toggle {
-                        get: |c| c.desktop.immersive_cover,
-                        set: |c, v| c.desktop.immersive_cover = v,
                     },
                 ),
                 setting(
