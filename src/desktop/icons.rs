@@ -55,6 +55,7 @@ impl Icon {
     pub const RESTART: Icon = Icon('\u{e149}');
     pub const RETRY: Icon = Icon('\u{e145}');
     pub const BELL_OFF: Icon = Icon('\u{e05a}');
+    pub const FILM: Icon = Icon('\u{e0d0}');
 
     pub fn section(title: &str) -> Icon {
         match title {
@@ -63,6 +64,7 @@ impl Icon {
             "Appearance" => Icon::PALETTE,
             "Scenery" => Icon::SPARKLES,
             "Window" => Icon::WINDOW,
+            "Animated covers" => Icon::FILM,
             "Scrolling" => Icon::SCROLL,
             "Lyrics" => Icon::VOCALS,
             "Sync" => Icon::TIMER,

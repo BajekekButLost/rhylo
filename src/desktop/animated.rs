@@ -53,6 +53,7 @@ pub struct Animated {
     standby_failed: Option<Want>,
     standby_ticket: u64,
     ids: u64,
+    limit: Option<u32>,
     wake_pending: Arc<AtomicBool>,
     cleared: u64,
     warned: bool,
@@ -80,6 +81,7 @@ impl Animated {
             standby_failed: None,
             standby_ticket: 0,
             ids: 0,
+            limit: None,
             wake_pending: Arc::new(AtomicBool::new(false)),
             cleared: 0,
             warned: false,
@@ -171,15 +173,16 @@ impl Animated {
             s.player.set_paused(s.player.started());
         }
         self.watch_failures(app);
-        if let Some(r) = self.running.as_ref()
-            && r.player.take_saved()
-        {
+        let limit_changed = self.limit.replace(cfg.cache_limit_mb).is_some_and(|old| old != cfg.cache_limit_mb);
+        let saved = self.running.as_ref().is_some_and(|r| r.player.take_saved());
+        if saved || limit_changed {
             let store = self.store.clone();
             let limit = cfg.cache_limit_mb;
-            let keep = match &r.want {
-                w if w.cache == CoverCache::Disk => Some(store.video_path(&format!("{}|{}", w.master, w.height))),
-                _ => None,
-            };
+            let keep = self
+                .running
+                .as_ref()
+                .filter(|r| r.want.cache == CoverCache::Disk)
+                .map(|r| store.video_path(&format!("{}|{}", r.want.master, r.want.height)));
             tokio::task::spawn_blocking(move || store.prune(limit, keep.as_deref()));
         }
     }
