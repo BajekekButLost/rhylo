@@ -51,6 +51,28 @@ pub mod bloom {
     pub const SUNG_FADE: f64 = 0.35;
     pub const ROW_RUSH: f64 = 0.5;
     pub const CLOCK_LAG: f64 = 0.0335;
+    pub const FONT_PT: f64 = 48.0;
+    pub const SYLLABLE_LIFT: f64 = 2.0 / FONT_PT;
+    pub const LIFT_SPRING: (f64, f64, f64) = (1.0, 14.0, 7.0);
+}
+
+pub fn spring_step(tau: f64, (mass, stiffness, damping): (f64, f64, f64)) -> f64 {
+    if tau <= 0.0 {
+        return 0.0;
+    }
+    let w = (stiffness / mass).sqrt();
+    let z = damping / (2.0 * (stiffness * mass).sqrt());
+    if (z - 1.0).abs() < 1e-6 {
+        1.0 - (1.0 + w * tau) * (-w * tau).exp()
+    } else if z < 1.0 {
+        let wd = w * (1.0 - z * z).sqrt();
+        1.0 - (-z * w * tau).exp() * ((wd * tau).cos() + (z * w / wd) * (wd * tau).sin())
+    } else {
+        let r = (z * z - 1.0).sqrt();
+        let r1 = -w * (z - r);
+        let r2 = -w * (z + r);
+        1.0 - (r2 * (r1 * tau).exp() - r1 * (r2 * tau).exp()) / (r2 - r1)
+    }
 }
 
 pub const SUNG_DIM_CURVE: CubicBezier = CubicBezier::new(0.39, 0.575, 0.565, 1.0);
@@ -283,6 +305,15 @@ mod tests {
         assert_eq!(spring_fill(1.0, 0.99), 1.0);
         assert!(spring_fill(0.5, 0.2) > 0.9);
         assert!(spring_fill(0.5, 0.8) < 0.1);
+    }
+
+    #[test]
+    fn spring_step_settles_for_every_damping() {
+        for params in [bloom::LIFT_SPRING, (1.0, 100.0, 20.0), (2.0, 300.0, 50.0), (1.0, 322.0, 24.0)] {
+            assert_eq!(spring_step(0.0, params), 0.0);
+            assert!((spring_step(10.0, params) - 1.0).abs() < 1e-3);
+            assert!(spring_step(0.05, params) > 0.0);
+        }
     }
 
     #[test]

@@ -343,13 +343,7 @@ fn scale_about(p: (f32, f32), pivot: (f32, f32), s: f32) -> (f32, f32) {
 }
 
 fn bloom_lift(tau: f64) -> f64 {
-    if tau <= 0.0 {
-        return 0.0;
-    }
-    let w = 5.0;
-    let z = 0.93;
-    let wd = w * (1.0f64 - z * z).sqrt();
-    1.0 - (-z * w * tau).exp() * ((wd * tau).cos() + (z * w / wd) * (wd * tau).sin())
+    effects::spring_step(tau, bloom::LIFT_SPRING)
 }
 
 struct ShapeSpec<'a> {
@@ -1268,7 +1262,7 @@ impl PixelRenderer {
                 VisualStyle::Flow => {
                     let w = &words[g.word.min(words.len() - 1)];
                     let lift_from = if merge_words { w.start } else { s.start };
-                    let mut lift = bloom_lift(t - lift_from) * 0.0588;
+                    let mut lift = bloom_lift(t - lift_from) * bloom::SYLLABLE_LIFT;
                     if let Some(done) = line_done {
                         lift *= 1.0 - bloom_lift(t - done);
                     }
