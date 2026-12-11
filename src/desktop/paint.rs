@@ -3,6 +3,7 @@ use cosmic_text::Align;
 use super::icons::{self, Icon};
 use super::logo::Variant;
 use super::renderer::{GlyphInst, Layer, Quad};
+pub use super::text::Run;
 use super::text::{Shaped, Style, Text};
 pub use cosmic_text::Align as TextAlign;
 use crate::anim::Rgb;
@@ -281,8 +282,18 @@ impl Pen<'_> {
         self.shape(&cut(lo), size, weight, Some(width), Align::Left)
     }
 
+    pub fn rich(&mut self, runs: &[Run], size: f32, weight: u16, wrap: f32) -> Shaped {
+        let style = Style::new(size * self.scale, weight, self.family).wrap(wrap);
+        self.text.shape_runs(runs, &style)
+    }
+
     pub fn shaped(&mut self, shaped: &Shaped, x: f32, y: f32, color: Color) {
+        self.shaped_runs(shaped, x, y, &[color]);
+    }
+
+    pub fn shaped_runs(&mut self, shaped: &Shaped, x: f32, y: f32, colors: &[Color]) {
         for g in &shaped.glyphs {
+            let color = colors.get(g.run).or(colors.first()).copied().unwrap_or([0.0; 4]);
             let (key, px, py) = g.place(x, y);
             let Some(tile) = self.text.tile(key, false) else { continue };
             let gx = px + tile.left;
