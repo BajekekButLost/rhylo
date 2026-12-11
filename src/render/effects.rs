@@ -62,6 +62,7 @@ pub mod bloom {
     pub const GROUP_WIDTH: f64 = 0.85;
     pub const LINE_CHANGE_SPRING: (f64, f64, f64) = (1.0, 100.0, 18.0);
     pub const LINE_DELAY: f64 = 0.05;
+    pub const GLOW_RADIUS: f64 = 5.0 / FONT_PT;
     pub const DESELECTED_SCALE: f64 = 0.98;
     pub const BG_DESELECTED_SCALE: f64 = 0.9;
     pub const LIFT_SPRING: (f64, f64, f64) = (1.0, 14.0, 7.0);

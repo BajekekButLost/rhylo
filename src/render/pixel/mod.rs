@@ -664,6 +664,7 @@ impl PixelRenderer {
             content_w,
         });
         self.masks.clear();
+        self.glows.clear();
         self.clear_springs();
         self.lines.reset();
     }
@@ -917,7 +918,7 @@ impl PixelRenderer {
 
         let contrast = input.appearance.contrast;
         let text = input.theme.text;
-        let glow_color = input.theme.accent.mix(Rgb::WHITE, 0.45);
+        let glow_color = if style == VisualStyle::Flow { text } else { input.theme.accent.mix(Rgb::WHITE, 0.45) };
         let mut animating = self.scroller.is_animating() || self.space.is_animating();
         let block_count = self.layout.as_ref().map(|l| l.blocks.len()).unwrap_or(0);
         self.lines.tune((style == VisualStyle::Flow).then(|| physical(bloom::LINE_CHANGE_SPRING)));
@@ -1093,8 +1094,9 @@ impl PixelRenderer {
         let size = parts.first().map(|p| p.size).unwrap_or(16.0);
         if input.appearance.glow && !glows.is_empty() {
             let visible = (1.0 - block.blur / (0.15 * size)).clamp(0.0, 1.0);
+            let radius = if input.style() == VisualStyle::Flow { bloom::GLOW_RADIUS as f32 } else { 0.078 };
             for (key, gx, gy, g, gsize) in glows {
-                if let Some(m) = self.glow_mask(key, (gsize * 0.078).max(2.4)) {
+                if let Some(m) = self.glow_mask(key, (gsize * radius).max(2.4)) {
                     let a = (g * 0.45 * visible).min(1.0);
                     self.canvas.draw_alpha(
                         &m.data,
