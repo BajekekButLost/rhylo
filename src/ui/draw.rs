@@ -308,6 +308,7 @@ fn draw_lyrics(f: &mut Frame, app: &mut App, area: Rect, now: Instant, dt: f64, 
             {
                 let screen = f.area();
                 let input = FrameInput {
+                    look: &crate::render::TextLook::APP,
                     prepared: &prepared,
                     t,
                     length,
@@ -337,6 +338,7 @@ fn draw_lyrics(f: &mut Frame, app: &mut App, area: Rect, now: Instant, dt: f64, 
                 return;
             }
             let input = FrameInput {
+                look: &crate::render::TextLook::APP,
                 prepared: &prepared,
                 t,
                 length,

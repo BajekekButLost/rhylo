@@ -35,6 +35,8 @@ const LYRIC_BOXES: usize = 2;
 const LYRIC_TINTS: usize = 8;
 const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
+type StatusPart<'a> = (String, Option<Icon>, Option<Action>, Option<&'a str>);
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Hit {
     Action(Action),
@@ -645,6 +647,7 @@ impl Ui {
             };
             let out = {
                 let input = lyrics::Input {
+                    look: &crate::render::TextLook::APP,
                     prepared: &prepared,
                     prepared_id: id,
                     credits_in_header: in_header,
@@ -1304,7 +1307,7 @@ impl Ui {
             down,
             alpha: a,
         });
-        let mut parts: Vec<(String, Option<Icon>, Option<Action>, Option<&str>)> = Vec::new();
+        let mut parts: Vec<StatusPart> = Vec::new();
         let offset = app.cfg.sync.offset_ms + app.track_offset_ms();
         if offset != 0 {
             parts.push((format!("offset {offset:+} ms"), Some(Icon::TIMER), None, None));

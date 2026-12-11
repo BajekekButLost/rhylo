@@ -20,8 +20,7 @@ impl Mask {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn stamp_resampled(&mut self, src: &[u8], sw: usize, sh: usize, left: f32, top: f32, k: f32, mut shade: impl FnMut(i32) -> f32) {
+    pub fn stamp_pair(&mut self, mut tint: Option<&mut Mask>, src: &[u8], sw: usize, sh: usize, (left, top, k): (f32, f32, f32), mut shade: impl FnMut(i32) -> (f32, f32)) {
         if sw == 0 || sh == 0 || k <= 0.0 {
             return;
         }
@@ -40,13 +39,15 @@ impl Mask {
                 src[r as usize * sw + c as usize] as f32
             }
         };
-        let cols: Vec<(i32, f32, f32)> = (x0..x1)
+        let cols: Vec<(i32, f32, f32, f32)> = (x0..x1)
             .map(|tx| {
                 let u = (tx as f32 + 0.5 - left) * inv - 0.5;
                 let uf = u.floor();
-                (uf as i32, u - uf, shade(tx).clamp(0.0, 1.0))
+                let (a, lit) = shade(tx);
+                (uf as i32, u - uf, a.clamp(0.0, 1.0), lit.clamp(0.0, 1.0))
             })
             .collect();
+        let tint_fits = tint.as_ref().is_some_and(|t| t.x == self.x && t.y == self.y && t.w == self.w && t.h == self.h);
         for ty in y0..y1 {
             let v = (ty as f32 + 0.5 - top) * inv - 0.5;
             let vf = v.floor();
@@ -55,7 +56,7 @@ impl Mask {
                 continue;
             }
             let row = (ty - self.y) as usize * self.w;
-            for (i, &(c, fx, a)) in cols.iter().enumerate() {
+            for (i, &(c, fx, a, lit)) in cols.iter().enumerate() {
                 if a <= 0.0 || c < -1 || c >= sw as i32 {
                     continue;
                 }
@@ -65,9 +66,15 @@ impl Mask {
                 if s <= 0.0 {
                     continue;
                 }
-                let d = &mut self.data[row + (x0 - self.x) as usize + i];
+                let at_px = row + (x0 - self.x) as usize + i;
+                let d = &mut self.data[at_px];
                 let cur = *d as f32 / 255.0;
                 *d = ((s + cur * (1.0 - s)) * 255.0).round().min(255.0) as u8;
+                if tint_fits && let Some(t) = tint.as_deref_mut() {
+                    let d = &mut t.data[at_px];
+                    let cur = *d as f32 / 255.0;
+                    *d = ((s * lit + cur * (1.0 - s)) * 255.0).round().min(255.0) as u8;
+                }
             }
         }
     }
@@ -108,6 +115,22 @@ impl Mask {
             x: self.x - pad as i32 + bx0 as i32,
             y: self.y - pad as i32 + by0 as i32,
             data: buf.iter().map(|v| (v + 0.5).clamp(0.0, 255.0) as u8).collect(),
+        }
+    }
+
+    fn each(&self, w: usize, h: usize, dy: i32, mut f: impl FnMut(usize, f32)) {
+        for my in 0..self.h {
+            let y = self.y + my as i32 + dy;
+            if y < 0 || y >= h as i32 {
+                continue;
+            }
+            for mx in 0..self.w {
+                let x = self.x + mx as i32;
+                let v = self.data[my * self.w + mx];
+                if v != 0 && x >= 0 && x < w as i32 {
+                    f(y as usize * w + x as usize, v as f32 / 255.0);
+                }
+            }
         }
     }
 
@@ -318,6 +341,74 @@ impl Canvas {
                 if m != 0 {
                     blend_px(p, rgb, a * m as f32 / 255.0);
                 }
+            }
+        }
+    }
+
+    pub fn draw_tinted(&mut self, layer: &Mask, tint: &[u8], at: (i32, i32), clip: (i32, i32, i32, i32), (base, lit): (Rgb, Rgb)) {
+        if tint.len() != layer.data.len() {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = clip;
+        let (w, h, x0, y0) = (layer.w, layer.h, at.0 + layer.x, at.1 + layer.y);
+        let c0 = (cx0.max(0) - x0).clamp(0, w as i32) as usize;
+        let c1 = (cx1.min(self.w as i32) - x0).clamp(0, w as i32) as usize;
+        let r0 = (cy0.max(0) - y0).clamp(0, h as i32) as usize;
+        let r1 = (cy1.min(self.h as i32) - y0).clamp(0, h as i32) as usize;
+        if c0 >= c1 {
+            return;
+        }
+        let left = (x0 + c0 as i32) as usize;
+        for row in r0..r1 {
+            let start = ((y0 + row as i32) as usize * self.w + left) * 4;
+            let dst = &mut self.px[start..start + (c1 - c0) * 4];
+            let src = &layer.data[row * w + c0..row * w + c1];
+            let lit_row = &tint[row * w + c0..row * w + c1];
+            for ((p, &m), &t) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src).zip(lit_row) {
+                if m != 0 {
+                    let c = base.mix(lit, (t as f32 / m as f32).min(1.0));
+                    blend_px(p, [c.r, c.g, c.b], m as f32 / 255.0);
+                }
+            }
+        }
+    }
+
+    pub fn underlay(&mut self, shadow: f32, size: f32, outline: f32) {
+        if (shadow <= 0.0 && outline <= 0.0) || self.w == 0 || self.h == 0 {
+            return;
+        }
+        let (w, h) = (self.w, self.h);
+        let alpha: Vec<u8> = self.px.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+        let mut under = vec![0f32; w * h];
+        if outline > 0.0 {
+            let r = outline.ceil() as usize;
+            let mut wide = vec![0u8; w * h];
+            for y in 0..h {
+                let row = &alpha[y * w..(y + 1) * w];
+                for x in 0..w {
+                    wide[y * w + x] = row[x.saturating_sub(r)..(x + r + 1).min(w)].iter().copied().max().unwrap_or(0);
+                }
+            }
+            let mut tall = vec![0u8; w * h];
+            for x in 0..w {
+                for y in 0..h {
+                    tall[y * w + x] = (y.saturating_sub(r)..(y + r + 1).min(h)).map(|yy| wide[yy * w + x]).max().unwrap_or(0);
+                }
+            }
+            let soft = Mask { w, h, x: 0, y: 0, data: tall }.blurred(0.6);
+            let k = outline.min(1.0);
+            soft.each(w, h, 0, |i, v| under[i] = under[i].max(v * k));
+        }
+        if shadow > 0.0 {
+            let blurred = Mask { w, h, x: 0, y: 0, data: alpha }.blurred((size * 0.12).max(1.0));
+            let dy = (size * 0.06).round() as i32;
+            let k = shadow.min(1.0) * 0.85;
+            blurred.each(w, h, dy, |i, v| under[i] = 1.0 - (1.0 - under[i]) * (1.0 - v * k));
+        }
+        for (p, u) in self.px.as_chunks_mut::<4>().0.iter_mut().zip(&under) {
+            if *u > 0.0 {
+                let a = p[3] as f32 / 255.0;
+                p[3] = ((a + u * (1.0 - a)) * 255.0).round().min(255.0) as u8;
             }
         }
     }
