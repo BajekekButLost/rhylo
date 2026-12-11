@@ -1135,7 +1135,7 @@ impl PixelRenderer {
     fn draw_live_block(&mut self, input: &FrameInput, block: &LiveBlock) -> bool {
         let parts = self.layout.as_ref().unwrap().blocks[block.bi].parts.clone();
         let Some(mut layer) = self.layer_for(block.bi) else { return true };
-        let mut tint = input.look.highlight.filter(|_| block.blur <= 0.05).map(|_| layer.clone());
+        let mut tint = input.look.highlight.map(|_| layer.clone());
         let mut glows: Vec<(CacheKey, i32, i32, f32, f32)> = Vec::new();
         let mut settled = true;
         for part in &parts {
@@ -1161,11 +1161,11 @@ impl PixelRenderer {
             }
         }
         let text = input.theme.text;
+        let (layer, tint) = if block.blur > 0.05 { (layer.blurred(block.blur), tint.map(|t| t.blurred_like(block.blur, &layer))) } else { (layer, tint) };
         if let (Some(tint), Some(lit)) = (tint.as_ref(), input.look.highlight) {
             self.canvas.draw_tinted(&layer, &tint.data, (block.ix, block.iy), block.clip, (text, lit));
             return settled;
         }
-        let layer = if block.blur > 0.05 { layer.blurred(block.blur) } else { layer };
         self.canvas.draw_alpha(
             &layer.data,
             layer.w,
@@ -1187,9 +1187,15 @@ impl PixelRenderer {
         glows: &mut Vec<(CacheKey, i32, i32, f32, f32)>,
     ) -> bool {
         let inactive = input.look.inactive.clamp(0.0, 1.0);
+        let lights = !matches!(part.kind, PartKind::Translation | PartKind::Roman { timed: false, .. });
+        let held = if lights && input.style() == VisualStyle::Flow && block.state == State::Sung && input.prepared.lyrics.kind != SyncKind::Static {
+            1.0 - effects::bloom_sung_dim(block.t - input.prepared.lyrics.lines[block.li].full_end()) as f32
+        } else {
+            0.0
+        };
         let lit_by = block.active;
         let dim = move |a: f32, lit: f32| {
-            let lit = (lit * lit_by).clamp(0.0, 1.0);
+            let lit = (lit * lit_by + held * (1.0 - lit_by)).clamp(0.0, 1.0);
             (a * (inactive + (1.0 - inactive) * lit), lit)
         };
         let prepared = input.prepared;

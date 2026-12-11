@@ -80,12 +80,23 @@ impl Mask {
     }
 
     pub fn blurred(&self, sigma: f32) -> Mask {
+        self.blurred_within(sigma, self.ink())
+    }
+
+    pub fn blurred_like(&self, sigma: f32, shape: &Mask) -> Mask {
+        if (shape.w, shape.h) != (self.w, self.h) {
+            return self.blurred(sigma);
+        }
+        self.blurred_within(sigma, shape.ink())
+    }
+
+    fn blurred_within(&self, sigma: f32, ink: Option<(usize, usize, usize, usize)>) -> Mask {
         if sigma < 0.05 {
             return self.clone();
         }
         let r = box_radius(sigma);
         let pad = (sigma * 3.0).ceil() as usize + 1;
-        let Some((x0, y0, x1, y1)) = self.ink() else {
+        let Some((x0, y0, x1, y1)) = ink else {
             return Mask::new(self.x, self.y, 0, 0);
         };
         let reach = 3 * (r.floor() as usize + 1);
