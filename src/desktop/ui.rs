@@ -548,12 +548,20 @@ impl Ui {
         animating |= !self.reveal.is_settled();
 
         let header = app.cfg.appearance.show_header && app.track.is_some();
-        let (open_lyrics, open_info) = areas(body_of(shrunk(0.0)), side, header, app, ctx);
+        let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+        let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, app, ctx);
+        let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, app, ctx);
         let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, app, ctx);
+        let open_lyrics = stack_lyrics.lerp(&side_lyrics, side_k);
         let lyrics_area = open_lyrics.lerp(&docked_lyrics, dock_k);
-        let moving = dock_k > 0.0 && dock_k < 1.0;
-        let goal = if self.docked && settings_open { docked_lyrics } else { open_lyrics };
-        let lyrics_render = if moving { reflow_rect(lyrics_area, goal, open_lyrics.x.min(docked_lyrics.x)) } else { lyrics_area };
+        let moving = (dock_k > 0.0 && dock_k < 1.0) || (side_k > 0.0 && side_k < 1.0);
+        let goal = match (self.docked && settings_open, side) {
+            (true, _) => docked_lyrics,
+            (false, true) => side_lyrics,
+            (false, false) => stack_lyrics,
+        };
+        let left = side_lyrics.x.min(stack_lyrics.x).min(docked_lyrics.x);
+        let lyrics_render = if moving { reflow_rect(lyrics_area, goal, left) } else { lyrics_area };
         let lyrics_clip = union(lyrics_area, lyrics_render);
         let reflow = moving || self.dock_moving;
         self.dock_moving = moving;
@@ -569,18 +577,25 @@ impl Ui {
             };
             self.hits.push((Rect::new(0.0, 0.0, w, 28.0 * s), Hit::Drag));
             let mark = pen.layer.mark();
-            let mode = match open_info {
-                Some((_, true)) => 2,
-                Some((_, false)) => 1,
-                None => 0,
+            let mode = match (side_info, side) {
+                (Some(_), true) => 2,
+                (Some(_), false) => 1,
+                (None, _) => 0,
             };
-            self.song_right = mode == 2 && app.cfg.desktop.song_side == SongSide::Right;
-            let (k, _) = self.motion.enter(motion::key("layout", 0), mode, motion::OPEN * 1.4);
+            self.song_right = side_k > 0.5 && side_info.is_some() && app.cfg.desktop.song_side == SongSide::Right;
+            let (k, _) = self.motion.enter(motion::key("layout", 0), mode.min(1), motion::OPEN * 1.4);
             self.layout_in = k;
-            match (open_info, docked_info) {
-                (Some((_, true)), Some((to, _))) if dock_k >= 1.0 => self.draw_stacked(&mut pen, app, to, body, &ink, ctx),
-                (Some((from, true)), Some((to, _))) => self.draw_side(&mut pen, app, from, &ink, ctx, Some((to, dock_k))),
-                (Some((from, _)), Some((to, _))) => self.draw_stacked(&mut pen, app, from.lerp(&to, dock_k), body, &ink, ctx),
+            let p = 1.0 - side_k * (1.0 - dock_k);
+            match (side_info, stack_info, docked_info) {
+                (Some((from, _)), Some((stack, _)), Some((docked, _))) => {
+                    let to = stack.lerp(&docked, dock_k);
+                    if p >= 1.0 {
+                        self.draw_stacked(&mut pen, app, to, body, &ink, ctx);
+                    } else {
+                        self.draw_side(&mut pen, app, from, &ink, ctx, Some((to, p)));
+                        self.draw_footer(&mut pen, app, body, &ink, ctx, 1.0 - side_k);
+                    }
+                }
                 _ => self.draw_footer_bar(&mut pen, app, body, &ink, ctx),
             }
             pen.layer.fade(mark, k);
@@ -919,10 +934,14 @@ impl Ui {
     }
 
     fn draw_footer_bar(&mut self, pen: &mut Pen, app: &App, body: Rect, ink: &Ink, ctx: &Ctx) {
+        self.draw_footer(pen, app, body, ink, ctx, 1.0);
+    }
+
+    fn draw_footer(&mut self, pen: &mut Pen, app: &App, body: Rect, ink: &Ink, ctx: &Ctx, shown_k: f32) {
         let s = pen.scale;
         let bar_h = 54.0 * s;
         let shown = !(self.docked && matches!(app.overlay, Overlay::Settings(_)));
-        let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+        let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH) * shown_k;
         if k <= 0.001 {
             return;
         }
@@ -930,11 +949,15 @@ impl Ui {
         let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s + drop, body.w - 48.0 * s, bar_h);
         let controls_w = 150.0 * s;
         let mark = pen.layer.mark();
+        let keep = self.hits.len();
         self.transport(pen, app, Rect::new(r.x, r.y, controls_w, bar_h), true);
         if app.cfg.appearance.show_progress {
             self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y, r.w - controls_w - 18.0 * s, bar_h), ink, ctx, true);
         }
         pen.layer.fade(mark, k);
+        if shown_k < 1.0 {
+            self.hits.truncate(keep);
+        }
     }
 
     fn progress(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx, inline: bool) {
