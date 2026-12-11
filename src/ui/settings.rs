@@ -529,6 +529,15 @@ fn desktop_sections() -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "desktop.immersiveCover",
+                    "Immersive album cover",
+                    "In the side-by-side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.immersive_cover,
+                        set: |c, v| c.desktop.immersive_cover = v,
+                    },
+                ),
+                setting(
                     "desktop.toastPosition",
                     "Notification position",
                     "Where short messages such as \"Copied\" or sync changes appear. They move aside so they never cover the controls.",

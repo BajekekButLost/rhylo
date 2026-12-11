@@ -324,6 +324,7 @@ pub struct Ui {
     lyric_hover: Vec<(f64, f32, Rect)>,
     dock_moving: bool,
     lyric_marks: Vec<(Rect, f64)>,
+    immersive: Option<Rect>,
 }
 
 impl Default for Ui {
@@ -374,6 +375,7 @@ impl Default for Ui {
             lyric_hover: Vec::new(),
             dock_moving: false,
             lyric_marks: Vec::new(),
+            immersive: None,
         }
     }
 }
@@ -572,6 +574,7 @@ impl Ui {
         let header = app.cfg.appearance.show_header && app.track.is_some();
         let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, app, ctx);
+        self.immersive = app.cfg.desktop.immersive_cover.then(|| song_half(body_of(shrunk(0.0)), app, h));
         let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, app, ctx);
         let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, app, ctx);
         let open_lyrics = stack_lyrics.lerp(&side_lyrics, side_k);
@@ -871,25 +874,49 @@ impl Ui {
             let a = pen.clamp_lines(&artists, 17.0, 500, w, 2).height + 3.0 * s;
             controls + t + a + if source.is_empty() { 0.0 } else { 22.0 * s }
         };
-        let mut below = below_for(pen, r.w.max(260.0 * s));
-        let mut art = r.w.min(r.h - below).max(120.0 * s);
-        if art < r.w {
-            below = below_for(pen, art.max(260.0 * s));
-            art = art.min(r.h - below).max(120.0 * s);
-        }
-        let block_h = art + below;
-        let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
-        let width = art.max(260.0 * s);
-        let r = Rect::new(r.x + ((r.w - width) / 2.0).max(0.0), r.y, width, r.h);
-        let cover = Rect::new(r.x + (width - art) / 2.0, top, art, art);
+        let immersive = self.immersive.filter(|_| app.cfg.appearance.album_art && self.art.current().is_some());
+        let (r, width, cover, anchor) = match immersive {
+            Some(full) => {
+                let below = below_for(pen, r.w);
+                let top = r.bottom() - below;
+                (r, r.w, full, Rect::new(r.x, top - r.w, r.w, r.w))
+            }
+            None => {
+                let mut below = below_for(pen, r.w.max(260.0 * s));
+                let mut art = r.w.min(r.h - below).max(120.0 * s);
+                if art < r.w {
+                    below = below_for(pen, art.max(260.0 * s));
+                    art = art.min(r.h - below).max(120.0 * s);
+                }
+                let block_h = art + below;
+                let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
+                let width = art.max(260.0 * s);
+                let r = Rect::new(r.x + ((r.w - width) / 2.0).max(0.0), r.y, width, r.h);
+                let cover = Rect::new(r.x + (width - art) / 2.0, top, art, art);
+                (r, width, cover, cover)
+            }
+        };
         let (stack, p) = morph.unwrap_or((r, 0.0));
         let small = stacked_cover(stack, s);
         let shown = cover.lerp(&small, p);
-        self.avoid.push(shown);
-        self.cover(pen, app, shown, ink, 1.0 - p);
+        let carried = anchor.lerp(&small, p);
+        match immersive {
+            Some(full) => {
+                self.avoid.push(Rect::new(r.x, anchor.bottom(), width, r.bottom() - anchor.bottom()));
+                let inner = full.w * 0.5;
+                let bottom = full.bottom() - anchor.bottom() + full.h * 0.16;
+                let fades = if app.cfg.desktop.song_side == SongSide::Right { [inner, 0.0, 0.0, bottom] } else { [0.0, inner, 0.0, bottom] };
+                self.immersive_cover(pen, shown, fades, p);
+            }
+            None => {
+                self.avoid.push(shown);
+                self.cover(pen, app, shown, ink, 1.0 - p);
+            }
+        }
+        let cover = anchor;
         let pin = (cover.x, cover.bottom());
-        let scale = (shown.w / cover.w).sqrt();
-        let shift = (shown.x - cover.x, shown.bottom() - cover.bottom());
+        let scale = (carried.w / cover.w).sqrt();
+        let shift = (carried.x - cover.x, carried.bottom() - cover.bottom());
         let text_in = self.track_in(track);
         let side_a = (1.0 - p / 0.4).clamp(0.0, 1.0);
         let mut y = cover.bottom() + 26.0 * s;
@@ -930,7 +957,31 @@ impl Ui {
             let to = (small.right() + 18.0 * s, small.y + 2.0 * s);
             let mark = pen.layer.mark();
             Self::stacked_text(pen, app, track, to, stack.right() - to.0, ink, (stacked_a, text_in));
-            pen.layer.slide(mark, (shown.right() - small.right(), shown.y - small.y));
+            pen.layer.slide(mark, (carried.right() - small.right(), carried.y - small.y));
+        }
+    }
+
+    fn immersive_cover(&mut self, pen: &mut Pen, r: Rect, fades: [f32; 4], p: f32) {
+        let s = pen.scale;
+        let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
+        let calm = 1.0 - p;
+        let radius = r.w.min(r.h) * 0.06 * p;
+        let fades = fades.map(|f| f * calm);
+        let look = (0.5 * calm, 0.03 * calm);
+        if p > 0.0 {
+            pen.panel(r, &Panel {
+                shadow: 34.0 * s,
+                shadow_alpha: 0.24 * p,
+                ..Panel::flat([0.0; 4], radius)
+            });
+        }
+        if k < 1.0
+            && let Some(slot) = self.art.previous
+        {
+            pen.immersive_picture(r, radius, 1.0 - k.powi(3), slot, fades, look);
+        }
+        if let Some(slot) = self.art.current {
+            pen.immersive_picture(r, radius, k, slot, fades, look);
         }
     }
 
@@ -1592,6 +1643,12 @@ impl Ui {
 fn stacked_cover(r: Rect, s: f32) -> Rect {
     let art = r.h.min(84.0 * s);
     Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art)
+}
+
+fn song_half(body: Rect, app: &App, height: f32) -> Rect {
+    let song_w = body.w * 0.4 * 1.14;
+    let x = if app.cfg.desktop.song_side == SongSide::Right { body.right() - song_w } else { body.x };
+    Rect::new(x, 0.0, song_w, height)
 }
 
 fn reflow_rect(area: Rect, goal: Rect, left: f32) -> Rect {

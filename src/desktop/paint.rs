@@ -217,6 +217,23 @@ impl Pen<'_> {
         });
     }
 
+    pub fn immersive_picture(&mut self, r: Rect, radius: f32, alpha: f32, slot: u32, fades: [f32; 4], (vignette, blur): (f32, f32)) {
+        let aspect = r.w / r.h.max(1.0);
+        let (cw, ch) = if aspect > 1.0 { (1.0, 1.0 / aspect) } else { (aspect, 1.0) };
+        let crop = [(1.0 - cw) / 2.0, (1.0 - ch) * 0.35, cw, ch];
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [radius, 0.0, 0.0, 0.0],
+            fill: [0.0; 4],
+            stroke: [0.0; 4],
+            shade: crop,
+            clip: self.clip,
+            extra: [1.0, alpha, slot.min(1) as f32 * 0.5, 5.0],
+            mat: fades,
+            edge: [self.edge[0], self.edge[1], vignette, blur],
+        });
+    }
+
     pub fn logo(&mut self, variant: Variant, r: Rect, alpha: f32) {
         if alpha <= 0.001 {
             return;
