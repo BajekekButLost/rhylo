@@ -43,6 +43,7 @@ pub struct Input<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct Output {
     pub animating: bool,
+    pub changed: bool,
     pub base: f64,
     pub total: f64,
     pub viewport: f64,
@@ -109,8 +110,8 @@ impl LyricsView {
     fn unchanged(&mut self, placed: Rect) -> bool {
         let Some(img) = self.image.as_ref() else { return false };
         let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (placed.x.to_bits() as u64) << 32 ^ placed.y.to_bits() as u64;
-        for chunk in img.pixels.chunks_exact(8) {
-            h = (h ^ u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8]))).wrapping_mul(0x0000_0100_0000_01b3);
+        for chunk in img.pixels.as_chunks::<8>().0 {
+            h = (h ^ u64::from_le_bytes(*chunk)).wrapping_mul(0x0000_0100_0000_01b3);
         }
         let same = self.last_hash == Some(h);
         self.last_hash = Some(h);
@@ -153,10 +154,14 @@ impl LyricsView {
             hover: input.hover,
         };
         let out = pixel.render(&frame_input, input.prepared_id, cells, cells, (cw, ch));
-        let canvas = &pixel.canvas;
+        let canvas = &mut pixel.canvas;
         let mut pixels = self.image.take().map(|i| i.pixels).unwrap_or_default();
-        pixels.clear();
-        pixels.extend_from_slice(&canvas.px);
+        if pixels.len() == canvas.px.len() {
+            std::mem::swap(&mut pixels, &mut canvas.px);
+        } else {
+            pixels.clear();
+            pixels.extend_from_slice(&canvas.px);
+        }
         self.image = Some(Image {
             width: canvas.w as u32,
             height: canvas.h as u32,
@@ -166,9 +171,15 @@ impl LyricsView {
         let placed = Rect::new(area.x.round(), area.y.round(), canvas.w as f32, canvas.h as f32);
         self.placed = Some((placed, input.reveal.clamp(0.0, 1.0)));
         let info = out.info;
-        let still = !input.playing && !fading && self.unchanged(placed);
+        let still = if input.playing || fading {
+            self.last_hash = None;
+            false
+        } else {
+            self.unchanged(placed)
+        };
         let mut result = Output {
             animating: (info.animating && !still) || fading,
+            changed: !still,
             base: info.base,
             total: info.total,
             viewport: info.viewport,

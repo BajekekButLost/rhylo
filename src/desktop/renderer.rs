@@ -215,6 +215,7 @@ pub struct Renderer {
     quad_buf: (wgpu::Buffer, usize),
     glyph_buf: (wgpu::Buffer, usize),
     atlas_generation: u64,
+    lyrics_stale: bool,
 }
 
 fn texture(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -392,6 +393,7 @@ impl Renderer {
             quad_buf: (instance_buffer("quads", 1 << 16), 1 << 16),
             glyph_buf: (instance_buffer("glyphs", 1 << 18), 1 << 18),
             atlas_generation: 0,
+            lyrics_stale: true,
         }
     }
 
@@ -532,6 +534,7 @@ impl Renderer {
             quad_plain,
             lyrics,
         });
+        self.lyrics_stale = true;
     }
 
     fn ensure_capacity(device: &wgpu::Device, buf: &mut (wgpu::Buffer, usize), bytes: usize, label: &str) {
@@ -581,9 +584,10 @@ impl Renderer {
             queue.write_buffer(&self.glyph_buf.0, 0, bytemuck::cast_slice(&glyphs));
         }
         let Some(t) = self.targets.as_ref() else { return };
-        if frame.lyrics_dirty
+        if (frame.lyrics_dirty || self.lyrics_stale)
             && let Some(img) = frame.lyrics.as_ref()
         {
+            self.lyrics_stale = false;
             let w = img.width.min(size.0.max(1));
             let h = img.height.min(size.1.max(1));
             if w > 0 && h > 0 && img.pixels.len() >= (img.width * img.height * 4) as usize {
