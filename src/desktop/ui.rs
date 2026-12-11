@@ -13,6 +13,7 @@ use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
 use crate::config::{ClickSeek, HoverHighlight, SongSide, ToastPosition, VisualStyle, WindowLayout};
+use crate::render::effects::bloom;
 use crate::player::{Repeat, Status};
 use crate::ui::draw::{Target, fmt_time, source_line};
 use crate::ui::keys::Action;
@@ -1513,12 +1514,17 @@ impl Ui {
         }
         let pressed = self.pressed.is_some();
         let tint = app.cfg.desktop.hover_highlight == HoverHighlight::Colored;
+        let flow = app.cfg.appearance.style == VisualStyle::Flow;
         let (fade_in, fade_out, curve) = if tint { (motion::TINT_IN, motion::TINT_OUT, motion::EASE) } else { (motion::POP_IN, motion::POP_OUT, motion::EASE_OUT) };
         let mut hover = std::mem::take(&mut self.lyric_hover);
         for (time, k, r) in &mut hover {
             let on = target.is_some_and(|(t, _)| t == *time);
             let key = motion::key("lyric-hover", time.to_bits() as usize);
-            *k = self.motion.toward(key, on, fade_in, fade_out, curve);
+            *k = if flow {
+                self.motion.spring(key, on, bloom::HIGHLIGHT_SPRING, bloom::RELEASE_SPRING)
+            } else {
+                self.motion.toward(key, on, fade_in, fade_out, curve)
+            };
             if let Some(found) = if on { target.map(|(_, r)| r) } else { self.locate_lyric(*time, *r) } {
                 *r = found;
             }
@@ -1537,6 +1543,25 @@ impl Ui {
         let words = app.cfg.scroll.click_seek == ClickSeek::Words;
         let pad = if words { ch * 0.3 } else { ch * 0.45 };
         let (px, py) = (pad + ch * 0.26, pad);
+        if flow {
+            let em = (app.cfg.desktop.text_size * s).max(8.0);
+            let margin = em * bloom::HIGHLIGHT_MARGIN as f32;
+            let radius = em * bloom::HIGHLIGHT_RADIUS as f32;
+            for (i, (_, k, r)) in self.lyric_hover.iter().enumerate() {
+                let (w, h) = (r.w + margin * 2.0, r.h + margin * 2.0);
+                let b = Rect::new(r.x + r.w / 2.0 - w / 2.0, r.y + r.h / 2.0 - h / 2.0, w, h);
+                let Some(q) = frame.scene.quads.get_mut(slot + i) else { continue };
+                *q = super::renderer::Quad {
+                    rect: [b.x, b.y, b.w, b.h],
+                    shape: [radius.min(b.h * 0.5), 0.0, 0.0, 0.0],
+                    fill: ink.t(bloom::HIGHLIGHT_FILL * k.max(0.0)),
+                    clip: area.clip(),
+                    edge,
+                    ..Default::default()
+                };
+            }
+            return;
+        }
         for (i, (time, k, r)) in self.lyric_hover.iter().enumerate() {
             let on = target.is_some_and(|(t, _)| t == *time);
             let grow = 0.94 + 0.06 * k;
