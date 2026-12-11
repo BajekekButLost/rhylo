@@ -1184,7 +1184,7 @@ impl PixelRenderer {
         let units = if style == VisualStyle::Flow && !merge_words { process::syllable_spans(group) } else { Vec::new() };
         let mut edges: HashMap<i32, f64> = HashMap::new();
         if style == VisualStyle::Flow && state == State::Active {
-            let fade = 0.882 * size as f64;
+            let fade = bloom::FEATHER * size as f64;
             for (row, ws) in edge_rows(part, group, if merge_words { &words } else { &units }) {
                 edges.insert(row, effects::bloom_row_edge(&ws, t, fade));
             }
@@ -1275,7 +1275,7 @@ impl PixelRenderer {
                         glow = (amount * 0.5) as f32 * active;
                     }
                     let edge = edges.get(&(g.baseline as i32)).copied();
-                    let fade_w = 0.882 * size as f64;
+                    let fade_w = bloom::FEATHER * size as f64;
                     let done = state == State::Sung;
                     let s_end = s.end;
                     let origin = scale_about(origin0, (gx0 + gw / 2.0, baseline), scale);

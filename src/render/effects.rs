@@ -49,10 +49,11 @@ pub mod bloom {
     pub const BG_LIT: f32 = 0.68;
     pub const SUNG_DELAY: f64 = 0.25;
     pub const SUNG_FADE: f64 = 0.35;
-    pub const ROW_RUSH: f64 = 0.5;
+    pub const ROW_RUSH: f64 = 0.25;
     pub const CLOCK_LAG: f64 = 0.0335;
     pub const FONT_PT: f64 = 48.0;
     pub const SYLLABLE_LIFT: f64 = 2.0 / FONT_PT;
+    pub const FEATHER: f64 = 40.0 / FONT_PT;
     pub const LIFT_SPRING: (f64, f64, f64) = (1.0, 14.0, 7.0);
 }
 
