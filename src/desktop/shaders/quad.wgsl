@@ -120,6 +120,52 @@ fn frosted(o: Out, half: vec2<f32>, n: vec2<f32>, d: f32) -> vec3<f32> {
     return c;
 }
 
+fn cover_at(slot: f32, uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(picture, samp, vec2<f32>(slot + clamp(uv.x, 0.001, 0.999) * 0.5, clamp(uv.y, 0.001, 0.999)), 0.0);
+}
+
+fn fade_in(width: f32, dist: f32) -> f32 {
+    if width <= 0.0 {
+        return 1.0;
+    }
+    let t = clamp(dist / width, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
+    let px = local * o.rect.zw;
+    let far = o.rect.zw - px;
+    let uv = o.shade.xy + local * o.shade.zw;
+    let blur = o.edge.w * (1.0 - fade_in(o.mat.w * 1.6, far.y));
+    var c = cover_at(o.extra.z, uv);
+    if blur > 0.0005 {
+        var acc = c;
+        for (var i = 0; i < 24; i = i + 1) {
+            let a = f32(i) * 2.39996;
+            let r = sqrt((f32(i) + 0.5) / 24.0) * blur;
+            acc = acc + cover_at(o.extra.z, uv + vec2<f32>(cos(a), sin(a)) * r);
+        }
+        c = acc / 25.0;
+    }
+    let mask = fade_in(o.mat.x, px.x) * fade_in(o.mat.y, far.x) * fade_in(o.mat.z, px.y) * fade_in(o.mat.w, far.y);
+    let reach = 0.3 * min(o.rect.z, o.rect.w);
+    var dark = 0.0;
+    if o.mat.x <= 0.0 {
+        dark = max(dark, 1.0 - fade_in(reach, px.x));
+    }
+    if o.mat.y <= 0.0 {
+        dark = max(dark, 1.0 - fade_in(reach, far.x));
+    }
+    if o.mat.z <= 0.0 {
+        dark = max(dark, 1.0 - fade_in(reach, px.y));
+    }
+    if o.mat.w <= 0.0 {
+        dark = max(dark, 1.0 - fade_in(reach, far.y));
+    }
+    let lit = 1.0 - o.edge.z * dark * dark;
+    return vec4<f32>(c.rgb * lit, 1.0) * mask;
+}
+
 @fragment
 fn fs(o: Out) -> @location(0) vec4<f32> {
     let half = o.rect.zw * 0.5;
@@ -131,12 +177,17 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let turn = vec2<f32>(cos(o.extra.z), sin(o.extra.z));
     let spun = vec2<f32>(turn.x * rel.x + turn.y * rel.y, -turn.y * rel.x + turn.x * rel.y);
     let arc = sd_arc(spun, vec2<f32>(sin(o.shade.x), cos(o.shade.x)), o.shape.x, o.shape.y);
-    let d = select(select(rounded(rel, half, radius), tri, o.extra.w > 0.5), arc, o.extra.w > 2.5);
+    let is_arc = o.extra.w > 2.5 && o.extra.w < 3.5;
+    let is_immersive = o.extra.w > 4.5;
+    let d = select(select(rounded(rel, half, radius), tri, o.extra.w > 0.5 && o.extra.w < 2.5), arc, is_arc);
     let n = rounded_normal(rel, half, radius);
     let local = clamp((o.screen - o.rect.xy) / max(o.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
     let pic = textureSample(picture, samp, vec2<f32>(o.extra.z + clamp(local.x, 0.001, 0.999) * 0.5, local.y));
     let lyr = textureSample(lyrics, samp, (o.screen - o.rect.xy) / vec2<f32>(textureDimensions(lyrics)));
-    let source = select(pic, lyr, o.extra.x > 1.5);
+    var source = select(pic, lyr, o.extra.x > 1.5);
+    if is_immersive {
+        source = immersive(o, local);
+    }
     let inside = clamp(0.5 - d, 0.0, 1.0);
     let glass = clamp(o.shape.w, 0.0, 1.0);
     let depth = max(-d, 0.0);
@@ -160,7 +211,7 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let ds = rounded(o.screen - center - vec2<f32>(0.0, o.shade.z), half, radius) - o.shade.y;
     let ambient = pow(1.0 - smoothstep(-soft * 0.35, soft, ds), 2.0);
     let dc = rounded(o.screen - center - vec2<f32>(0.0, o.shade.z * 0.3), half, radius);
-    let grounded = select(1.0 - clamp(o.shade.x, 0.0, 1.0), 1.0, o.extra.w > 2.5);
+    let grounded = select(1.0 - clamp(o.shade.x, 0.0, 1.0), 1.0, is_arc);
     let contact = (1.0 - smoothstep(-1.0, max(soft * 0.16, 1.5), dc)) * grounded;
     let shadow_alpha = o.shade.w * clamp(ambient * 0.8 + contact * 0.45, 0.0, 1.0) * (1.0 - inside) * step(0.001, o.shape.z);
     let shadow = vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
