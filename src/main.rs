@@ -13,6 +13,7 @@ mod now_playing;
 mod overrides;
 mod player;
 mod providers;
+mod release_notes;
 mod render;
 mod setting_keys;
 mod state;
