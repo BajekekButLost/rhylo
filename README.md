@@ -12,7 +12,7 @@ Synced lyrics for whatever is playing. Rhylo follows your MPRIS player, finds wo
 
 Rhylo used to be called Lyrminal. On its first start it brings over your Lyrminal settings, sync choices, offsets and library.
 
-The GIFs below show `rhylo tui`, the terminal mode:
+The GIFs below show the desktop app in fullscreen, with the Rise style on the left and Flow on the right:
 
 <table>
   <tr>
