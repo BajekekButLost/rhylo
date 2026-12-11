@@ -58,6 +58,29 @@ struct PostUniform {
     texel: [f32; 2],
     spread: f32,
     dim: f32,
+    clip: [f32; 4],
+    shape: [f32; 4],
+    fade: [f32; 4],
+}
+
+impl PostUniform {
+    fn plain(texel: [f32; 2], spread: f32, dim: f32) -> Self {
+        Self {
+            texel,
+            spread,
+            dim,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PostMask {
+    pub clip: [f32; 4],
+    pub radius: f32,
+    pub opacity: f32,
+    pub fade: [bool; 4],
+    pub feather: f32,
 }
 
 #[derive(Default)]
@@ -170,6 +193,7 @@ pub struct Frame {
     pub blur: f32,
     pub dim: f32,
     pub scenery: SceneryUniform,
+    pub mask: Option<PostMask>,
 }
 
 struct Pipelines {
@@ -485,35 +509,18 @@ impl Renderer {
             lh = lh.div_ceil(2).max(1);
             levels.push((gpu::target(device, &format!("blur-{i}"), lw, lh, SCENE_FORMAT), (lw, lh)));
         }
-        let scenery_copy = self
-            .post_group(device, &scenery, PostUniform {
-                texel: [1.0 / w as f32, 1.0 / h as f32],
-                spread: 0.0,
-                dim: 1.0,
-            })
-            .1;
-        let scene_copy = self.post_group(device, &scene, PostUniform {
-            texel: [1.0 / w as f32, 1.0 / h as f32],
-            spread: 0.0,
-            dim: 1.0,
-        });
+        let texel = [1.0 / w as f32, 1.0 / h as f32];
+        let scenery_copy = self.post_group(device, &scenery, PostUniform::plain(texel, 0.0, 1.0)).1;
+        let scene_copy = self.post_group(device, &scene, PostUniform::plain(texel, 0.0, 1.0));
         let mut down = Vec::new();
         for i in 0..LEVELS {
             let (src, (sw, sh)) = if i == 0 { (&scene, (w, h)) } else { (&levels[i - 1].0, levels[i - 1].1) };
-            down.push(self.post_group(device, src, PostUniform {
-                texel: [1.0 / sw as f32, 1.0 / sh as f32],
-                spread: 1.0,
-                dim: 1.0,
-            }));
+            down.push(self.post_group(device, src, PostUniform::plain([1.0 / sw as f32, 1.0 / sh as f32], 1.0, 1.0)));
         }
         let mut up = Vec::new();
         for i in (1..LEVELS).rev() {
             let (src, (sw, sh)) = (&levels[i].0, levels[i].1);
-            up.push(self.post_group(device, src, PostUniform {
-                texel: [1.0 / sw as f32, 1.0 / sh as f32],
-                spread: 1.0,
-                dim: 1.0,
-            }));
+            up.push(self.post_group(device, src, PostUniform::plain([1.0 / sw as f32, 1.0 / sh as f32], 1.0, 1.0)));
         }
         let lyrics = texture(device, "lyrics", w, h, wgpu::TextureFormat::Rgba8Unorm);
         let lyrics_view = lyrics.create_view(&Default::default());
@@ -615,11 +622,7 @@ impl Renderer {
         queue.write_buffer(
             &t.scene_copy.0,
             0,
-            bytemuck::bytes_of(&PostUniform {
-                texel: [1.0 / size.0 as f32, 1.0 / size.1 as f32],
-                spread: 0.0,
-                dim: frame.dim,
-            }),
+            bytemuck::bytes_of(&post_final([1.0 / size.0 as f32, 1.0 / size.1 as f32], frame.dim, frame.mask)),
         );
         let spread = 0.5 + frame.blur.clamp(0.0, 1.0) * 2.5;
         for (buf, _) in t.down.iter().chain(t.up.iter()) {
@@ -692,6 +695,18 @@ impl Renderer {
             }
         }
     }
+}
+
+fn post_final(texel: [f32; 2], dim: f32, mask: Option<PostMask>) -> PostUniform {
+    let mut u = PostUniform::plain(texel, 0.0, dim);
+    if let Some(m) = mask {
+        let [x0, y0, x1, y1] = m.clip;
+        let r = m.radius.clamp(0.0, ((x1 - x0).min(y1 - y0) * 0.5).max(0.0));
+        u.clip = m.clip;
+        u.shape = [r, m.opacity.clamp(0.0, 1.0), m.feather.max(0.0), 1.0];
+        u.fade = m.fade.map(|on| if on { 1.0 } else { 0.0 });
+    }
+    u
 }
 
 fn begin<'a>(encoder: &'a mut wgpu::CommandEncoder, view: &'a wgpu::TextureView, label: &str) -> wgpu::RenderPass<'a> {

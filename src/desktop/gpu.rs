@@ -17,9 +17,16 @@ pub struct Gpu {
 
 impl Gpu {
     pub fn new(window: Arc<Window>, display: OwnedDisplayHandle) -> Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display)));
         let size = window.inner_size();
-        let surface = instance.create_surface(window).context("creating the window surface")?;
+        Self::for_target(window, display, (size.width, size.height))
+    }
+
+    pub fn for_target<D>(target: impl Into<wgpu::SurfaceTarget<'static>>, display: D, size: (u32, u32)) -> Result<Self>
+    where
+        D: wgpu::wgt::WgpuHasDisplayHandle,
+    {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display)));
+        let surface = instance.create_surface(target).context("creating the window surface")?;
         let adapter = match display_adapter(&instance, &surface) {
             Some(a) => a,
             None => futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -53,7 +60,7 @@ impl Gpu {
             caps.present_modes[0]
         };
         let mut config = surface
-            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .get_default_config(&adapter, size.0.max(1), size.1.max(1))
             .context("the window surface cannot be configured")?;
         config.format = format;
         config.alpha_mode = alpha;
