@@ -1,0 +1,473 @@
+use crate::anim::Rgb;
+use crate::render::TextAlign;
+use crate::setting_keys::parse_bool;
+
+pub const NAMES: &[&str] = &[
+    "name",
+    "output",
+    "layer",
+    "anchor",
+    "margin",
+    "size",
+    "lines",
+    "focus",
+    "align",
+    "padding",
+    "font",
+    "font-weight",
+    "font-size",
+    "line-height",
+    "letter-spacing",
+    "italic",
+    "color",
+    "highlight-color",
+    "inactive-opacity",
+    "shadow",
+    "outline",
+    "background",
+    "background-color",
+    "opacity",
+    "hide-when-idle",
+    "idle-text",
+    "clip",
+    "clip-radius",
+    "fade-edges",
+    "fade-size",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    Background,
+    Bottom,
+    Top,
+    Overlay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Edges {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ink {
+    Theme,
+    Album,
+    Fixed(Rgb),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fill {
+    None,
+    Solid,
+    Scenery,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    pub name: String,
+    pub output: Option<String>,
+    pub layer: Layer,
+    pub anchor: Edges,
+    pub margin: [i32; 4],
+    pub size: (u32, u32),
+    pub lines: u16,
+    pub focus: f32,
+    pub align: Option<TextAlign>,
+    pub padding: f32,
+    pub font: Option<String>,
+    pub font_weight: Option<u16>,
+    pub font_size: Option<f32>,
+    pub line_height: Option<f32>,
+    pub letter_spacing: f32,
+    pub italic: bool,
+    pub color: Ink,
+    pub highlight: Option<Ink>,
+    pub inactive_opacity: f32,
+    pub shadow: f32,
+    pub outline: f32,
+    pub background: Fill,
+    pub background_color: [f32; 4],
+    pub opacity: f32,
+    pub hide_when_idle: bool,
+    pub idle_text: Option<String>,
+    pub clip: Option<[f32; 4]>,
+    pub clip_radius: f32,
+    pub fade_edges: [bool; 4],
+    pub fade_size: f32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            name: "default".into(),
+            output: None,
+            layer: Layer::Top,
+            anchor: Edges { bottom: true, ..Edges::default() },
+            margin: [0, 0, 48, 0],
+            size: (900, 200),
+            lines: 0,
+            focus: 0.5,
+            align: None,
+            padding: 16.0,
+            font: None,
+            font_weight: None,
+            font_size: None,
+            line_height: None,
+            letter_spacing: 0.0,
+            italic: false,
+            color: Ink::Theme,
+            highlight: None,
+            inactive_opacity: 1.0,
+            shadow: 0.0,
+            outline: 0.0,
+            background: Fill::None,
+            background_color: [15.0 / 255.0, 15.0 / 255.0, 20.0 / 255.0, 184.0 / 255.0],
+            opacity: 1.0,
+            hide_when_idle: false,
+            idle_text: None,
+            clip: None,
+            clip_radius: 0.0,
+            fade_edges: [false; 4],
+            fade_size: 24.0,
+        }
+    }
+}
+
+fn number(flag: &str, value: &str, lo: f32, hi: f32, what: &str) -> Result<f32, String> {
+    match value.trim().parse::<f32>() {
+        Ok(v) if v.is_finite() && (lo..=hi).contains(&v) => Ok(v),
+        _ => Err(format!("--{flag} needs {what} from {} to {}, not “{value}”", trim(lo), trim(hi))),
+    }
+}
+
+fn trim(v: f32) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn switch(flag: &str, value: &str) -> Result<bool, String> {
+    parse_bool(value).ok_or_else(|| format!("--{flag} needs on or off, not “{value}”"))
+}
+
+fn one_of<'a>(flag: &str, value: &str, options: &[&'a str]) -> Result<&'a str, String> {
+    let want = value.trim().to_lowercase();
+    options
+        .iter()
+        .find(|o| **o == want)
+        .copied()
+        .ok_or_else(|| format!("--{flag} needs one of {}, not “{value}”", options.join(", ")))
+}
+
+pub fn color(flag: &str, value: &str) -> Result<[f32; 4], String> {
+    let bad = || format!("--{flag} needs a colour like #rgb, #rrggbb or #rrggbbaa, not “{value}”");
+    let hex = value.trim().strip_prefix('#').ok_or_else(bad)?;
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(bad());
+    }
+    let digits: Vec<u8> = hex.chars().map(|c| c.to_digit(16).unwrap_or(0) as u8).collect();
+    let bytes: Vec<u8> = match digits.len() {
+        3 | 4 => digits.iter().map(|d| d * 17).collect(),
+        6 | 8 => digits.chunks(2).map(|p| p[0] * 16 + p[1]).collect(),
+        _ => return Err(bad()),
+    };
+    let a = bytes.get(3).copied().unwrap_or(255);
+    Ok([bytes[0] as f32 / 255.0, bytes[1] as f32 / 255.0, bytes[2] as f32 / 255.0, a as f32 / 255.0])
+}
+
+fn ink(flag: &str, value: &str) -> Result<Ink, String> {
+    match value.trim().to_lowercase().as_str() {
+        "theme" => Ok(Ink::Theme),
+        "album" => Ok(Ink::Album),
+        _ if value.trim().starts_with('#') => {
+            let c = color(flag, value)?;
+            Ok(Ink::Fixed(Rgb::new(c[0], c[1], c[2])))
+        }
+        _ => Err(format!("--{flag} needs album, theme or a colour like #ffd479, not “{value}”")),
+    }
+}
+
+fn edges(flag: &str, value: &str) -> Result<Edges, String> {
+    let mut e = Edges::default();
+    let v = value.trim().to_lowercase();
+    if v == "none" || v == "center" {
+        return Ok(e);
+    }
+    for part in v.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        match part {
+            "top" => e.top = true,
+            "bottom" => e.bottom = true,
+            "left" => e.left = true,
+            "right" => e.right = true,
+            "all" => e = Edges { top: true, bottom: true, left: true, right: true },
+            _ => return Err(format!("--{flag} needs edges from top, bottom, left, right (comma separated), all or none, not “{value}”")),
+        }
+    }
+    Ok(e)
+}
+
+fn numbers(flag: &str, value: &str, what: &str) -> Result<Vec<f32>, String> {
+    let bad = || format!("--{flag} needs {what}, not “{value}”");
+    value
+        .split(',')
+        .map(|p| p.trim().parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(bad))
+        .collect()
+}
+
+pub fn canonical(name: &str) -> Option<&'static str> {
+    let want = name.trim().trim_start_matches("--").to_lowercase().replace('_', "-");
+    NAMES.iter().find(|n| **n == want).copied()
+}
+
+fn edge_list(e: [bool; 4]) -> String {
+    let names = ["top", "bottom", "left", "right"];
+    let on: Vec<&str> = names.iter().zip(e).filter(|(_, on)| *on).map(|(n, _)| *n).collect();
+    if on.is_empty() { "none".into() } else { on.join(",") }
+}
+
+fn hex(c: Rgb) -> String {
+    let [r, g, b] = c.to_u8();
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+fn ink_name(i: Ink) -> String {
+    match i {
+        Ink::Theme => "theme".into(),
+        Ink::Album => "album".into(),
+        Ink::Fixed(c) => hex(c),
+    }
+}
+
+impl Options {
+    pub fn placement_error(&self) -> Option<String> {
+        let a = self.anchor;
+        if self.size.0 == 0 && !(a.left && a.right) {
+            return Some("a width of 0 stretches the widget, so it needs --anchor with both left and right".into());
+        }
+        if self.size.1 == 0 && !(a.top && a.bottom) {
+            return Some("a height of 0 stretches the widget, so it needs --anchor with both top and bottom".into());
+        }
+        None
+    }
+
+    pub fn placement(&self) -> (&Option<String>, Layer, Edges, [i32; 4], (u32, u32)) {
+        (&self.output, self.layer, self.anchor, self.margin, self.size)
+    }
+
+    pub fn show(&self, name: &str) -> String {
+        let auto = |v: Option<String>| v.unwrap_or_else(|| "auto".into());
+        let trim = |v: f32| v.to_string();
+        match name {
+            "name" => self.name.clone(),
+            "output" => self.output.clone().unwrap_or_else(|| "any".into()),
+            "layer" => match self.layer {
+                Layer::Background => "background",
+                Layer::Bottom => "bottom",
+                Layer::Top => "top",
+                Layer::Overlay => "overlay",
+            }
+            .into(),
+            "anchor" => edge_list([self.anchor.top, self.anchor.bottom, self.anchor.left, self.anchor.right]),
+            "margin" => self.margin.map(|m| m.to_string()).join(","),
+            "size" => format!("{}x{}", self.size.0, self.size.1),
+            "lines" => self.lines.to_string(),
+            "focus" => trim(self.focus),
+            "align" => match self.align {
+                Some(TextAlign::Left) => "left",
+                Some(TextAlign::Center) => "center",
+                Some(TextAlign::Right) => "right",
+                None => "auto",
+            }
+            .into(),
+            "padding" => trim(self.padding),
+            "font" => auto(self.font.clone()),
+            "font-weight" => auto(self.font_weight.map(|w| w.to_string())),
+            "font-size" => auto(self.font_size.map(trim)),
+            "line-height" => auto(self.line_height.map(trim)),
+            "letter-spacing" => trim(self.letter_spacing),
+            "italic" => if self.italic { "on" } else { "off" }.into(),
+            "color" => ink_name(self.color),
+            "highlight-color" => auto(self.highlight.map(ink_name)),
+            "inactive-opacity" => trim(self.inactive_opacity),
+            "shadow" => trim(self.shadow),
+            "outline" => trim(self.outline),
+            "background" => match self.background {
+                Fill::None => "none",
+                Fill::Solid => "solid",
+                Fill::Scenery => "scenery",
+            }
+            .into(),
+            "background-color" => {
+                let c = self.background_color;
+                format!("{}{:02x}", hex(Rgb::new(c[0], c[1], c[2])), (c[3] * 255.0).round() as u8)
+            }
+            "opacity" => trim(self.opacity),
+            "hide-when-idle" => if self.hide_when_idle { "on" } else { "off" }.into(),
+            "idle-text" => self.idle_text.clone().unwrap_or_default(),
+            "clip" => self.clip.map(|c| c.map(trim).join(",")).unwrap_or_else(|| "none".into()),
+            "clip-radius" => trim(self.clip_radius),
+            "fade-edges" => edge_list(self.fade_edges),
+            "fade-size" => trim(self.fade_size),
+            _ => String::new(),
+        }
+    }
+
+    pub fn describe(&self) -> serde_json::Value {
+        NAMES.iter().map(|n| (n.to_string(), serde_json::Value::String(self.show(n)))).collect::<serde_json::Map<_, _>>().into()
+    }
+
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let Some(flag) = canonical(name) else {
+            return Err(format!("unknown widget option “{name}”"));
+        };
+        let v = value.trim();
+        match flag {
+            "name" => {
+                if v.is_empty() || v.len() > 64 || !v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) || v.starts_with('.') {
+                    return Err(format!("--name needs letters, digits, dots, dashes or underscores (up to 64), not “{value}”"));
+                }
+                self.name = v.to_string();
+            }
+            "output" => self.output = (!v.is_empty() && v != "any").then(|| v.to_string()),
+            "layer" => {
+                self.layer = match one_of(flag, v, &["background", "bottom", "top", "overlay"])? {
+                    "background" => Layer::Background,
+                    "bottom" => Layer::Bottom,
+                    "top" => Layer::Top,
+                    _ => Layer::Overlay,
+                }
+            }
+            "anchor" => self.anchor = edges(flag, v)?,
+            "margin" => {
+                let n = numbers(flag, v, "1, 2 or 4 whole numbers of pixels: ALL, VERTICAL,HORIZONTAL or TOP,RIGHT,BOTTOM,LEFT")?;
+                let m: Vec<i32> = n.iter().map(|x| x.round().clamp(-10000.0, 10000.0) as i32).collect();
+                self.margin = match m.as_slice() {
+                    [a] => [*a; 4],
+                    [v, h] => [*v, *h, *v, *h],
+                    [t, r, b, l] => [*t, *r, *b, *l],
+                    _ => return Err(format!("--margin needs 1, 2 or 4 numbers of pixels: ALL, VERTICAL,HORIZONTAL or TOP,RIGHT,BOTTOM,LEFT, not “{value}”")),
+                };
+            }
+            "size" => {
+                let bad = || format!("--size needs WIDTHxHEIGHT in pixels from 0 to 16384, e.g. 900x200 (0 stretches between opposite anchors), not “{value}”");
+                let (w, h) = v.to_lowercase().split_once('x').map(|(a, b)| (a.trim().to_string(), b.trim().to_string())).ok_or_else(bad)?;
+                let (w, h) = (w.parse::<u32>().map_err(|_| bad())?, h.parse::<u32>().map_err(|_| bad())?);
+                if w > 16384 || h > 16384 {
+                    return Err(bad());
+                }
+                self.size = (w, h);
+            }
+            "lines" => self.lines = number(flag, v, 0.0, 50.0, "a whole number of lines")?.round() as u16,
+            "focus" => self.focus = number(flag, v, 0.0, 1.0, "a position")?,
+            "align" => {
+                self.align = match one_of(flag, v, &["left", "center", "right", "auto"])? {
+                    "left" => Some(TextAlign::Left),
+                    "center" => Some(TextAlign::Center),
+                    "right" => Some(TextAlign::Right),
+                    _ => None,
+                }
+            }
+            "padding" => self.padding = number(flag, v, 0.0, 2000.0, "a number of pixels")?,
+            "font" => self.font = (!v.is_empty() && v != "auto").then(|| v.to_string()),
+            "font-weight" => {
+                self.font_weight = match v.to_lowercase().as_str() {
+                    "auto" => None,
+                    "thin" => Some(100),
+                    "light" => Some(300),
+                    "regular" | "normal" => Some(400),
+                    "medium" => Some(500),
+                    "semibold" => Some(600),
+                    "bold" => Some(700),
+                    "extrabold" => Some(800),
+                    "black" => Some(900),
+                    _ => Some(number(flag, v, 100.0, 900.0, "a weight (or thin, light, regular, medium, semibold, bold, extrabold, black)")?.round() as u16),
+                }
+            }
+            "font-size" => self.font_size = if v == "auto" { None } else { Some(number(flag, v, 6.0, 400.0, "a size in pixels")?) },
+            "line-height" => self.line_height = if v == "auto" { None } else { Some(number(flag, v, 0.6, 4.0, "a multiple of the font size")?) },
+            "letter-spacing" => self.letter_spacing = number(flag, v, -0.2, 1.0, "a spacing in em")?,
+            "italic" => self.italic = switch(flag, v)?,
+            "color" => self.color = ink(flag, v)?,
+            "highlight-color" => self.highlight = if v == "auto" { None } else { Some(ink(flag, v)?) },
+            "inactive-opacity" => self.inactive_opacity = number(flag, v, 0.0, 1.0, "an opacity")?,
+            "shadow" => self.shadow = number(flag, v, 0.0, 1.0, "a strength")?,
+            "outline" => self.outline = number(flag, v, 0.0, 6.0, "a width in pixels")?,
+            "background" => {
+                self.background = match one_of(flag, v, &["none", "solid", "scenery"])? {
+                    "none" => Fill::None,
+                    "solid" => Fill::Solid,
+                    _ => Fill::Scenery,
+                }
+            }
+            "background-color" => self.background_color = color(flag, v)?,
+            "opacity" => self.opacity = number(flag, v, 0.0, 1.0, "an opacity")?,
+            "hide-when-idle" => self.hide_when_idle = switch(flag, v)?,
+            "idle-text" => self.idle_text = (!v.is_empty()).then(|| value.to_string()),
+            "clip" => {
+                if v == "none" {
+                    self.clip = None;
+                    return Ok(());
+                }
+                let n = numbers(flag, v, "X,Y,WIDTH,HEIGHT in pixels, or none")?;
+                match n.as_slice() {
+                    [x, y, w, h] if *w >= 0.0 && *h >= 0.0 => self.clip = Some([*x, *y, *w, *h]),
+                    _ => return Err(format!("--clip needs X,Y,WIDTH,HEIGHT in pixels (width and height not negative), or none, not “{value}”")),
+                }
+            }
+            "clip-radius" => self.clip_radius = number(flag, v, 0.0, 4096.0, "a radius in pixels")?,
+            "fade-edges" => {
+                let e = edges(flag, v)?;
+                self.fade_edges = [e.top, e.bottom, e.left, e.right];
+            }
+            "fade-size" => self.fade_size = number(flag, v, 0.0, 2000.0, "a number of pixels")?,
+            _ => return Err(format!("unknown widget option “{name}”")),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_parse_and_reject_like_the_flags() {
+        let mut o = Options::default();
+        o.set("--font-size", "28").unwrap();
+        o.set("margin", "4,8").unwrap();
+        o.set("anchor", "top,left,right").unwrap();
+        o.set("color", "#fa0").unwrap();
+        o.set("fade-edges", "top,bottom").unwrap();
+        o.set("size", "0x120").unwrap();
+        assert_eq!(o.font_size, Some(28.0));
+        assert_eq!(o.margin, [4, 8, 4, 8]);
+        assert!(o.anchor.top && o.anchor.left && o.anchor.right && !o.anchor.bottom);
+        assert_eq!(o.color, Ink::Fixed(Rgb::new(1.0, 2.0 / 3.0, 0.0)));
+        assert_eq!(o.fade_edges, [true, true, false, false]);
+        assert_eq!(o.size, (0, 120));
+        assert!(o.set("font-size", "2").unwrap_err().contains("from 6 to 400"));
+        assert!(o.set("layer", "middle").is_err());
+        assert!(o.set("name", "../x").is_err());
+        assert!(o.set("clip", "1,2,3").is_err());
+        assert!(o.set("nope", "1").is_err());
+        assert_eq!(color("c", "#00000080").unwrap()[3], 128.0 / 255.0);
+        assert!(o.placement_error().is_none());
+        o.set("anchor", "top").unwrap();
+        assert!(o.placement_error().is_some());
+    }
+
+    #[test]
+    fn shown_values_read_back_the_same() {
+        let mut o = Options::default();
+        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on")] {
+            o.set(k, v).unwrap();
+        }
+        let mut again = Options::default();
+        for n in NAMES {
+            again.set(n, &o.show(n)).unwrap();
+        }
+        assert_eq!(again, o);
+    }
+}

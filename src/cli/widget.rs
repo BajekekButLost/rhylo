@@ -1,0 +1,204 @@
+use clap::Args;
+
+use super::{LaunchArgs, non_empty};
+
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Settings for this widget (never saved)")]
+pub struct Session {
+    #[arg(
+        long = "set",
+        value_name = "KEY=VALUE",
+        allow_hyphen_values = true,
+        help = "Change a setting just for this widget, e.g. --set appearance.style=flow (see rhylo settings list); repeat it for more"
+    )]
+    pub set: Vec<String>,
+    #[arg(long, value_name = "rise|flow", help = "Use this animation style")]
+    pub style: Option<String>,
+    #[arg(long, value_name = "rhylo|spicy-lyrics", help = "Use this look preset")]
+    pub preset: Option<String>,
+    #[arg(long, value_name = "NAME", value_parser = non_empty, help = "Only follow this player: a process name, MPRIS bus name or player identity")]
+    pub player: Option<String>,
+    #[arg(long, value_name = "MS", allow_negative_numbers = true, help = "Use this global sync offset in milliseconds; positive shows lines earlier")]
+    pub offset: Option<i64>,
+}
+
+impl Session {
+    pub fn launch(&mut self) -> LaunchArgs {
+        LaunchArgs {
+            set: std::mem::take(&mut self.set),
+            style: self.style.take(),
+            preset: self.preset.take(),
+            player: self.player.take(),
+            offset: self.offset.take(),
+            ..LaunchArgs::default()
+        }
+    }
+}
+
+#[derive(Args, Debug, Default)]
+pub struct WidgetArgs {
+    #[command(flatten)]
+    pub session: Session,
+    #[command(flatten)]
+    pub placement: Placement,
+    #[command(flatten)]
+    pub layout: Layout,
+    #[command(flatten)]
+    pub font: Font,
+    #[command(flatten)]
+    pub color: Colour,
+    #[command(flatten)]
+    pub background: Backdrop,
+    #[command(flatten)]
+    pub idle: Idle,
+    #[command(flatten)]
+    pub clip: Clip,
+}
+
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Placement")]
+pub struct Placement {
+    #[arg(long, value_name = "NAME", help = "Name this widget so several can run at once; it picks the socket ($XDG_RUNTIME_DIR/rhylo/widget-NAME.sock) and the layer namespace (rhylo-widget-NAME) [default: default]")]
+    pub name: Option<String>,
+    #[arg(long, value_name = "OUTPUT", help = "Show the widget on this monitor, e.g. DP-1; it waits for the monitor and comes back when it is plugged in again [default: the compositor picks]")]
+    pub output: Option<String>,
+    #[arg(long, value_name = "background|bottom|top|overlay", help = "Layer-shell layer to sit on: background and bottom stay under windows, top and overlay above them [default: top]")]
+    pub layer: Option<String>,
+    #[arg(long, value_name = "EDGES", help = "Screen edges to stick to, comma separated from top, bottom, left, right, or all or none for the middle [default: bottom]")]
+    pub anchor: Option<String>,
+    #[arg(long, value_name = "PX", allow_negative_numbers = true, help = "Gap to the anchored edges in pixels: ALL, VERTICAL,HORIZONTAL or TOP,RIGHT,BOTTOM,LEFT [default: 0,0,48,0]")]
+    pub margin: Option<String>,
+    #[arg(long, value_name = "WxH", help = "Size of the widget's canvas in pixels; 0 stretches between two opposite anchors. Lyrics are drawn and clipped inside it, it never moves [default: 900x200]")]
+    pub size: Option<String>,
+}
+
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Layout")]
+pub struct Layout {
+    #[arg(long, value_name = "N", help = "Show at most this many lines around the current one; 1 makes a single-line karaoke strip, 0 fills the widget [default: 0]")]
+    pub lines: Option<String>,
+    #[arg(long, value_name = "0..1", help = "Where the current line sits, from 0 (top) to 1 (bottom) [default: 0.5]")]
+    pub focus: Option<String>,
+    #[arg(long, value_name = "left|center|right", help = "Line up the lyrics on this side [default: the app's alignment]")]
+    pub align: Option<String>,
+    #[arg(long, value_name = "PX", help = "Space between the widget's edges and the lyrics in pixels [default: 16]")]
+    pub padding: Option<String>,
+}
+
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Font")]
+pub struct Font {
+    #[arg(long, value_name = "FAMILY", help = "Font family for the lyrics [default: the app's lyrics font]")]
+    pub font: Option<String>,
+    #[arg(long, value_name = "WEIGHT", help = "Font weight, 100 to 900 or thin, light, regular, medium, semibold, bold, extrabold, black [default: the app's]")]
+    pub font_weight: Option<String>,
+    #[arg(long, value_name = "PX", help = "Font size in pixels, 6 to 400; unlike the app's text size it does not follow the window [default: the app's text size]")]
+    pub font_size: Option<String>,
+    #[arg(long, value_name = "MULTIPLE", help = "Line height as a multiple of the font size, 0.6 to 4 [default: the style's own]")]
+    pub line_height: Option<String>,
+    #[arg(long, value_name = "EM", allow_negative_numbers = true, help = "Extra space between letters in em, -0.2 to 1 [default: 0]")]
+    pub letter_spacing: Option<String>,
+    #[arg(long, help = "Slant the lyrics")]
+    pub italic: bool,
+}
+
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Colour")]
+pub struct Colour {
+    #[arg(long, value_name = "album|theme|#HEX", help = "Lyrics colour: album takes it from the cover, theme is the app's text colour, or give #rgb, #rrggbb [default: theme]")]
+    pub color: Option<String>,
+    #[arg(long, value_name = "album|theme|#HEX", help = "Colour of the words being sung [default: the lyrics colour]")]
+    pub highlight_color: Option<String>,
+    #[arg(long, value_name = "0..1", help = "Multiply the opacity of everything that isn't being sung [default: 1]")]
+    pub inactive_opacity: Option<String>,
+    #[arg(long, value_name = "0..1", help = "Soft dark shadow under the text so it stays readable over busy wallpapers, 0 for none [default: 0]")]
+    pub shadow: Option<String>,
+    #[arg(long, value_name = "PX", help = "Dark outline this many pixels wide around the text, 0 to 6, 0 for none [default: 0]")]
+    pub outline: Option<String>,
+}
+
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Background")]
+pub struct Backdrop {
+    #[arg(long, value_name = "none|solid|scenery", help = "What is drawn behind the lyrics: nothing, a solid colour or the app's album-coloured scenery [default: none]")]
+    pub background: Option<String>,
+    #[arg(long, value_name = "#HEX", help = "Colour of the solid background, #rgb, #rrggbb or #rrggbbaa [default: #0f0f14b8]")]
+    pub background_color: Option<String>,
+    #[arg(long, value_name = "0..1", help = "Opacity of the background, the lyrics stay fully visible [default: 1]")]
+    pub opacity: Option<String>,
+}
+
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Idle")]
+pub struct Idle {
+    #[arg(long, help = "Fade the widget out while playback is paused or there are no lyrics")]
+    pub hide_when_idle: bool,
+    #[arg(long, value_name = "TEXT", help = "Show this text when there are no lyrics, e.g. ♪ [default: nothing]")]
+    pub idle_text: Option<String>,
+}
+
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Clip")]
+pub struct Clip {
+    #[arg(long, value_name = "X,Y,W,H", allow_negative_numbers = true, help = "Only draw inside this rectangle of the canvas, in pixels; the socket's geometry command changes it live [default: the whole canvas]")]
+    pub clip: Option<String>,
+    #[arg(long, value_name = "PX", help = "Round the clip rectangle's corners by this radius in pixels [default: 0]")]
+    pub clip_radius: Option<String>,
+    #[arg(long, value_name = "EDGES", help = "Feather these edges of the clip so lines fade out as they scroll away, comma separated from top, bottom, left, right, or all or none [default: none]")]
+    pub fade_edges: Option<String>,
+    #[arg(long, value_name = "PX", help = "How far the feathered edges reach in pixels [default: 24]")]
+    pub fade_size: Option<String>,
+}
+
+impl WidgetArgs {
+    pub fn options(&self) -> Result<crate::widget::Options, String> {
+        let mut out = crate::widget::Options::default();
+        for (name, value) in self.pairs() {
+            out.set(name, &value)?;
+        }
+        match out.placement_error() {
+            Some(e) => Err(e),
+            None => Ok(out),
+        }
+    }
+
+    fn pairs(&self) -> Vec<(&'static str, String)> {
+        let (p, l, f, c, b, i, k) = (&self.placement, &self.layout, &self.font, &self.color, &self.background, &self.idle, &self.clip);
+        let on = |flag: bool| flag.then(|| "on".to_string());
+        [
+            ("name", p.name.clone()),
+            ("output", p.output.clone()),
+            ("layer", p.layer.clone()),
+            ("anchor", p.anchor.clone()),
+            ("margin", p.margin.clone()),
+            ("size", p.size.clone()),
+            ("lines", l.lines.clone()),
+            ("focus", l.focus.clone()),
+            ("align", l.align.clone()),
+            ("padding", l.padding.clone()),
+            ("font", f.font.clone()),
+            ("font-weight", f.font_weight.clone()),
+            ("font-size", f.font_size.clone()),
+            ("line-height", f.line_height.clone()),
+            ("letter-spacing", f.letter_spacing.clone()),
+            ("italic", on(f.italic)),
+            ("color", c.color.clone()),
+            ("highlight-color", c.highlight_color.clone()),
+            ("inactive-opacity", c.inactive_opacity.clone()),
+            ("shadow", c.shadow.clone()),
+            ("outline", c.outline.clone()),
+            ("background", b.background.clone()),
+            ("background-color", b.background_color.clone()),
+            ("opacity", b.opacity.clone()),
+            ("hide-when-idle", on(i.hide_when_idle)),
+            ("idle-text", i.idle_text.clone()),
+            ("clip", k.clip.clone()),
+            ("clip-radius", k.clip_radius.clone()),
+            ("fade-edges", k.fade_edges.clone()),
+            ("fade-size", k.fade_size.clone()),
+        ]
+        .into_iter()
+        .filter_map(|(n, v)| v.map(|v| (n, v)))
+        .collect()
+    }
+}

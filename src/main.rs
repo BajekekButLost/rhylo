@@ -22,6 +22,7 @@ mod theme;
 mod tui;
 mod ui;
 mod update;
+mod widget;
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser};
@@ -108,6 +109,11 @@ fn main() -> Result<()> {
         Some(cli::Entry::Tui) => {
             let launch = launch::prepare(args.global.temp_base_directory, migrate::detect());
             runtime.block_on(tui::run(launch))
+        }
+        Some(cli::Entry::Widget(widget)) => {
+            let options = widget.options().unwrap_or_else(|e| cli::Cli::command().error(clap::error::ErrorKind::InvalidValue, e).exit());
+            let launch = launch::prepare(args.global.temp_base_directory, None);
+            widget::run(options, launch, &runtime)
         }
         None => {
             let launch = launch::prepare(args.global.temp_base_directory, migrate::detect());

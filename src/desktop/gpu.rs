@@ -18,10 +18,10 @@ pub struct Gpu {
 impl Gpu {
     pub fn new(window: Arc<Window>, display: OwnedDisplayHandle) -> Result<Self> {
         let size = window.inner_size();
-        Self::for_target(window, display, (size.width, size.height))
+        Self::for_target(window, display, (size.width, size.height), &[wgpu::PresentMode::Fifo])
     }
 
-    pub fn for_target<D>(target: impl Into<wgpu::SurfaceTarget<'static>>, display: D, size: (u32, u32)) -> Result<Self>
+    pub fn for_target<D>(target: impl Into<wgpu::SurfaceTarget<'static>>, display: D, size: (u32, u32), presents: &[wgpu::PresentMode]) -> Result<Self>
     where
         D: wgpu::wgt::WgpuHasDisplayHandle,
     {
@@ -54,11 +54,7 @@ impl Gpu {
             .into_iter()
             .find(|m| caps.alpha_modes.contains(m))
             .unwrap_or(caps.alpha_modes[0]);
-        let present = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
-            wgpu::PresentMode::Fifo
-        } else {
-            caps.present_modes[0]
-        };
+        let present = presents.iter().copied().find(|p| caps.present_modes.contains(p)).unwrap_or(caps.present_modes[0]);
         let mut config = surface
             .get_default_config(&adapter, size.0.max(1), size.1.max(1))
             .context("the window surface cannot be configured")?;
