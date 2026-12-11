@@ -136,7 +136,7 @@ fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
     let px = local * o.rect.zw;
     let far = o.rect.zw - px;
     let uv = o.shade.xy + local * o.shade.zw;
-    let blur = o.edge.w * (1.0 - fade_in(o.mat.w * 1.6, far.y));
+    let blur = o.edge.w * (1.0 - smoothstep(o.mat.w * 0.5, o.mat.w * 0.88, far.y));
     var c = cover_at(o.extra.z, uv);
     if blur > 0.0005 {
         var acc = c;
@@ -163,7 +163,11 @@ fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
         dark = max(dark, 1.0 - fade_in(reach, far.y));
     }
     let lit = 1.0 - o.edge.z * dark * dark;
-    return vec4<f32>(c.rgb * lit, 1.0) * mask;
+    let zone = (1.0 - smoothstep(o.mat.w * 0.55, o.mat.w * 1.2, far.y)) * step(0.001, o.mat.w);
+    let l = luma(c.rgb);
+    let tamed = l / pow(1.0 + pow(l / 0.34, 3.0), 1.0 / 3.0);
+    let calm = mix(1.0, tamed / max(l, 0.0001), zone) * (1.0 - 0.18 * zone);
+    return vec4<f32>(c.rgb * lit * calm, 1.0) * mask;
 }
 
 @fragment
