@@ -323,6 +323,10 @@ The canvas never reserves space on the screen, and it ignores the space other pa
 | `--focus <0..1>` | Where the current line sits, from 0 (top) to 1 (bottom). Default `0.5` |
 | `--align <left\|center\|right>` | Line up the lyrics on this side. `auto` follows the app's alignment, the default |
 | `--padding <PX>` | Space between the content rectangle's edges and the lyrics in pixels. Default `16` |
+| `--inner-fade <EDGES>` | Soft gradient on these edges of the lyrics area, the same one the window draws, so lines don't appear out of nowhere: `top`, `bottom`, `top,bottom`, `all` (the same as `top,bottom`) or `none`. Default `top,bottom` |
+| `--inner-fade-size <PX>` | How far the inner fade reaches in pixels. `auto`, the default, matches the window: 14% of the lyrics area's height, at most 110. With `--lines` it is half the gap between lines, so only the lines scrolling in and out fade and the ones in the window stay solid |
+
+The inner fade starts at the edges of the lyrics area, inside `--padding`, and moves with the text. `--fade-edges` is something else: it feathers the clip rectangle, so it also fades the background and works on the left and right.
 
 ### Font
 
@@ -342,10 +346,12 @@ The canvas never reserves space on the screen, and it ignores the space other pa
 | Option | What it does |
 | --- | --- |
 | `--color <album\|theme\|#HEX>` | Lyrics colour: `album` takes it from the cover, `theme` is the window's text colour, or give `#rgb` or `#rrggbb`. Default `theme` |
-| `--highlight-color <album\|theme\|#HEX>` | Colour of the words being sung. Default: the lyrics colour (`auto`) |
+| `--highlight-color <album\|theme\|#HEX>` | Colour of the words being sung. When a line ends it fades straight to the lyrics colour at its resting opacity. Default: the lyrics colour (`auto`) |
 | `--inactive-opacity <0..1>` | Multiply the opacity of everything that isn't being sung. Default `1` |
 | `--shadow <0..1>` | Soft dark shadow under the text so it stays readable over busy wallpapers, 0 for none. Default `0` |
 | `--outline <PX>` | Dark outline this many pixels wide around the text, 0 to 6, 0 for none. Default `0` |
+
+With glow on (`--set appearance.glow=on`), the glow takes the highlight colour, or the lyrics colour when only `--color` is set. With neither, it glows like the window: the lyrics colour in Flow, the theme's accent in Rise.
 
 ### Background
 
@@ -373,7 +379,7 @@ The background fills the clip rectangle, so `--clip-radius` rounds it too.
 | `--fade-edges <EDGES>` | Feather these edges of the clip so lines fade out as they scroll away, comma separated from `top`, `bottom`, `left`, `right`, or `all` or `none`. Default `none` |
 | `--fade-size <PX>` | How far the feathered edges reach in pixels. Default `24` |
 
-These are for setups without a shell talking to the socket. With `--lines`, the lines outside the window also fade out over `--fade-size`, at most half the gap between lines.
+These are for setups without a shell talking to the socket. To soften only where the lyrics start and end, use [`--inner-fade`](#layout) instead.
 
 ### Settings for this widget
 
@@ -390,6 +396,7 @@ The [global options](#global-options) work too. With `--base-directory` the sock
 ```sh
 rhylo widget --anchor top,left,right --size 0x48 --lines 1 --align center --font-size 20 --shadow 0.6
 rhylo widget --name desk --layer bottom --anchor none --size 1000x420 --style flow --background scenery --clip-radius 24 --fade-edges top,bottom --fade-size 60
+rhylo widget --name side --anchor right --size 520x700 --inner-fade top --inner-fade-size 80 --color "#ffffff" --highlight-color album
 ```
 
 ### The widget's socket

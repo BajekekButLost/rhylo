@@ -96,6 +96,8 @@ The component starts `rhylo widget --name default` with this window's placement 
 | `lineFocus` | `--focus` | `0.35` |
 | `align` | `--align` | `"center"` |
 | `padding` | `--padding` | `12` |
+| `innerFade` | `--inner-fade` | `["top", "bottom"]`, `"top"` or `"none"` |
+| `innerFadeSize` | `--inner-fade-size` | `48` or `"auto"` |
 | `fontFamily` | `--font` | `"Inter"` |
 | `fontWeight` | `--font-weight` | `"semibold"` or `600` |
 | `fontSize` | `--font-size` | `22` |
@@ -137,7 +139,7 @@ The `failed(message)` signal fires when the widget refuses something, such as a 
 `assets/quickshell/examples/shell.qml` is a working config with both:
 
 - a **bar** across the top with a clock, a button and a single-line karaoke strip in the middle (`lines: 1`, faded at the left and right);
-- a **popup**: a card under the button's corner that slides in from the right with the lyrics inside, in Flow style, faded at the top and bottom and cut to the card's rounded corners.
+- a **popup**: a card under the button's corner that slides in from the right with the lyrics inside, in Flow style, with a 48 pixel inner fade at the top and bottom and cut to the card's rounded corners.
 
 Run it straight from the repo (its `Rhylo` folder is a symlink to the component):
 
@@ -173,9 +175,22 @@ Without the component, use `--clip X,Y,W,H` and `--clip-radius` on the command l
 
 ## Faded edges
 
-`fadeEdges` feathers edges of the clip so lines fade out as they scroll away instead of being cut, and `fadeSize` sets how far the fade reaches in pixels. `["top", "bottom"]` suits a block of lyrics, `["left", "right"]` a strip that is wider than the space it sits in.
+There are two kinds of fade.
 
-With `lines`, the lines just outside the window of lines fade out over `fadeSize` as well, at most half the gap between lines, so a karaoke strip never cuts a line in half while it scrolls.
+The **inner fade** is the soft gradient the app draws at the top and bottom of its lyrics, so lines don't appear out of nowhere. It is on by default. `innerFade` picks the edges (`["top", "bottom"]`, `"top"`, `"bottom"` or `"none"`) and `innerFadeSize` how far it reaches in pixels. It starts at the edges of the lyrics area, inside `padding`, and only fades the lyrics:
+
+```qml
+RhyloLyrics {
+    anchors.fill: parent
+    padding: 18
+    innerFade: ["top", "bottom"]
+    innerFadeSize: 48
+}
+```
+
+`innerFadeSize` defaults to `"auto"`, the app's size: 14% of the lyrics area's height, at most 110 pixels. With `lines` it is half the gap between lines instead, so only the lines scrolling in and out fade, and a karaoke strip never cuts a line in half while it scrolls.
+
+**Feathered clip edges** fade the clip itself, background included. `fadeEdges` feathers edges of the clip so lines fade out as they scroll away instead of being cut, and `fadeSize` sets how far the fade reaches in pixels. `["left", "right"]` suits a strip that is wider than the space it sits in. Use it on top of the inner fade when the background should fade too; for lyrics on a card of your own, the inner fade alone is enough.
 
 ## Several widgets
 
