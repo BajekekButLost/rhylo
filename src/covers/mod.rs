@@ -1,4 +1,6 @@
 pub mod apple;
+pub mod hls;
+pub mod player;
 pub mod store;
 
 use store::{Found, Store};
