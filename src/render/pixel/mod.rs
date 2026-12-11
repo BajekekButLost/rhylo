@@ -355,10 +355,11 @@ struct ShapeSpec<'a> {
     align: Align,
     family: &'a str,
     weight: u16,
+    leading: f32,
 }
 
 fn shape(fonts: &mut Fonts, spec: ShapeSpec) -> (Vec<PGlyph>, f32) {
-    let mut buffer = Buffer::new(&mut fonts.system, Metrics::new(spec.size, spec.size * 1.22));
+    let mut buffer = Buffer::new(&mut fonts.system, Metrics::new(spec.size, spec.size * spec.leading));
     buffer.set_size(Some(spec.width.max(spec.size * 2.0)), None);
     buffer.set_wrap(Wrap::WordOrGlyph);
     let family = if spec.family.trim().is_empty() {
@@ -394,7 +395,7 @@ fn shape(fonts: &mut Fonts, spec: ShapeSpec) -> (Vec<PGlyph>, f32) {
             });
         }
     }
-    (glyphs, height.max(spec.size * 1.22))
+    (glyphs, height.max(spec.size * spec.leading))
 }
 
 impl PixelRenderer {
@@ -451,6 +452,7 @@ impl PixelRenderer {
         align: Align,
         family: &str,
         weight: u16,
+        leading: f32,
     ) -> Part {
         let (text, ranges) = group_text(group, roman, group.keeps_syllables_whole(sync));
         let words = process::words(group);
@@ -471,6 +473,7 @@ impl PixelRenderer {
                 align,
                 family,
                 weight,
+                leading,
             },
         );
         let mut syl_boxes = vec![(f32::MAX, f32::MIN); group.syllables.len().max(1)];
@@ -523,7 +526,9 @@ impl PixelRenderer {
         let has_duets = prepared.lyrics.lines.iter().any(|l| l.opposite);
         let inset = if has_duets && !key.center { content_w * 0.15 } else { 0.0 };
         let width = content_w - inset;
-        let gap = if key.bloom { size * 0.8 } else { size * 0.6 };
+        let gap = if key.bloom { size * bloom::LINE_SPACING as f32 } else { size * 0.6 };
+        let leading = if key.bloom { bloom::LEADING as f32 } else { 1.22 };
+        let bg_size = if key.bloom { bloom::BG_FONT as f32 } else { 0.72 };
         let family = key.family.clone();
         let weight = key.weight;
         let mut blocks = Vec::new();
@@ -541,34 +546,38 @@ impl PixelRenderer {
             let mut height;
             match item.kind {
                 ItemKind::Interlude { .. } => {
-                    height = size * 0.9;
+                    height = if key.bloom { size * bloom::BREAK_HEIGHT as f32 } else { size * 0.9 };
                 }
                 ItemKind::Line(li) => {
                     let line = prepared.lyrics.lines[li].clone();
                     let mut y = 0.0;
+                    let mut last_gap = 0.0;
                     let mut push = |p: Part, parts: &mut Vec<Part>, gap_after: f32| {
                         let mut p = p;
                         p.top = y;
                         y += p.height + gap_after;
+                        last_gap = gap_after;
                         parts.push(p);
                     };
-                    let lead_size = if line.background_only { size * 0.72 } else { size };
-                    let mut lead = self.build_part(PartKind::Lead, &line.lead, prepared.lyrics.kind, false, lead_size, width, x, align, &family, weight);
+                    let lead_size = if line.background_only { size * bg_size } else { size };
+                    let mut lead = self.build_part(PartKind::Lead, &line.lead, prepared.lyrics.kind, false, lead_size, width, x, align, &family, weight, leading);
                     lead.background = line.background_only;
-                    push(lead, &mut parts, size * 0.08);
-                    if key.romanization && (line.lead.syllables.iter().any(|s| s.roman.is_some()) || line.lead.roman.is_some()) {
+                    let has_roman = key.romanization && (line.lead.syllables.iter().any(|s| s.roman.is_some()) || line.lead.roman.is_some());
+                    let bg_gap = if key.bloom && key.background && !line.background.is_empty() { size * bloom::BG_TOP_SPACING as f32 } else { size * 0.08 };
+                    push(lead, &mut parts, if has_roman { size * 0.08 } else { bg_gap });
+                    if has_roman {
                         let timed = line.lead.syllables.iter().any(|s| s.roman.is_some()) && prepared.lyrics.kind == SyncKind::Syllable;
                         let group = if timed {
                             line.lead.clone()
                         } else {
                             VocalGroup::single(line.lead.roman_text().unwrap_or_default(), line.start, line.end)
                         };
-                        let p = self.build_part(PartKind::Roman { bg: None, timed }, &group, prepared.lyrics.kind, timed, size * 0.62, width, x, align, &family, weight);
-                        push(p, &mut parts, size * 0.08);
+                        let p = self.build_part(PartKind::Roman { bg: None, timed }, &group, prepared.lyrics.kind, timed, size * 0.62, width, x, align, &family, weight, leading);
+                        push(p, &mut parts, bg_gap);
                     }
                     if key.background {
                         for (bi, bg) in line.background.iter().enumerate() {
-                            let p = self.build_part(PartKind::Bg(bi), bg, prepared.lyrics.kind, false, size * 0.72, width, x, align, &family, weight);
+                            let p = self.build_part(PartKind::Bg(bi), bg, prepared.lyrics.kind, false, size * bg_size, width, x, align, &family, weight, leading);
                             push(p, &mut parts, size * 0.06);
                         }
                     }
@@ -576,10 +585,10 @@ impl PixelRenderer {
                         && let Some(tr) = &line.lead.translation
                     {
                         let g = VocalGroup::single(tr.clone(), line.start, line.end);
-                        let p = self.build_part(PartKind::Translation, &g, prepared.lyrics.kind, false, size * 0.58, width, x, align, &family, 400);
+                        let p = self.build_part(PartKind::Translation, &g, prepared.lyrics.kind, false, size * 0.58, width, x, align, &family, 400, leading);
                         push(p, &mut parts, 0.0);
                     }
-                    height = y;
+                    height = if key.bloom { y - last_gap } else { y };
                 }
             }
             if height <= 0.0 {
@@ -1430,7 +1439,7 @@ mod tests {
         let mut renderer = PixelRenderer::new(load_fonts());
         let (glyphs, _) = shape(
             &mut renderer.fonts,
-            ShapeSpec { text: "o", ranges: std::slice::from_ref(&(0..1)), words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700 },
+            ShapeSpec { text: "o", ranges: std::slice::from_ref(&(0..1)), words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700, leading: 1.22 },
         );
         let glyph = glyphs[0].glyph.clone();
         let mut last: Option<(f64, f64)> = None;
@@ -1475,7 +1484,7 @@ mod tests {
                 ..Default::default()
             };
             let rows = |renderer: &mut PixelRenderer, sync: SyncKind| {
-                let part = renderer.build_part(PartKind::Lead, &group, sync, false, 44.0, 300.0, 0.0, Align::Left, "", 700);
+                let part = renderer.build_part(PartKind::Lead, &group, sync, false, 44.0, 300.0, 0.0, Align::Left, "", 700, 1.22);
                 let mut rows: Vec<f32> = part.glyphs.iter().filter(|g| !g.blank && g.syl == 1).map(|g| g.baseline).collect();
                 rows.dedup();
                 (rows.len(), part.syl_letters[1])
@@ -1494,7 +1503,7 @@ mod tests {
         let word_spans = process::words(&group);
         let mut split = 0;
         for width in (300..1200).step_by(10) {
-            let part = renderer.build_part(PartKind::Lead, &group, SyncKind::Syllable, false, 44.0, width as f32, 0.0, Align::Left, "", 700);
+            let part = renderer.build_part(PartKind::Lead, &group, SyncKind::Syllable, false, 44.0, width as f32, 0.0, Align::Left, "", 700, 1.22);
             let last = word_spans.last().unwrap().syllables.clone();
             if part.syl_rows[last.start] != part.syl_rows[last.end - 1] {
                 split += 1;
@@ -1518,7 +1527,7 @@ mod tests {
     fn syllables_stay_joined_while_scaled() {
         let mut renderer = PixelRenderer::new(load_fonts());
         let group = words("brigh|ter to|night", 0.0, 0.3);
-        let part = renderer.build_part(PartKind::Lead, &group, SyncKind::Syllable, false, 44.0, 800.0, 0.0, Align::Left, "", 700);
+        let part = renderer.build_part(PartKind::Lead, &group, SyncKind::Syllable, false, 44.0, 800.0, 0.0, Align::Left, "", 700, 1.22);
         let uniform = part.syllable_chain(SyllableSpacing::Joined, |_| 0.95);
         for (si, &(a, s)) in uniform.iter().enumerate() {
             let (x0, x1) = part.syl_boxes[si];

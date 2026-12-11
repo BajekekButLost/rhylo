@@ -54,6 +54,11 @@ pub mod bloom {
     pub const FONT_PT: f64 = 48.0;
     pub const SYLLABLE_LIFT: f64 = 2.0 / FONT_PT;
     pub const FEATHER: f64 = 40.0 / FONT_PT;
+    pub const LEADING: f64 = 52.0 / FONT_PT;
+    pub const BG_FONT: f64 = 32.0 / FONT_PT;
+    pub const LINE_SPACING: f64 = 25.0 / 34.0;
+    pub const BG_TOP_SPACING: f64 = 15.0 / 34.0;
+    pub const BREAK_HEIGHT: f64 = 40.0 / FONT_PT;
     pub const LIFT_SPRING: (f64, f64, f64) = (1.0, 14.0, 7.0);
 }
 
