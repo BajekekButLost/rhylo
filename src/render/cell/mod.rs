@@ -201,6 +201,7 @@ impl CellRenderer {
             viewport: area.height as f64,
             manual,
             speed: input.scroll.speed,
+            physics: None,
         });
         if self.scroller.jumped() {
             self.space.snap();
