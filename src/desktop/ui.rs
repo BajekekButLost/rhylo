@@ -59,6 +59,8 @@ pub enum Hit {
     Menu(usize),
     MenuButton(usize, usize),
     MenuArea,
+    PlayerPick(usize),
+    PlayerArea,
 }
 
 pub struct Ctx {
@@ -308,6 +310,7 @@ pub struct Ui {
     tip: Option<(String, Rect, Instant)>,
     tip_shown: Option<(String, Rect)>,
     pub menu: Option<super::menu::Menu>,
+    pub popover: super::player_menu::Popover,
     pub modal_rect: Option<Rect>,
     pub corner: Option<Rect>,
     pub song_right: bool,
@@ -357,6 +360,7 @@ impl Default for Ui {
             tip: None,
             tip_shown: None,
             menu: None,
+            popover: Default::default(),
             modal_rect: None,
             corner: None,
             song_right: false,
@@ -397,7 +401,7 @@ impl Ui {
             Some(Hit::Seek | Hit::Slider(..)) => CursorIcon::Grab,
             Some(Hit::Key(..) | Hit::Target(_) | Hit::Guide(_)) if field => CursorIcon::Text,
             Some(Hit::Lyric(_)) if lyric_seek => CursorIcon::Pointer,
-            Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea | Hit::MenuArea) | None => CursorIcon::Default,
+            Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea | Hit::MenuArea | Hit::PlayerArea) | None => CursorIcon::Default,
             Some(_) => CursorIcon::Pointer,
         }
     }
@@ -491,7 +495,16 @@ impl Ui {
         self.placed_fields.clear();
         self.fields.clear();
         self.tips.clear();
-        self.cursor = ctx.cursor;
+        self.cursor = if self.popover.covers(ctx.cursor) { None } else { ctx.cursor };
+        let chip_ready = self.popover.face.is_some() && self.status_in >= 1.0 && app.cfg.appearance.show_status && !ctx.fullscreen && app.guide.is_none();
+        if matches!(app.overlay, Overlay::Players { .. }) && chip_ready {
+            app.overlay = Overlay::None;
+            if self.popover.open {
+                self.popover.open = false;
+            } else {
+                self.popover.show(app);
+            }
+        }
         self.bar = None;
         self.guide_rect = None;
         self.modal_rect = None;
@@ -535,6 +548,11 @@ impl Ui {
         let content = shrunk(dock_k);
         let status_shown = app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open);
         self.status_in = 1.0 - self.motion.latch(motion::key("status-hidden", 0), !status_shown, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+        if !status_shown || overlay_open || app.guide.is_some() {
+            self.popover.open = false;
+        }
+        self.popover.focus = self.popover.focus.min(app.players.len());
+        self.popover.k = self.motion.toward(motion::key("player-pop", 0), self.popover.open, motion::POPOVER_IN, motion::POPOVER_OUT, motion::SNAP);
         let status_h = STATUS_H * s * self.status_in;
         let body_of = |c: Rect| Rect::new(c.x, c.y, c.w, c.h - status_h);
         let body = body_of(content);
@@ -769,6 +787,8 @@ impl Ui {
             }
             self.corner_button(&mut pen, &ink, ctx, (w, h), overlay_open);
             animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
+            self.cursor = ctx.cursor;
+            super::player_menu::draw(self, &mut pen, app, Rect::new(0.0, 0.0, w, h), &ink);
             pen.chunk();
             animating |= super::menu::draw(self, &mut pen, Rect::new(0.0, 0.0, w, h), &ink);
             animating |= self.draw_tip(&mut pen, &ink, ctx);
@@ -1212,9 +1232,23 @@ impl Ui {
         let player_chip = Rect::new(r.x + margin + mark + STATUS_GAP * s + 2.0 * s, cy - pill_h / 2.0, chip_w(pen, &left, true), pill_h);
         let hot = self.hover("status-player", 0, player_chip);
         let down = self.press("status-player", 0, player_chip);
-        pen.panel(player_chip.scale_about_center(1.0 - 0.03 * down), &ink.bar_chip(pill_h / 2.0, s, hot, down).faded(a));
-        self.status_content(pen, player_chip, Some(icon), &left, player_color);
+        if self.popover.k <= 0.0 {
+            pen.panel(player_chip.scale_about_center(1.0 - 0.03 * down), &ink.bar_chip(pill_h / 2.0, s, hot, down).faded(a));
+            self.status_content(pen, player_chip, Some(icon), &left, player_color);
+        }
         self.hits.push((player_chip, Hit::Action(Action::Players)));
+        if !self.popover.open {
+            self.tip(player_chip, "Choose a player");
+        }
+        self.popover.face = Some(super::player_menu::Face {
+            rect: player_chip,
+            icon,
+            label: left.clone(),
+            color: player_color,
+            hot,
+            down,
+            alpha: a,
+        });
         let mut parts: Vec<(String, Option<Icon>, Option<Action>, Option<&str>)> = Vec::new();
         let offset = app.cfg.sync.offset_ms + app.track_offset_ms();
         if offset != 0 {
@@ -1352,7 +1386,7 @@ impl Ui {
         }
     }
 
-    fn status_content(&self, pen: &mut Pen, chip: Rect, icon: Option<Icon>, label: &str, color: Color) {
+    pub fn status_content(&self, pen: &mut Pen, chip: Rect, icon: Option<Icon>, label: &str, color: Color) {
         let s = pen.scale;
         let cy = chip.y + chip.h / 2.0;
         if label.is_empty() {
@@ -1377,7 +1411,7 @@ impl Ui {
             return None;
         }
         let (x, y) = ctx.cursor?;
-        if !(matches!(app.overlay, Overlay::None) || self.beside_dock(app, x, y)) || self.menu.as_ref().is_some_and(|m| m.open) {
+        if !(matches!(app.overlay, Overlay::None) || self.beside_dock(app, x, y)) || self.menu.as_ref().is_some_and(|m| m.open) || self.popover.open {
             return None;
         }
         if self.placed_fields.iter().any(|p| p.area.contains(x, y)) {
