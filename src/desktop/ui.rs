@@ -664,7 +664,7 @@ impl Ui {
                 let quad_at = frame.scene.quads.len();
                 let out = self.lyrics.frame(&input, text, &mut frame.scene);
                 frame.lyrics = self.lyrics.image.take();
-                frame.lyrics_dirty = true;
+                frame.lyrics_dirty = out.changed;
                 if let Some((r, alpha)) = self.lyrics.placed {
                     let clip = [lyrics_clip.x, lyrics_clip.y, lyrics_clip.right(), lyrics_clip.bottom()];
                     let f = (lyrics_area.h * 0.14).min(110.0 * s);

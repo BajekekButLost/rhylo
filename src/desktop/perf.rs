@@ -32,6 +32,25 @@ pub struct Stats {
     pub size: (u32, u32),
     pub scale: f32,
     pub max_fps: u32,
+    pub refresh: f32,
+    pub vsync: bool,
+}
+
+impl Stats {
+    fn target(&self) -> f32 {
+        if self.vsync { self.refresh } else { self.max_fps as f32 }
+    }
+
+    fn pacing(&self) -> String {
+        let hz = self.refresh.round();
+        if !self.vsync {
+            format!("{} fps cap · {hz} Hz screen", self.max_fps)
+        } else if self.max_fps as f32 > hz + 0.5 {
+            format!("{hz} Hz screen limits the {} fps cap", self.max_fps)
+        } else {
+            format!("vsync · {hz} Hz screen")
+        }
+    }
 }
 
 #[derive(Default)]
@@ -118,7 +137,7 @@ impl Perf {
         let width = WIDTH * s;
         let pad = PAD * s;
         let x = if right { w - width - 16.0 * s } else { 16.0 * s };
-        let r = Rect::new(x, top, width, 224.0 * s);
+        let r = Rect::new(x, top, width, 241.0 * s);
         pen.chunk();
         pen.fill(r, [0.0, 0.0, 0.0, 0.82], 8.0 * s);
 
@@ -133,9 +152,10 @@ impl Perf {
         let n = recent.len().max(1) as f32;
         let build = recent.iter().map(|f| f.build).sum::<f32>() / n;
         let render = recent.iter().map(|f| f.render).sum::<f32>() / n;
-        let fps_color = if fps >= 55.0 || recent.len() < 2 {
+        let target = stats.target();
+        let fps_color = if fps >= target * 0.92 || recent.len() < 2 {
             GREEN
-        } else if fps >= 30.0 {
+        } else if fps >= target * 0.5 {
             YELLOW
         } else {
             RED
@@ -153,14 +173,15 @@ impl Perf {
         let graph = Rect::new(left, y, width - pad * 2.0, GRAPH_H * s);
         pen.fill(graph, [1.0, 1.0, 1.0, 0.04], 3.0 * s);
         let scale_ms = 50.0;
-        pen.fill(Rect::new(graph.x, graph.bottom() - graph.h * (16.7 / scale_ms), graph.w, s.max(1.0)), FAINT, 0.0);
+        let budget = 1000.0 / target.max(1.0);
+        pen.fill(Rect::new(graph.x, graph.bottom() - graph.h * (budget / scale_ms).min(1.0), graph.w, s.max(1.0)), FAINT, 0.0);
         let bar_w = graph.w / HISTORY as f32;
         let skip = HISTORY - self.frames.len();
         for (i, f) in self.frames.iter().enumerate() {
             let k = (f.gap / scale_ms).clamp(0.02, 1.0);
-            let c = if f.gap <= 18.0 {
+            let c = if f.gap <= budget * 1.08 {
                 GREEN
-            } else if f.gap <= 34.0 {
+            } else if f.gap <= budget * 2.04 {
                 YELLOW
             } else {
                 RED
@@ -199,8 +220,11 @@ impl Perf {
         pen.label_mid("threads", col, y, 11.0, 600, DIM);
         pen.figures(&format!("{}", sys.threads), col + 48.0 * s, y, 11.0, 700, CYAN, false);
         y += 17.0 * s;
-        let cap = if stats.max_fps == 0 { "display".to_string() } else { format!("{} fps", stats.max_fps) };
-        let info = format!("{}×{} @{:.2}x · {} quads · cap {cap}", stats.size.0, stats.size.1, stats.scale, stats.quads);
+        pen.label_mid("sync", left, y, 11.0, 600, DIM);
+        let pacing = pen.fit(&stats.pacing(), 11.0, 700, right_edge - left - 44.0 * s);
+        pen.label_mid(&pacing, left + 44.0 * s, y, 11.0, 700, CYAN);
+        y += 17.0 * s;
+        let info = format!("{}×{} @{:.2}x · {} quads", stats.size.0, stats.size.1, stats.scale, stats.quads);
         let info = pen.fit(&info, 11.0, 600, width - pad * 2.0);
         pen.label_mid(&info, left, y, 11.0, 600, DIM);
         y += 17.0 * s;

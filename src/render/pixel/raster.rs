@@ -223,6 +223,19 @@ fn box_columns(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: f32, acc: &m
     }
 }
 
+#[inline]
+fn blend_px(p: &mut [u8; 4], rgb: [f32; 3], a: f32) {
+    if a <= 0.0 {
+        return;
+    }
+    let a = a.min(1.0);
+    let inv = 1.0 - a;
+    p[0] = (rgb[0] * 255.0 * a + p[0] as f32 * inv).round() as u8;
+    p[1] = (rgb[1] * 255.0 * a + p[1] as f32 * inv).round() as u8;
+    p[2] = (rgb[2] * 255.0 * a + p[2] as f32 * inv).round() as u8;
+    p[3] = (255.0 * a + p[3] as f32 * inv).round() as u8;
+}
+
 pub struct Canvas {
     pub w: usize,
     pub h: usize,
@@ -266,17 +279,10 @@ impl Canvas {
 
     #[inline]
     fn blend(&mut self, x: usize, y: usize, rgb: [f32; 3], a: f32) {
-        if a <= 0.0 {
-            return;
-        }
-        let a = a.min(1.0);
         let i = (y * self.w + x) * 4;
-        let p = &mut self.px[i..i + 4];
-        let inv = 1.0 - a;
-        p[0] = (rgb[0] * 255.0 * a + p[0] as f32 * inv).round() as u8;
-        p[1] = (rgb[1] * 255.0 * a + p[1] as f32 * inv).round() as u8;
-        p[2] = (rgb[2] * 255.0 * a + p[2] as f32 * inv).round() as u8;
-        p[3] = (255.0 * a + p[3] as f32 * inv).round() as u8;
+        if let Some(p) = self.px.get_mut(i..i + 4).and_then(|p| p.as_mut_array::<4>()) {
+            blend_px(p, rgb, a);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -296,22 +302,22 @@ impl Canvas {
             let (c, a) = shade(x0 + col as i32);
             cols.push(([c.r, c.g, c.b], a));
         }
-        for row in 0..h {
-            let y = y0 + row as i32;
-            if y < cy0.max(0) || y >= cy1.min(self.h as i32) {
-                continue;
-            }
-            for col in 0..w {
-                let x = x0 + col as i32;
-                if x < cx0.max(0) || x >= cx1.min(self.w as i32) {
-                    continue;
+        let c0 = (cx0.max(0) - x0).clamp(0, w as i32) as usize;
+        let c1 = (cx1.min(self.w as i32) - x0).clamp(0, w as i32) as usize;
+        let r0 = (cy0.max(0) - y0).clamp(0, h as i32) as usize;
+        let r1 = (cy1.min(self.h as i32) - y0).clamp(0, h as i32) as usize;
+        if c0 >= c1 {
+            return;
+        }
+        let left = (x0 + c0 as i32) as usize;
+        for row in r0..r1 {
+            let start = ((y0 + row as i32) as usize * self.w + left) * 4;
+            let dst = &mut self.px[start..start + (c1 - c0) * 4];
+            let src = &data[row * w + c0..row * w + c1];
+            for ((p, &m), &(rgb, a)) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src).zip(&cols[c0..c1]) {
+                if m != 0 {
+                    blend_px(p, rgb, a * m as f32 / 255.0);
                 }
-                let m = data[row * w + col];
-                if m == 0 {
-                    continue;
-                }
-                let (rgb, a) = cols[col];
-                self.blend(x as usize, y as usize, rgb, a * m as f32 / 255.0);
             }
         }
     }

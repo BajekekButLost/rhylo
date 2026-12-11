@@ -661,7 +661,7 @@ fn desktop_sections() -> Vec<Section> {
                 setting(
                     "desktop.maxFps",
                     "Frame rate limit",
-                    "Display follows the screen's refresh rate. A lower cap saves power on fast screens.",
+                    "Display follows the screen's refresh rate. The window never draws faster than the screen refreshes, so a 120 fps cap only matters on 120 Hz and faster screens. A lower cap saves power.",
                     Kind::Choice {
                         options: &["Display", "30 fps", "60 fps", "120 fps"],
                         get: |c| match c.desktop.max_fps {

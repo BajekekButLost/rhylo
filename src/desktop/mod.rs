@@ -82,6 +82,11 @@ pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
     Ok(())
 }
 
+fn frame_step(max_fps: u32, refresh: f64) -> Option<Duration> {
+    let step = 1.0 / max_fps.clamp(10, 480) as f64;
+    (max_fps > 0 && step > refresh * 1.05).then(|| Duration::from_secs_f64(step))
+}
+
 fn forward(channels: Channels, proxy: EventLoopProxy<UserEvent>) {
     let Channels {
         mut player_rx,
@@ -124,6 +129,7 @@ struct Shell {
     fullscreen_pending: Option<Instant>,
     start: Instant,
     last_frame: Instant,
+    next_frame: Instant,
     animating: bool,
     occluded: bool,
     art_url: Option<String>,
@@ -163,6 +169,7 @@ impl Shell {
             fullscreen_pending: None,
             start: now,
             last_frame: now,
+            next_frame: now,
             animating: true,
             occluded: false,
             art_url: None,
@@ -271,6 +278,7 @@ impl Shell {
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
+        let max_fps = app.cfg.desktop.max_fps;
         let dt = app.begin_frame(now);
         let dt = if self.animating { dt.max(self.interval) } else { dt.min(self.interval) };
         let (Some(gpu), Some(renderer), Some(text)) = (self.gpu.as_mut(), self.renderer.as_mut(), self.text.as_mut()) else { return };
@@ -298,7 +306,9 @@ impl Shell {
                 quads: self.frame.scene.quads.len() + self.frame.overlay.quads.len(),
                 size: (w, h),
                 scale,
-                max_fps: app.cfg.desktop.max_fps,
+                max_fps,
+                refresh: (1.0 / self.interval) as f32,
+                vsync: frame_step(max_fps, self.interval).is_none(),
             };
             let mut pen = paint::Pen {
                 text,
@@ -335,6 +345,10 @@ impl Shell {
         gpu.queue.present(surface);
         self.perf.record(now, now.saturating_duration_since(self.last_frame), build_time, render_start.elapsed());
         self.last_frame = now;
+        if let Some(step) = frame_step(max_fps, self.interval) {
+            let next = self.next_frame + step;
+            self.next_frame = if next > now { next } else { now + step };
+        }
     }
 
     fn sync_title(&mut self) {
@@ -974,13 +988,11 @@ impl ApplicationHandler<UserEvent> for Shell {
         let max_fps = app.cfg.desktop.max_fps;
         let mut wake = now + IDLE_TICK;
         if wants && !self.occluded {
-            let due = if max_fps > 0 { self.last_frame + Duration::from_secs_f64(1.0 / max_fps.clamp(10, 480) as f64) } else { now };
-            if now >= due {
-                if let Some(w) = self.window.as_ref() {
-                    w.request_redraw();
-                }
-            } else {
-                wake = wake.min(due);
+            let early = Duration::from_secs_f64(self.interval * 0.5);
+            if frame_step(max_fps, self.interval).is_some() && now + early < self.next_frame {
+                wake = wake.min(self.next_frame);
+            } else if let Some(w) = self.window.as_ref() {
+                w.request_redraw();
             }
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
