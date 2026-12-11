@@ -1446,7 +1446,8 @@ impl App {
                 } else if skipped && !manual {
                     self.dirty = true;
                 } else if installable {
-                    self.notify(format!("Rhylo v{version} is available · U to update"));
+                    let hint = if crate::front::desktop() { "" } else { " · U to update" };
+                    self.notify(format!("Rhylo v{version} is available{hint}"));
                 } else {
                     self.notify(format!("Rhylo v{version} is available, but there is no prebuilt binary for this system"));
                 }

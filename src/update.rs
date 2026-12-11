@@ -51,6 +51,15 @@ impl Status {
     }
 
     pub fn value(&self) -> String {
+        let label = self.label();
+        if crate::front::desktop() {
+            label.trim_end_matches(" ↵").to_string()
+        } else {
+            label
+        }
+    }
+
+    fn label(&self) -> String {
         match self {
             Status::Idle => "check ↵".into(),
             Status::Checking => "checking…".into(),
