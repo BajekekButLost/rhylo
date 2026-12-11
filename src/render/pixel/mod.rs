@@ -11,7 +11,7 @@ use super::effects::{self, EdgeWord, bloom, spring};
 use super::interlude::InterludeSpace;
 use super::lineanim::LineAnims;
 use super::scroll::{ScrollInput, ScrollPhysics, Scroller};
-use super::{FrameInfo, FrameInput, Mark, push_px_hit};
+use super::{FrameInfo, FrameInput, Mark, TextAlign, push_px_hit};
 use crate::config::ClickSeek;
 use crate::anim::{Rgb, Spring, lerp, physical};
 use crate::config::{Alignment, Background, SyllableSpacing, VisualStyle};
@@ -136,9 +136,12 @@ struct LayoutKey {
     romanization: bool,
     translation: bool,
     background: bool,
-    center: bool,
+    align: TextAlign,
     bloom: bool,
     spacing: SyllableSpacing,
+    leading: Option<u32>,
+    tracking: u32,
+    italic: bool,
 }
 
 struct PLayout {
@@ -200,6 +203,18 @@ struct MaskKey {
     sub_y: u8,
 }
 
+fn line_metrics(bloom: bool, size: f32, leading: Option<f32>) -> (f32, f32) {
+    let base = if bloom { bloom::LEADING as f32 } else { 1.22 };
+    let lead = leading.unwrap_or(base);
+    let gap = if bloom { size * bloom::LINE_SPACING as f32 } else { size * 0.6 };
+    (gap * lead / base, lead)
+}
+
+pub fn line_pitch(style: VisualStyle, size: f32, leading: Option<f32>) -> (f32, f32) {
+    let (gap, lead) = line_metrics(style == VisualStyle::Flow, size, leading);
+    (size * lead + gap, gap)
+}
+
 fn split_subpixel(v: f32) -> (i32, u8) {
     let steps = (v * SUBPIXEL_STEPS).round();
     let whole = (steps / SUBPIXEL_STEPS).floor();
@@ -226,6 +241,7 @@ pub struct PixelRenderer {
     springs_settled: HashMap<usize, bool>,
     prepared_id: usize,
     frame: u64,
+    face: (f32, bool),
 }
 
 fn push_glued(text: &mut String, syllable: &str) {
@@ -395,6 +411,8 @@ struct ShapeSpec<'a> {
     family: &'a str,
     weight: u16,
     leading: f32,
+    tracking: f32,
+    italic: bool,
 }
 
 fn shape(fonts: &mut Fonts, spec: ShapeSpec) -> (Vec<PGlyph>, f32) {
@@ -406,7 +424,13 @@ fn shape(fonts: &mut Fonts, spec: ShapeSpec) -> (Vec<PGlyph>, f32) {
     } else {
         Family::Name(spec.family.trim())
     };
-    let attrs = Attrs::new().family(family).weight(Weight(spec.weight));
+    let mut attrs = Attrs::new().family(family).weight(Weight(spec.weight));
+    if spec.tracking != 0.0 {
+        attrs = attrs.letter_spacing(spec.tracking);
+    }
+    if spec.italic {
+        attrs = attrs.style(cosmic_text::Style::Italic);
+    }
     buffer.set_text(spec.text, &attrs, Shaping::Advanced, Some(spec.align));
     buffer.shape_until_scroll(&mut fonts.system, false);
     let mut glyphs = Vec::new();
@@ -453,6 +477,7 @@ impl PixelRenderer {
             springs_settled: HashMap::new(),
             prepared_id: 0,
             frame: 0,
+            face: (0.0, false),
         }
     }
 
@@ -513,6 +538,8 @@ impl PixelRenderer {
                 family,
                 weight,
                 leading,
+                tracking: self.face.0,
+                italic: self.face.1,
             },
         );
         let mut syl_boxes = vec![(f32::MAX, f32::MIN); group.syllables.len().max(1)];
@@ -570,27 +597,25 @@ impl PixelRenderer {
         let has_duets = prepared.lyrics.lines.iter().any(|l| l.opposite);
         let inset = if key.bloom {
             content_w * (1.0 - bloom::GROUP_WIDTH as f32)
-        } else if has_duets && !key.center {
+        } else if has_duets && key.align != TextAlign::Center {
             content_w * 0.15
         } else {
             0.0
         };
         let width = content_w - inset;
-        let gap = if key.bloom { size * bloom::LINE_SPACING as f32 } else { size * 0.6 };
-        let leading = if key.bloom { bloom::LEADING as f32 } else { 1.22 };
+        let (gap, leading) = line_metrics(key.bloom, size, key.leading.map(f32::from_bits));
         let bg_size = if key.bloom { bloom::BG_FONT as f32 } else { 0.72 };
         let family = key.family.clone();
         let weight = key.weight;
+        self.face = (f32::from_bits(key.tracking), key.italic);
         let mut blocks = Vec::new();
         let mut item_tops = Vec::new();
         let mut top = 0.0f32;
         for (idx, item) in prepared.items.iter().enumerate() {
-            let (align, x) = if key.center {
-                (Align::Center, inset / 2.0)
-            } else if item.opposite {
-                (Align::Right, inset)
-            } else {
-                (Align::Left, 0.0)
+            let (align, x) = match (key.align, item.opposite) {
+                (TextAlign::Center, _) => (Align::Center, inset / 2.0),
+                (TextAlign::Left, true) | (TextAlign::Right, false) => (Align::Right, inset),
+                (TextAlign::Left, false) | (TextAlign::Right, true) => (Align::Left, 0.0),
             };
             let mut parts = Vec::new();
             let mut height;
@@ -744,7 +769,11 @@ impl PixelRenderer {
         })
     }
 
-    fn stamp_glyph(&mut self, layer: &mut Mask, glyph: &LayoutGlyph, origin: (f32, f32), scale: f32, shade: impl FnMut(i32) -> f32) -> Option<(CacheKey, i32, i32)> {
+    fn stamp_glyph(&mut self, layer: &mut Mask, glyph: &LayoutGlyph, origin: (f32, f32), scale: f32, mut shade: impl FnMut(i32) -> f32) -> Option<(CacheKey, i32, i32)> {
+        self.stamp_lit(layer, None, glyph, origin, scale, move |x| (shade(x), 0.0))
+    }
+
+    fn stamp_lit(&mut self, layer: &mut Mask, tint: Option<&mut Mask>, glyph: &LayoutGlyph, origin: (f32, f32), scale: f32, shade: impl FnMut(i32) -> (f32, f32)) -> Option<(CacheKey, i32, i32)> {
         let raster = ((scale / RASTER_STEP).round() * RASTER_STEP).max(RASTER_STEP);
         let k = scale / raster;
         let pen_x = origin.0 + glyph.font_size * glyph.x_offset * scale;
@@ -759,14 +788,14 @@ impl PixelRenderer {
         let left = anchor_x + img.placement.left as f32 * k;
         let top = anchor_y - img.placement.top as f32 * k;
         match img.content {
-            SwashContent::Mask => layer.stamp_resampled(&img.data, w, h, left, top, k, shade),
+            SwashContent::Mask => layer.stamp_pair(tint, &img.data, w, h, (left, top, k), shade),
             SwashContent::SubpixelMask => {
                 let a: Vec<u8> = img.data.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
-                layer.stamp_resampled(&a, w, h, left, top, k, shade)
+                layer.stamp_pair(tint, &a, w, h, (left, top, k), shade)
             }
             SwashContent::Color => {
                 let a: Vec<u8> = img.data.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
-                layer.stamp_resampled(&a, w, h, left, top, k, shade)
+                layer.stamp_pair(tint, &a, w, h, (left, top, k), shade)
             }
         }
         Some((cache_key, anchor_x.round() as i32, anchor_y.round() as i32))
@@ -835,13 +864,22 @@ impl PixelRenderer {
         let ly = lyrics.y as f32 * ch;
         let lw = lyrics.width as f32 * cw;
         let lh = lyrics.height as f32 * ch;
-        let margin_cells = (lyrics.width / 12).clamp(2, 8);
-        let content_cells = lyrics.width.saturating_sub(margin_cells * 2).min(100);
-        let content_w = content_cells as f32 * cw;
-        let x0 = lx + ((lyrics.width - content_cells) / 2) as f32 * cw;
+        let look = input.look;
+        let (x0, content_w) = match look.padding {
+            Some(pad) => {
+                let pad = pad.clamp(0.0, lw * 0.45);
+                (lx + pad, (lw - pad * 2.0).max(cw))
+            }
+            None => {
+                let margin_cells = (lyrics.width / 12).clamp(2, 8);
+                let content_cells = lyrics.width.saturating_sub(margin_cells * 2).min(100);
+                (lx + ((lyrics.width - content_cells) / 2) as f32 * cw, content_cells as f32 * cw)
+            }
+        };
         let clip = (lx as i32, ly as i32, (lx + lw) as i32, (ly + lh) as i32);
         let style = input.style();
         let size = (input.appearance.font_scale * ch).round().max(8.0);
+        let align = look.align.unwrap_or(if input.appearance.alignment == Alignment::Center { TextAlign::Center } else { TextAlign::Left });
         let key = LayoutKey {
             prepared: prepared_id,
             width: content_w as u32,
@@ -851,9 +889,12 @@ impl PixelRenderer {
             romanization: input.lyrics.romanization,
             translation: input.lyrics.translation,
             background: input.lyrics.background_vocals,
-            center: input.appearance.alignment == Alignment::Center,
+            align,
             bloom: style == VisualStyle::Flow,
             spacing: input.appearance.syllable_spacing,
+            leading: look.line_height.map(f32::to_bits),
+            tracking: look.letter_spacing.to_bits(),
+            italic: look.italic,
         };
         if self.layout.as_ref().is_none_or(|l| l.key != key) {
             self.build_layout(input.prepared, key, content_w, input);
@@ -863,8 +904,14 @@ impl PixelRenderer {
         let prepared = input.prepared;
         let kind = prepared.lyrics.kind;
         let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
-        let anchor = (lh * 0.4) as f64;
         let (target, silence) = input.scroll_target(t);
+        let anchor = match look.focus {
+            Some(f) => {
+                let bh = self.layout.as_ref().and_then(|l| l.blocks.iter().find(|b| b.item == target)).map_or(size, |b| b.height);
+                ((lh - bh).max(0.0) * f.clamp(0.0, 1.0)) as f64
+            }
+            None => (lh * 0.4) as f64,
+        };
         let (total, credits_top) = {
             let l = self.layout.as_ref().unwrap();
             (l.total, l.credits_top)
@@ -918,7 +965,7 @@ impl PixelRenderer {
 
         let contrast = input.appearance.contrast;
         let text = input.theme.text;
-        let glow_color = if style == VisualStyle::Flow { text } else { input.theme.accent.mix(Rgb::WHITE, 0.45) };
+        let glow_color = input.look.glow.unwrap_or(if style == VisualStyle::Flow { text } else { input.theme.accent.mix(Rgb::WHITE, 0.45) });
         let mut animating = self.scroller.is_animating() || self.space.is_animating();
         let block_count = self.layout.as_ref().map(|l| l.blocks.len()).unwrap_or(0);
         self.lines.tune((style == VisualStyle::Flow).then(|| physical(bloom::LINE_CHANGE_SPRING)));
@@ -941,12 +988,10 @@ impl PixelRenderer {
                     let spacing = size * 0.62;
                     let r0 = size * 0.17;
                     let total_w = spacing * 2.0;
-                    let bx = if input.appearance.alignment == Alignment::Center {
-                        x0 + content_w / 2.0 - total_w / 2.0
-                    } else if it.opposite {
-                        x0 + content_w - total_w - r0 * 2.0
-                    } else {
-                        x0 + r0
+                    let bx = match (align, it.opposite) {
+                        (TextAlign::Center, _) => x0 + content_w / 2.0 - total_w / 2.0,
+                        (TextAlign::Left, true) | (TextAlign::Right, false) => x0 + content_w - total_w - r0 * 2.0,
+                        _ => x0 + r0,
                     };
                     let cy = y + size * 0.45;
                     for (i, d) in dots.iter().enumerate() {
@@ -1053,7 +1098,7 @@ impl PixelRenderer {
             for pi in 0..part_count {
                 let alpha = {
                     let part = &self.layout.as_ref().unwrap().blocks[bi].parts[pi];
-                    (rest_alpha(input, rest, part, line, t) * fade * contrast).clamp(0.0, 1.0)
+                    (rest_alpha(input, rest, part, line, t) * fade * contrast * input.look.inactive.clamp(0.0, 1.0)).clamp(0.0, 1.0)
                 };
                 if alpha <= 0.01 {
                     continue;
@@ -1068,6 +1113,9 @@ impl PixelRenderer {
                     }
                 }
             }
+        }
+        if input.theme.paint == Background::None {
+            self.canvas.underlay(look.shadow, size, look.outline);
         }
         let frame = self.frame;
         self.masks.retain(|_, (_, used)| frame - *used <= MASK_TTL_FRAMES);
@@ -1087,10 +1135,11 @@ impl PixelRenderer {
     fn draw_live_block(&mut self, input: &FrameInput, block: &LiveBlock) -> bool {
         let parts = self.layout.as_ref().unwrap().blocks[block.bi].parts.clone();
         let Some(mut layer) = self.layer_for(block.bi) else { return true };
+        let mut tint = input.look.highlight.map(|_| layer.clone());
         let mut glows: Vec<(CacheKey, i32, i32, f32, f32)> = Vec::new();
         let mut settled = true;
         for part in &parts {
-            settled &= self.render_part(input, part, block, &mut layer, &mut glows);
+            settled &= self.render_part(input, part, block, (&mut layer, tint.as_mut()), &mut glows);
         }
         let size = parts.first().map(|p| p.size).unwrap_or(16.0);
         if input.appearance.glow && !glows.is_empty() {
@@ -1111,8 +1160,12 @@ impl PixelRenderer {
                 }
             }
         }
-        let layer = if block.blur > 0.05 { layer.blurred(block.blur) } else { layer };
         let text = input.theme.text;
+        let (layer, tint) = if block.blur > 0.05 { (layer.blurred(block.blur), tint.map(|t| t.blurred_like(block.blur, &layer))) } else { (layer, tint) };
+        if let (Some(tint), Some(lit)) = (tint.as_ref(), input.look.highlight) {
+            self.canvas.draw_tinted(&layer, &tint.data, (block.ix, block.iy), block.clip, (text, lit));
+            return settled;
+        }
         self.canvas.draw_alpha(
             &layer.data,
             layer.w,
@@ -1130,9 +1183,21 @@ impl PixelRenderer {
         input: &FrameInput,
         part: &Part,
         block: &LiveBlock,
-        layer: &mut Mask,
+        (layer, mut tint): (&mut Mask, Option<&mut Mask>),
         glows: &mut Vec<(CacheKey, i32, i32, f32, f32)>,
     ) -> bool {
+        let inactive = input.look.inactive.clamp(0.0, 1.0);
+        let lights = !matches!(part.kind, PartKind::Translation | PartKind::Roman { timed: false, .. });
+        let held = if lights && input.style() == VisualStyle::Flow && block.state == State::Sung && input.prepared.lyrics.kind != SyncKind::Static {
+            1.0 - effects::bloom_sung_dim(block.t - input.prepared.lyrics.lines[block.li].full_end()) as f32
+        } else {
+            0.0
+        };
+        let lit_by = block.active;
+        let dim = move |a: f32, lit: f32| {
+            let lit = (lit * lit_by + held * (1.0 - lit_by)).clamp(0.0, 1.0);
+            (a * (inactive + (1.0 - inactive) * lit), lit)
+        };
         let prepared = input.prepared;
         let kind = prepared.lyrics.kind;
         let style = input.style();
@@ -1185,16 +1250,17 @@ impl PixelRenderer {
         };
 
         let Some(group) = part_group(part.kind, line).filter(|_| kind == SyncKind::Syllable) else {
-            let act = match (part.kind, kind, style) {
-                (PartKind::Translation | PartKind::Roman { .. }, _, _) => 0.62,
+            let (act, lit) = match (part.kind, kind, style) {
+                (PartKind::Translation | PartKind::Roman { .. }, _, _) => (0.62, 0.0),
                 (_, SyncKind::Line, VisualStyle::Flow) => {
-                    lerp(bloom::UNLIT as f64, bloom::LIT as f64, effects::bloom_line_tone(t, line.start, line.end)) as f32
+                    let tone = effects::bloom_line_tone(t, line.start, line.end);
+                    (lerp(bloom::UNLIT as f64, bloom::LIT as f64, tone) as f32, tone as f32)
                 }
                 (_, SyncKind::Line, VisualStyle::Rise) => {
                     let p = process::progress(t, line.start, line.end);
-                    lerp(spring::LINE_UNLIT as f64, spring::ACTIVE_LIT as f64, p) as f32
+                    (lerp(spring::LINE_UNLIT as f64, spring::ACTIVE_LIT as f64, p) as f32, p as f32)
                 }
-                _ => 0.6,
+                _ => (0.6, 0.0),
             };
             let glow = if kind == SyncKind::Line && style == VisualStyle::Rise {
                 effects::SPLINES.line_glow.at(process::progress(t, line.start, line.end)) as f32 * 0.4 * active
@@ -1203,9 +1269,9 @@ impl PixelRenderer {
             };
             let alpha = mix(act);
             for (gi, g) in part.glyphs.iter().enumerate().filter(|(_, g)| !g.blank) {
-                let alpha = raise(alpha, hover_of(gi));
+                let shade = dim(raise(alpha, hover_of(gi)), lit);
                 let z = zoom_of(gi);
-                let placed = self.stamp_glyph(layer, &g.glyph, z.apply((px + g.glyph.x, py + g.baseline)), z.k, |_| alpha);
+                let placed = self.stamp_lit(layer, tint.as_deref_mut(), &g.glyph, z.apply((px + g.glyph.x, py + g.baseline)), z.k, |_| shade);
                 if glow > 0.02
                     && let Some((key, gx, gy)) = placed
                 {
@@ -1350,9 +1416,10 @@ impl PixelRenderer {
                         )
                     };
                     let origin = (origin.0, origin.1 + lift as f32 * size);
-                    let placed = self.stamp_glyph(layer, &g.glyph, origin, scale, move |x| {
+                    let placed = self.stamp_lit(layer, tint.as_deref_mut(), &g.glyph, origin, scale, move |x| {
                         let xf = ((x as f32 - fill_x0) / fill_w) as f64;
-                        raise(mix(lerp(ul as f64, l as f64, effects::spring_fill(fill_p, xf)) as f32), hk)
+                        let fill = effects::spring_fill(fill_p, xf);
+                        dim(raise(mix(lerp(ul as f64, l as f64, fill) as f32), hk), fill as f32)
                     });
                     let glow = glow * active;
                     if glow > 0.02
@@ -1384,14 +1451,14 @@ impl PixelRenderer {
                     let z = zoom_of(gi);
                     let origin = z.apply((origin.0, origin.1 - lift as f32 * size));
                     let scale = scale * z.k;
-                    let placed = self.stamp_glyph(layer, &g.glyph, origin, scale, move |x| {
+                    let placed = self.stamp_lit(layer, tint.as_deref_mut(), &g.glyph, origin, scale, move |x| {
                         let lit_amt = match edge {
                             Some(e) => effects::bloom_edge_lit(e, ((x as f32 - z.tx) / z.k - px) as f64, fade_w),
                             None => {
                                 if done || t >= s_end { 1.0 } else { 0.0 }
                             }
                         };
-                        raise(mix(lerp(ul as f64, l as f64, lit_amt) as f32), hk)
+                        dim(raise(mix(lerp(ul as f64, l as f64, lit_amt) as f32), hk), lit_amt as f32)
                     });
                     if glow > 0.02
                         && let Some((key, gx, gy)) = placed
@@ -1535,7 +1602,7 @@ mod tests {
         let mut renderer = PixelRenderer::new(load_fonts());
         let (glyphs, _) = shape(
             &mut renderer.fonts,
-            ShapeSpec { text: "o", ranges: std::slice::from_ref(&(0..1)), words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700, leading: 1.22 },
+            ShapeSpec { text: "o", ranges: std::slice::from_ref(&(0..1)), words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700, leading: 1.22, tracking: 0.0, italic: false },
         );
         let glyph = glyphs[0].glyph.clone();
         let mut last: Option<(f64, f64)> = None;
@@ -1679,6 +1746,7 @@ mod tests {
             let started = std::time::Instant::now();
             for frame in 0..30 {
                 let input = FrameInput {
+                    look: &crate::render::TextLook::APP,
                     prepared: &prepared,
                     t: t - 0.5 + frame as f64 / 60.0,
                     length: 0.0,
@@ -1728,6 +1796,7 @@ mod tests {
                 loop {
                     let t = start + frame as f64 / 60.0;
                     let input = FrameInput {
+                        look: &crate::render::TextLook::APP,
                         prepared: &prepared,
                         t,
                         length: 0.0,

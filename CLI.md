@@ -12,6 +12,7 @@ Run `rhylo` with no command to open the lyrics window, or `rhylo tui` to show th
 - [`rhylo library`](#rhylo-library)
 - [`rhylo now-playing`](#rhylo-now-playing)
 - [`rhylo update`](#rhylo-update)
+- [`rhylo widget`](#rhylo-widget)
 - [Talking to the running app](#talking-to-the-running-app)
 
 ## Starting the app
@@ -273,6 +274,198 @@ Checks GitHub for a newer release and installs it over the running binary, the s
 | `--force` | Install even when that version is already installed |
 
 Builds running from a `cargo build` `target/` folder don't update themselves. A running Rhylo keeps the old version until you restart it.
+
+## `rhylo widget`
+
+Shows the lyrics on a Wayland layer-shell surface, so bars and shells such as Quickshell, waybar setups or a plain compositor config can put them anywhere on screen. The lyrics look and move exactly like in the window: the same renderer draws them.
+
+```text
+rhylo widget [global options] [widget options]
+```
+
+The widget is a Rhylo of its own. It follows the player, fetches lyrics and uses your config, cache, library, chosen syncs and per-track offsets, so it works without the window open, and several widgets can run at once next to the app. It picks up sync choices and offsets the app saves, but never writes `state.json` or `config.json` itself.
+
+It only shows lyrics. It takes no mouse or keyboard input (clicks go through it to whatever is underneath) and never plays, pauses, seeks or skips, whatever `controls.enabled` says. It needs a compositor with `wlr-layer-shell`, such as Hyprland, Sway, KDE Plasma, niri or river; GNOME doesn't have it. See [QML.md](QML.md) for building it into a Quickshell config.
+
+### How the settings stack up
+
+Later steps win:
+
+1. Your `config.json`, reloaded live like the app does (`general.liveReload`).
+2. The widget's own defaults: only the lyrics, no header, album art, progress or status bar, no background.
+3. The flags below, `--set` and the shortcuts `--style`, `--preset`, `--player` and `--offset`.
+4. Changes sent over the widget's [socket](#the-widgets-socket) with `set`, using the same names as the flags.
+
+None of it is saved. Settings changed in the app or with `rhylo settings` reach the widget through the live reload, unless a later step sets them.
+
+### The canvas
+
+The surface the widget opens is a fixed canvas: it covers the largest area the lyrics may ever need and never moves, because moving a layer surface takes a round trip to the compositor and stutters. Inside it, the lyrics are drawn in a content rectangle and cut to a clip rectangle, both in the canvas's own pixels, starting at its top left corner. Without the socket both are the whole canvas, or `--clip`. Moving the content only shifts the lyrics, it doesn't lay them out again, so a shell can slide them in smoothly.
+
+The canvas never reserves space on the screen, and it ignores the space other panels reserve, so it can sit right on top of a bar. Use `--margin` to keep a standalone widget clear of one.
+
+### Placement
+
+| Option | What it does |
+| --- | --- |
+| `--name <NAME>` | Name this widget so several can run at once. It picks the socket (`$XDG_RUNTIME_DIR/rhylo/widget-NAME.sock`) and the layer namespace (`rhylo-widget-NAME`). Letters, digits, dots, dashes and underscores. Default `default` |
+| `--output <OUTPUT>` | Show the widget on this monitor, e.g. `DP-1`. It waits for the monitor and comes back when it is plugged in again. Default: the compositor picks, `any` |
+| `--layer <background\|bottom\|top\|overlay>` | Layer-shell layer to sit on: `background` and `bottom` stay under windows, `top` and `overlay` above them. Default `top` |
+| `--anchor <EDGES>` | Screen edges to stick to, comma separated from `top`, `bottom`, `left`, `right`, or `all` or `none` for the middle. Default `bottom` |
+| `--margin <PX>` | Gap to the anchored edges in pixels: `ALL`, `VERTICAL,HORIZONTAL` or `TOP,RIGHT,BOTTOM,LEFT`. Default `0,0,48,0` |
+| `--size <WxH>` | Size of the canvas in pixels, e.g. `900x200`. `0` stretches it between two opposite anchors, so a width of 0 needs `--anchor left,right` and a height of 0 needs `top,bottom`. Default `900x200` |
+
+### Layout
+
+| Option | What it does |
+| --- | --- |
+| `--lines <N>` | Show at most this many lines around the current one. `1` makes a single-line karaoke strip, `0` fills the content rectangle. Default `0` |
+| `--focus <0..1>` | Where the current line sits, from 0 (top) to 1 (bottom). Default `0.5` |
+| `--align <left\|center\|right>` | Line up the lyrics on this side. `auto` follows the app's alignment, the default |
+| `--padding <PX>` | Space between the content rectangle's edges and the lyrics in pixels. Default `16` |
+| `--inner-fade <EDGES>` | Soft gradient on these edges of the lyrics area, the same one the window draws, so lines don't appear out of nowhere: `top`, `bottom`, `top,bottom`, `all` (the same as `top,bottom`) or `none`. Default `top,bottom` |
+| `--inner-fade-size <PX>` | How far the inner fade reaches in pixels. `auto`, the default, matches the window: 14% of the lyrics area's height, at most 110. With `--lines` it is half the gap between lines, so only the lines scrolling in and out fade and the ones in the window stay solid |
+
+The inner fade starts at the edges of the lyrics area, inside `--padding`, and moves with the text. `--fade-edges` is something else: it feathers the clip rectangle, so it also fades the background and works on the left and right.
+
+### Font
+
+| Option | What it does |
+| --- | --- |
+| `--font <FAMILY>` | Font family for the lyrics. Default: the window's lyrics font (`desktop.fontFamily`) |
+| `--font-weight <WEIGHT>` | Font weight, 100 to 900 or `thin`, `light`, `regular`, `medium`, `semibold`, `bold`, `extrabold`, `black`. Default: the window's (`desktop.fontWeight`) |
+| `--font-size <PX>` | Font size in pixels, 6 to 400. Unlike the window's text size it is an exact size. Default: `desktop.textSize` |
+| `--line-height <MULTIPLE>` | Line height as a multiple of the font size, 0.6 to 4. The space between lines grows with it. Default: the style's own |
+| `--letter-spacing <EM>` | Extra space between letters in em, -0.2 to 1. Default `0` |
+| `--italic` | Slant the lyrics |
+
+`auto` puts the font options back to their defaults over the socket.
+
+### Colour
+
+| Option | What it does |
+| --- | --- |
+| `--color <album\|theme\|#HEX>` | Lyrics colour: `album` takes it from the cover, `theme` is the window's text colour, or give `#rgb` or `#rrggbb`. Default `theme` |
+| `--highlight-color <album\|theme\|#HEX>` | Colour of the words being sung. When a line ends it fades straight to the lyrics colour at its resting opacity. Default: the lyrics colour (`auto`) |
+| `--inactive-opacity <0..1>` | Multiply the opacity of everything that isn't being sung. Default `1` |
+| `--shadow <0..1>` | Soft dark shadow under the text so it stays readable over busy wallpapers, 0 for none. Default `0` |
+| `--outline <PX>` | Dark outline this many pixels wide around the text, 0 to 6, 0 for none. Default `0` |
+
+With glow on (`--set appearance.glow=on`), the glow takes the highlight colour, or the lyrics colour when only `--color` is set. With neither, it glows like the window: the lyrics colour in Flow, the theme's accent in Rise.
+
+### Background
+
+| Option | What it does |
+| --- | --- |
+| `--background <none\|solid\|scenery>` | What is drawn behind the lyrics: nothing, a solid colour, or the window's scenery in the album's colours (`desktop.scenery` picks drift, still or solid). Default `none` |
+| `--background-color <#HEX>` | Colour of the solid background, `#rgb`, `#rrggbb` or `#rrggbbaa`. Default `#0f0f14b8` |
+| `--opacity <0..1>` | Opacity of the background; the lyrics stay fully visible. Default `1` |
+
+The background fills the clip rectangle, so `--clip-radius` rounds it too.
+
+### Idle
+
+| Option | What it does |
+| --- | --- |
+| `--hide-when-idle` | Fade the widget out while playback is paused or there are no lyrics. It draws nothing while hidden |
+| `--idle-text <TEXT>` | Show this text when there are no lyrics, e.g. `♪`. Default: nothing |
+
+### Clip
+
+| Option | What it does |
+| --- | --- |
+| `--clip <X,Y,W,H>` | Only draw inside this rectangle of the canvas, in pixels. The socket's `geometry` command changes it live. `none` is the whole canvas, the default |
+| `--clip-radius <PX>` | Round the clip rectangle's corners by this radius in pixels. Default `0` |
+| `--fade-edges <EDGES>` | Feather these edges of the clip so lines fade out as they scroll away, comma separated from `top`, `bottom`, `left`, `right`, or `all` or `none`. Default `none` |
+| `--fade-size <PX>` | How far the feathered edges reach in pixels. Default `24` |
+
+These are for setups without a shell talking to the socket. To soften only where the lyrics start and end, use [`--inner-fade`](#layout) instead.
+
+### Settings for this widget
+
+| Option | What it does |
+| --- | --- |
+| `--set <KEY=VALUE>` | Change any [setting key](#setting-keys) just for this widget, e.g. `--set appearance.style=flow`. Repeat it for more |
+| `--style <rise\|flow>` | Use this animation style |
+| `--preset <rhylo\|spicy-lyrics>` | Use this look preset |
+| `--player <NAME>` | Only follow this player: a process name, MPRIS bus name or player identity |
+| `--offset <MS>` | Use this global sync offset in milliseconds. Positive shows lines earlier |
+
+The [global options](#global-options) work too. With `--base-directory` the socket moves to the state folder like the app's.
+
+```sh
+rhylo widget --anchor top,left,right --size 0x48 --lines 1 --align center --font-size 20 --shadow 0.6
+rhylo widget --name desk --layer bottom --anchor none --size 1000x420 --style flow --background scenery --clip-radius 24 --fade-edges top,bottom --fade-size 60
+rhylo widget --name side --anchor right --size 520x700 --inner-fade top --inner-fade-size 80 --color "#ffffff" --highlight-color album
+```
+
+### The widget's socket
+
+Each widget listens on `$XDG_RUNTIME_DIR/rhylo/widget-NAME.sock` (in the state folder with a base directory). It speaks the same JSON lines as the app's socket: send one JSON object per line and read one answer per line, `{"ok": true, …}` or `{"ok": false, "error": "…"}`. Nothing sent here is saved.
+
+```sh
+echo '{"cmd": "set", "key": "font-size", "value": 28}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/rhylo/widget-default.sock
+```
+
+#### `geometry`
+
+Moves the content and clip rectangles inside the canvas. Every field is optional; the ones left out keep their value, and `null` puts `content`, `clip` or `radius` back to the default.
+
+```json
+{"cmd": "geometry", "content": [24, 8, 600, 180], "clip": [24, 8, 600, 140], "radius": 18, "opacity": 0.9, "visible": true}
+```
+
+| Field | What it is |
+| --- | --- |
+| `content` | Where the lyrics are laid out: `[x, y, width, height]` or `{"x", "y", "width", "height"}`, in the canvas's pixels |
+| `clip` | Where they may show, the same way. Overrides `--clip` |
+| `radius` | Corner radius of the clip. Overrides `--clip-radius` |
+| `opacity` | Opacity of the whole widget, 0 to 1 |
+| `visible` | `false` fades the widget out and `true` back in, like `hide` and `show` |
+
+Answer: `{"ok": true}`. A shell can send this every frame while something animates; only changed values cost a redraw.
+
+#### `set`
+
+Changes options or settings. Use a widget option's name without the dashes, a [setting key](#setting-keys), or `style`, `preset`, `player` or `offset`. Values are text, numbers or `true`/`false`, checked the same way as the flags. Either one at a time:
+
+```json
+{"cmd": "set", "key": "highlight-color", "value": "#ffd479"}
+```
+
+or several, all or nothing:
+
+```json
+{"cmd": "set", "values": {"lines": 3, "italic": true, "appearance.style": "flow", "anchor": "top,right", "size": "460x320"}}
+```
+
+Answer: `{"ok": true, "options": {…}}` with every widget option as its flag value. Changing `output` or `layer` opens the canvas again; `anchor`, `margin` and `size` move it. `name` can't change while the widget runs, and `controls.*` is refused.
+
+#### `show` and `hide`
+
+```json
+{"cmd": "hide"}
+```
+
+Fades the widget out or back in. A hidden widget draws nothing. Answer: `{"ok": true}`.
+
+#### `state`
+
+```json
+{"cmd": "state"}
+```
+
+Answers with the widget's state and what it is playing:
+
+```json
+{"ok": true, "name": "default", "socket": "/run/user/1000/rhylo/widget-default.sock", "mapped": true, "output": "DP-1", "size": [900, 200], "scale": 1.25, "visible": true, "shown": 1.0, "idle": false, "playing": true, "lyrics": "ready", "geometry": {"content": null, "clip": null, "radius": null, "opacity": 1.0}, "options": {"lines": "0", "font-size": "auto", …}, "track": {…}}
+```
+
+`lyrics` is `ready`, `loading`, `not-found`, `no-track`, `no-player` or `unsupported`; `idle` is true while paused or without lyrics; `shown` is how far the show/hide fade is; `track` has the same fields as [`now-playing --json`](#rhylo-now-playing).
+
+#### App commands
+
+`now-playing`, `reload-config` and `library-changed` work as on the [app's socket](#talking-to-the-running-app), e.g. `{"cmd": "now-playing"}`.
 
 ## Talking to the running app
 

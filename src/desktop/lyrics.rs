@@ -21,6 +21,7 @@ pub fn row_height(cfg: &Config, scale: f32) -> f32 {
 }
 
 pub struct Input<'a> {
+    pub look: &'a crate::render::TextLook,
     pub prepared: &'a Prepared,
     pub prepared_id: usize,
     pub credits_in_header: bool,
@@ -140,6 +141,7 @@ impl LyricsView {
         let mut theme = *input.theme;
         theme.paint = Background::None;
         let frame_input = FrameInput {
+            look: input.look,
             prepared: input.prepared,
             t: input.t,
             length: input.length,

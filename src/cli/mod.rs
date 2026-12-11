@@ -4,6 +4,7 @@ mod paths;
 pub mod providers;
 mod settings;
 mod update;
+pub mod widget;
 
 use clap::{Args, Parser, Subcommand};
 
@@ -123,6 +124,10 @@ impl Cli {
                 launch.merge(tui.launch);
                 Entry::Tui
             }
+            Command::Widget(mut widget) => {
+                launch.merge(widget.session.launch());
+                Entry::Widget(widget)
+            }
             other => Entry::Command(Box::new(other)),
         });
         (entry, launch)
@@ -143,6 +148,7 @@ impl LaunchArgs {
 
 pub enum Entry {
     Tui,
+    Widget(Box<widget::WidgetArgs>),
     Command(Box<Command>),
 }
 
@@ -156,6 +162,11 @@ pub struct TuiArgs {
 pub enum Command {
     #[command(about = "Show the lyrics in this terminal instead of a window")]
     Tui(TuiArgs),
+    #[command(
+        about = "Show the lyrics on a layer-shell surface for Wayland bars and shells such as Quickshell",
+        after_help = "The widget follows the player and fetches lyrics on its own, with your config, cache, library, chosen syncs and offsets. It is display only: clicks go through it and it never controls playback.\nSettings stack up: config.json (live reloaded), then the widget's defaults (lyrics only, no background), then these flags and --set, then changes sent over its socket. Nothing is saved.\nSee CLI.md for the socket commands and QML.md for using it from Quickshell."
+    )]
+    Widget(Box<widget::WidgetArgs>),
     #[command(about = "Show where Rhylo keeps its files")]
     Paths(paths::PathsArgs),
     #[command(about = "Read and change the settings (everything except the lyrics providers)")]
@@ -278,7 +289,7 @@ pub fn read_value(value: Option<String>, what: &str) -> String {
 
 pub async fn run(command: Command) -> i32 {
     match command {
-        Command::Tui(_) => 2,
+        Command::Tui(_) | Command::Widget(_) => 2,
         Command::Paths(args) => paths::run(args),
         Command::Settings(args) => settings::run(args),
         Command::Providers(args) => providers::run(args),

@@ -1,6 +1,6 @@
 [package]
 name = "rhylo"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 
 [dependencies]
@@ -18,14 +18,18 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 libc = "0.2"
 quick-xml = "0.42.0"
 ratatui = "0.30.2"
+raw-window-handle = "0.6.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "query", "gzip"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_yaml_ng = "0.10.0"
+smithay-client-toolkit = { version = "0.19.2", default-features = false, features = ["calloop"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "net", "io-util"] }
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.3"
+wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "gles", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
 zbus ={ version = "6.4.0", default-features = false, features = ["tokio", "proxy"] }

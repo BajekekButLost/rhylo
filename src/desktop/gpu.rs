@@ -17,9 +17,16 @@ pub struct Gpu {
 
 impl Gpu {
     pub fn new(window: Arc<Window>, display: OwnedDisplayHandle) -> Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display)));
         let size = window.inner_size();
-        let surface = instance.create_surface(window).context("creating the window surface")?;
+        Self::for_target(window, display, (size.width, size.height), &[wgpu::PresentMode::Fifo])
+    }
+
+    pub fn for_target<D>(target: impl Into<wgpu::SurfaceTarget<'static>>, display: D, size: (u32, u32), presents: &[wgpu::PresentMode]) -> Result<Self>
+    where
+        D: wgpu::wgt::WgpuHasDisplayHandle,
+    {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display)));
+        let surface = instance.create_surface(target).context("creating the window surface")?;
         let adapter = match display_adapter(&instance, &surface) {
             Some(a) => a,
             None => futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -47,13 +54,9 @@ impl Gpu {
             .into_iter()
             .find(|m| caps.alpha_modes.contains(m))
             .unwrap_or(caps.alpha_modes[0]);
-        let present = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
-            wgpu::PresentMode::Fifo
-        } else {
-            caps.present_modes[0]
-        };
+        let present = presents.iter().copied().find(|p| caps.present_modes.contains(p)).unwrap_or(caps.present_modes[0]);
         let mut config = surface
-            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .get_default_config(&adapter, size.0.max(1), size.1.max(1))
             .context("the window surface cannot be configured")?;
         config.format = format;
         config.alpha_mode = alpha;

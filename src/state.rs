@@ -28,6 +28,8 @@ pub struct State {
     pub maximized: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped_update: Option<String>,
+    #[serde(skip)]
+    pub read_only: bool,
 }
 
 impl State {
@@ -42,7 +44,15 @@ impl State {
             .unwrap_or_default()
     }
 
+    pub fn stamp() -> Option<(std::time::SystemTime, u64)> {
+        let meta = fs::metadata(Self::path()).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
     pub fn save(&self) {
+        if self.read_only {
+            return;
+        }
         let path = Self::path();
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);

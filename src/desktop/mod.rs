@@ -1,24 +1,24 @@
 mod dialogs;
 mod field;
-mod gpu;
+pub(crate) mod gpu;
 mod icons;
 mod input;
 mod library_view;
 mod logo;
-mod lyrics;
+pub(crate) mod lyrics;
 mod menu;
-mod motion;
+pub(crate) mod motion;
 mod notes_view;
-mod paint;
+pub(crate) mod paint;
 mod perf;
 mod player_menu;
 mod players_view;
-mod renderer;
-mod scenery;
+pub(crate) mod renderer;
+pub(crate) mod scenery;
 mod scroll;
 mod settings_view;
 mod syncs_view;
-mod text;
+pub(crate) mod text;
 mod tour;
 mod ui;
 mod update_view;
@@ -82,7 +82,7 @@ pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
     Ok(())
 }
 
-fn frame_step(max_fps: u32, refresh: f64) -> Option<Duration> {
+pub(crate) fn frame_step(max_fps: u32, refresh: f64) -> Option<Duration> {
     let step = 1.0 / max_fps.clamp(10, 480) as f64;
     (max_fps > 0 && step > refresh * 1.05).then(|| Duration::from_secs_f64(step))
 }

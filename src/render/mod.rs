@@ -16,7 +16,52 @@ pub struct Follow {
     pub offset: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextLook {
+    pub align: Option<TextAlign>,
+    pub padding: Option<f32>,
+    pub focus: Option<f32>,
+    pub line_height: Option<f32>,
+    pub letter_spacing: f32,
+    pub italic: bool,
+    pub highlight: Option<Rgb>,
+    pub glow: Option<Rgb>,
+    pub inactive: f32,
+    pub shadow: f32,
+    pub outline: f32,
+}
+
+impl TextLook {
+    pub const APP: TextLook = TextLook {
+        align: None,
+        padding: None,
+        focus: None,
+        line_height: None,
+        letter_spacing: 0.0,
+        italic: false,
+        highlight: None,
+        glow: None,
+        inactive: 1.0,
+        shadow: 0.0,
+        outline: 0.0,
+    };
+}
+
+impl Default for TextLook {
+    fn default() -> Self {
+        Self::APP
+    }
+}
+
 pub struct FrameInput<'a> {
+    pub look: &'a TextLook,
     pub prepared: &'a Prepared,
     pub t: f64,
     pub length: f64,

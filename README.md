@@ -198,6 +198,8 @@ Options choose other locations for the config file, the state file, the cache an
 
 Every command, option and output format is described in **[CLI.md](CLI.md)**. `rhylo --help` and `rhylo <command> --help` list them too.
 
+`rhylo widget` puts the lyrics on a layer-shell surface for Wayland bars and shells; **[QML.md](QML.md)** shows how to build it into a Quickshell config.
+
 ## Key bindings
 
 Every key and the window's mouse actions are listed in **[KEYBINDINGS.md](KEYBINDINGS.md)**. In the terminal, press `?` to see them.

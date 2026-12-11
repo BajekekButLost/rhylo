@@ -694,6 +694,7 @@ mod tests {
         let area = Rect::new(0, 0, 40, 3);
         let mut buf = Buffer::empty(area);
         let input = FrameInput {
+            look: &crate::render::TextLook::APP,
             prepared: &prepared,
             t: 50.0,
             length: 100.0,
