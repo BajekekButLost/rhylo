@@ -306,7 +306,9 @@ impl Shell {
                 quads: self.frame.scene.quads.len() + self.frame.overlay.quads.len(),
                 size: (w, h),
                 scale,
-                max_fps: app.cfg.desktop.max_fps,
+                max_fps,
+                refresh: (1.0 / self.interval) as f32,
+                vsync: frame_step(max_fps, self.interval).is_none(),
             };
             let mut pen = paint::Pen {
                 text,
