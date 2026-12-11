@@ -21,6 +21,8 @@ Item {
     property var lineFocus
     property var align
     property var padding
+    property var innerFade
+    property var innerFadeSize
     property var fontFamily
     property var fontWeight
     property var fontSize
@@ -56,6 +58,7 @@ Item {
 
     readonly property var options: [
         ["lines", "lines"], ["lineFocus", "focus"], ["align", "align"], ["padding", "padding"],
+        ["innerFade", "inner-fade"], ["innerFadeSize", "inner-fade-size"],
         ["fontFamily", "font"], ["fontWeight", "font-weight"], ["fontSize", "font-size"], ["lineHeight", "line-height"],
         ["letterSpacing", "letter-spacing"], ["italic", "italic"], ["textColor", "color"], ["highlightColor", "highlight-color"],
         ["inactiveOpacity", "inactive-opacity"], ["shadow", "shadow"], ["outline", "outline"], ["background", "background"],

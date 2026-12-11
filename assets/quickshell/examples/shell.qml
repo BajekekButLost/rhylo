@@ -169,8 +169,8 @@ ShellRoot {
                 fontSize: 24
                 padding: 18
                 lineFocus: 0.35
-                fadeEdges: ["top", "bottom"]
-                fadeSize: 48
+                innerFade: ["top", "bottom"]
+                innerFadeSize: 48
                 highlightColor: "album"
             }
         }
