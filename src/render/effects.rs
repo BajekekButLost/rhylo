@@ -259,7 +259,7 @@ pub fn bloom_dots(t: f64, start: f64, end: f64) -> [Dot; 3] {
     let exit_at = (dur - 500.0 - 750.0).max(0.0);
     let share = (exit_at + 750.0) / 3.0;
     let cycles = (exit_at / 4000.0).floor();
-    let breath = if cycles >= 1.0 && local < cycles * 4000.0 {
+    let breath = if cycles >= 1.0 && local < exit_at {
         let cycle_len = exit_at / cycles;
         let phase = (local % cycle_len) / cycle_len;
         if phase < 0.5 {
@@ -325,6 +325,25 @@ mod tests {
         assert_eq!(spring_fill(1.0, 0.99), 1.0);
         assert!(spring_fill(0.5, 0.2) > 0.9);
         assert!(spring_fill(0.5, 0.8) < 0.1);
+    }
+
+    #[test]
+    fn interlude_dots_never_jump_in_size() {
+        for dots in [bloom_dots as fn(f64, f64, f64) -> [Dot; 3], spring_dots] {
+            for tenths in 20..200 {
+                let end = tenths as f64 / 10.0;
+                let mut last = dots(0.0, 0.0, end).map(|d| d.scale);
+                let mut t = 0.0;
+                while t < end - 0.5 {
+                    t += 0.002;
+                    let now = dots(t, 0.0, end).map(|d| d.scale);
+                    for i in 0..3 {
+                        assert!((now[i] - last[i]).abs() < 0.02, "{end} s interlude: dot {i} jumps from {} to {} at {t}", last[i], now[i]);
+                    }
+                    last = now;
+                }
+            }
+        }
     }
 
     #[test]
