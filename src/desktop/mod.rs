@@ -404,7 +404,8 @@ impl Shell {
 
     fn open_menu(&mut self) {
         let Some(at) = self.cursor else { return };
-        if !matches!(self.app().overlay, Overlay::None) || self.ui.guide_rect.is_some_and(|r| r.contains(at.0, at.1)) {
+        let beside = self.ui.beside_dock(&self.core.as_ref().expect("core").app, at.0, at.1);
+        if !(matches!(self.app().overlay, Overlay::None) || beside) || self.ui.guide_rect.is_some_and(|r| r.contains(at.0, at.1)) {
             return;
         }
         let line = self.current_line();
@@ -575,7 +576,7 @@ impl Shell {
             self.field_drag = (count == 1).then_some(p);
             return;
         }
-        let overlay = !matches!(self.app().overlay, Overlay::None);
+        let overlay = !matches!(self.app().overlay, Overlay::None) && !self.ui.beside_dock(&self.core.as_ref().expect("core").app, x, y);
         if overlay {
             match hit {
                 Some(Hit::Target(Target::Row(i))) => self.app().overlay_activate(i),
@@ -590,7 +591,6 @@ impl Shell {
                     self.ui.nav_choice = Some(!self.ui.nav_collapsed);
                     self.app().dirty = true;
                 }
-                Some(Hit::Backdrop) if self.ui.docked && matches!(self.app().overlay, Overlay::Settings(_)) => {}
                 Some(Hit::Key(row, code)) => self.app().settings_key(row, code),
                 Some(Hit::RowKey(row, code)) => self.app().overlay_key(row, code),
                 Some(Hit::Set(row, value)) => self.app().settings_direct(row, value),
@@ -696,7 +696,7 @@ impl Shell {
         if self.ui.scroll.wheel(x, y, dy, smooth).is_some() {
             return;
         }
-        let overlay = !matches!(self.app().overlay, Overlay::None);
+        let overlay = !matches!(self.app().overlay, Overlay::None) && !self.ui.beside_dock(&self.core.as_ref().expect("core").app, x, y);
         if overlay || self.ui.guide_rect.is_some_and(|r| r.contains(x, y)) {
             return;
         }

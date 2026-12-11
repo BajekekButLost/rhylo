@@ -379,6 +379,10 @@ pub struct Built {
 }
 
 impl Ui {
+    pub fn beside_dock(&self, app: &App, x: f32, y: f32) -> bool {
+        self.docked && matches!(app.overlay, Overlay::Settings(_)) && !self.dock.contains(x, y)
+    }
+
     pub fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
         self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h.clone())
     }
@@ -736,7 +740,7 @@ impl Ui {
                     pen.panel(full, &Panel { glass: 0.7 * k, ..Panel::flat([0.0, 0.0, 0.0, 0.26], 0.0) });
                     pen.chunk();
                 }
-                if overlay_open {
+                if overlay_open && !(self.docked && settings_open) {
                     self.hits.push((full, Hit::Backdrop));
                 }
                 let mark = pen.layer.mark();
@@ -1372,10 +1376,10 @@ impl Ui {
         if !app.can_control() || ctx.cursor_hidden {
             return None;
         }
-        if !matches!(app.overlay, Overlay::None) || self.menu.as_ref().is_some_and(|m| m.open) {
+        let (x, y) = ctx.cursor?;
+        if !(matches!(app.overlay, Overlay::None) || self.beside_dock(app, x, y)) || self.menu.as_ref().is_some_and(|m| m.open) {
             return None;
         }
-        let (x, y) = ctx.cursor?;
         if self.placed_fields.iter().any(|p| p.area.contains(x, y)) {
             return None;
         }
