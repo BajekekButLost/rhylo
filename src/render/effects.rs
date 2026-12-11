@@ -70,6 +70,7 @@ pub mod bloom {
     pub const HIGHLIGHT_SPRING: (f64, f64, f64) = (1.0, 322.0, 24.0);
     pub const RELEASE_SPRING: (f64, f64, f64) = (2.0, 300.0, 50.0);
     pub const TOUCH_DOWN_SCALE: f32 = 0.95;
+    pub const MAX_END_OFFSET: f64 = 0.5;
     pub const DESELECTED_SCALE: f64 = 0.98;
     pub const BG_DESELECTED_SCALE: f64 = 0.9;
     pub const LIFT_SPRING: (f64, f64, f64) = (1.0, 14.0, 7.0);

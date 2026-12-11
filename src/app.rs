@@ -403,7 +403,11 @@ impl App {
             } else {
                 self.cfg.lyrics.interlude_threshold_secs
             },
-            extend_lines: self.cfg.appearance.style == VisualStyle::Flow || fade,
+            extend_lines: if fade {
+                Some(f64::INFINITY)
+            } else {
+                (self.cfg.appearance.style == VisualStyle::Flow).then_some(crate::render::effects::bloom::MAX_END_OFFSET)
+            },
             join_split_words: self.cfg.lyrics.join_split_words,
             fix_background: self.cfg.lyrics.fix_background_lines,
             background_interludes: self.cfg.lyrics.interludes_over_background || !self.cfg.lyrics.background_vocals,
