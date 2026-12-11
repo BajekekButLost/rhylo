@@ -3155,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "rhylo"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

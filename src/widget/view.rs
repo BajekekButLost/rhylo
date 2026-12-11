@@ -243,7 +243,8 @@ impl View {
             frame.lyrics_dirty = out.changed;
             if let Some((r, alpha)) = self.lyrics.placed {
                 let window = area;
-                let f = if opts.lines > 0 { gap * 0.5 } else { (window.h * 0.14).min(110.0 * s) };
+                let auto = if opts.lines > 0 { gap * 0.5 } else { (window.h * 0.14).min(110.0 * s) };
+                let f = opts.inner_fade_size.map_or(auto, |px| (px * s).min(window.h * 0.5));
                 let [top, bottom] = opts.inner_fade.map(|on| if on { f } else { 0.0 });
                 frame.scene.quads.insert(quad_at, Quad {
                     rect: [r.x, r.y, r.w, r.h],
