@@ -1,4 +1,22 @@
+pub mod apple;
 pub mod store;
+
+use store::{Found, Store};
+
+pub async fn lookup(client: &reqwest::Client, store: &Store, artists: &[String], album: &str, missing_days: u32) -> anyhow::Result<Option<Found>> {
+    let artist = artists.first().map(String::as_str).unwrap_or_default();
+    let key = lookup_key(artist, album);
+    if let Some(saved) = store.get(&key, missing_days) {
+        return Ok(saved);
+    }
+    let found = apple::find(client, store, &apple::Query { artists, album }).await?;
+    store.put(&key, found.as_ref());
+    Ok(found)
+}
+
+pub fn forget(store: &Store, artists: &[String], album: &str) {
+    store.forget(&lookup_key(artists.first().map(String::as_str).unwrap_or_default(), album));
+}
 
 pub fn edition_free(album: &str) -> String {
     let mut current = album.trim().to_string();
@@ -68,6 +86,21 @@ mod tests {
         assert_eq!(edition_free("Alive 2007 - Live Deluxe Edition"), "Alive 2007 - Live Deluxe Edition");
         assert_eq!(edition_free("(Deluxe)"), "(Deluxe)");
         assert_eq!(edition_free("Folklore (Bonus Track Version)"), "Folklore");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn finds_motion_artwork_live() {
+        let dir = std::env::temp_dir().join(format!("rhylo-covers-live-{}", std::process::id()));
+        let store = Store::new(dir);
+        let client = crate::providers::http_client();
+        let artists = vec!["Gorillaz".to_string()];
+        let found = lookup(&client, &store, &artists, "Plastic Beach (Deluxe Version)", 30).await.unwrap().unwrap();
+        assert!(found.square.is_some() && found.tall.is_some());
+        assert_eq!(store.get(&lookup_key("Gorillaz", "Plastic Beach"), 30), Some(Some(found)));
+        let none = lookup(&client, &store, &artists, "An Album That Does Not Exist 9x", 30).await.unwrap();
+        assert!(none.is_none());
+        store.clear().unwrap();
     }
 
     #[test]
