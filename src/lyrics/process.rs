@@ -44,7 +44,7 @@ pub struct Item {
 pub struct PrepareOptions {
     pub interludes: bool,
     pub interlude_threshold: f64,
-    pub extend_lines: bool,
+    pub extend_lines: Option<f64>,
     pub join_split_words: bool,
     pub fix_background: bool,
     pub background_interludes: bool,
@@ -202,13 +202,13 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
         return Prepared { lyrics, items };
     }
     let n = lyrics.lines.len();
-    if opts.extend_lines {
+    if let Some(max) = opts.extend_lines {
         for i in 0..n.saturating_sub(1) {
             let next_start = lyrics.lines[i + 1].start;
             let line = &mut lyrics.lines[i];
             let gap = next_start - line.end;
             if gap > 0.0 && gap < opts.interlude_threshold {
-                line.end = next_start;
+                line.end = next_start.min(line.end + max);
             }
         }
     }
@@ -302,7 +302,7 @@ mod tests {
         PrepareOptions {
             interludes: true,
             interlude_threshold: 3.0,
-            extend_lines: false,
+            extend_lines: None,
             join_split_words: false,
             fix_background: false,
             background_interludes: false,
@@ -324,6 +324,22 @@ mod tests {
         assert!(matches!(p.items[3].kind, ItemKind::Interlude { .. }));
         assert_eq!(p.scroll_target(7.2), 1);
         assert_eq!(p.scroll_target(10.0), 3);
+    }
+
+    #[test]
+    fn extended_lines_stop_at_their_cap() {
+        let l = Lyrics {
+            kind: SyncKind::Line,
+            lines: vec![line(1.0, 2.0, "a"), line(4.0, 5.0, "b"), line(5.3, 6.0, "c")],
+            credits: Credits::default(),
+            language: None,
+            instrumental: false,
+        };
+        let capped = prepare(&l, PrepareOptions { extend_lines: Some(0.5), ..opts() });
+        assert_eq!(capped.lyrics.lines[0].end, 2.5);
+        assert_eq!(capped.lyrics.lines[1].end, 5.3);
+        let full = prepare(&l, PrepareOptions { extend_lines: Some(f64::INFINITY), ..opts() });
+        assert_eq!(full.lyrics.lines[0].end, 4.0);
     }
 
     #[test]

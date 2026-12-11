@@ -1,23 +1,33 @@
 use std::collections::HashMap;
 
-use super::effects::{SCROLL_CURVE, ripple_delay};
-use crate::anim::Spring;
+use super::effects::{SCROLL_CURVE, ripple_delay, spring_step};
+use crate::anim::{Spring, physical};
 
 const MANUAL_SPEEDUP: f64 = 3.0;
+const SPRING_REST: f64 = 0.0005;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollPhysics {
+    pub spring: (f64, f64, f64),
+    pub line_delay: f64,
+}
 
 #[derive(Debug, Clone, Copy)]
 struct Tween {
     from: f64,
     start: f64,
     duration: f64,
+    spring: Option<((f64, f64, f64), f64)>,
 }
 
 impl Tween {
     fn value(&self, now: f64) -> f64 {
         if now <= self.start {
-            self.from
-        } else {
-            self.from * (1.0 - SCROLL_CURVE.ease((now - self.start) / self.duration))
+            return self.from;
+        }
+        match self.spring {
+            Some((spring, rate)) => self.from * (1.0 - spring_step((now - self.start) * rate, spring)),
+            None => self.from * (1.0 - SCROLL_CURVE.ease((now - self.start) / self.duration)),
         }
     }
 
@@ -66,6 +76,14 @@ pub struct ScrollInput<'a> {
     pub viewport: f64,
     pub manual: bool,
     pub speed: f64,
+    pub physics: Option<ScrollPhysics>,
+}
+
+fn settle_time((mass, stiffness, damping): (f64, f64, f64)) -> f64 {
+    let (freq, z) = physical((mass, stiffness, damping));
+    let w = freq * std::f64::consts::TAU;
+    let decay = if z < 1.0 { z * w } else { w * (z - (z * z - 1.0).sqrt()) };
+    (1.0 / SPRING_REST).ln() / decay.max(1e-6)
 }
 
 impl Scroller {
@@ -101,9 +119,12 @@ impl Scroller {
             viewport,
             manual,
             speed,
+            physics,
         } = input;
         let speed = speed.clamp(0.1, 5.0);
-        self.spring.frequency = if manual { speed * MANUAL_SPEEDUP } else { speed };
+        let (freq, damping) = physics.map_or((1.0, 1.0), |p| physical(p.spring));
+        self.spring.frequency = if manual { freq * speed * MANUAL_SPEEDUP } else { freq * speed };
+        self.spring.damping = damping;
         self.tweens.retain(|_, t| !t.done(now));
         self.jumped = !self.initialized || (desired - self.base).abs() > viewport * 1.5;
         if !self.initialized {
@@ -142,7 +163,10 @@ impl Scroller {
             return;
         }
         let old_base = self.base;
-        let duration = super::effects::scroll_duration(silence) / speed;
+        let duration = match physics {
+            Some(p) => settle_time(p.spring) / speed,
+            None => super::effects::scroll_duration(silence) / speed,
+        };
         let lo = tops.partition_point(|&y| y < old_base.min(desired) - viewport);
         let hi = tops.partition_point(|&y| y < old_base.max(desired) + viewport * 2.0);
         for (item, _) in tops.iter().enumerate().take(hi).skip(lo) {
@@ -152,10 +176,10 @@ impl Scroller {
                 self.tweens.remove(&item);
                 continue;
             }
-            let delay = if target_changed && item > target {
-                ripple_delay(item - target) / speed
-            } else {
-                0.0
+            let delay = match physics {
+                _ if !target_changed || item <= target => 0.0,
+                Some(p) => p.line_delay * (item - target) as f64 / speed,
+                None => ripple_delay(item - target) / speed,
             };
             self.tweens.insert(
                 item,
@@ -163,6 +187,7 @@ impl Scroller {
                     from,
                     start: now + delay,
                     duration,
+                    spring: physics.map(|p| (p.spring, speed)),
                 },
             );
         }
@@ -191,12 +216,39 @@ mod tests {
             viewport: 20.0,
             manual: false,
             speed: 1.0,
+            physics: None,
         };
         s.update(input(0.0, 0.0, 0));
         s.update(input(1.0, 3.0, 1));
         assert_eq!(s.base(), 3.0);
         assert!((s.item_offset(2, 1.0) - 3.0).abs() < 1e-9);
         assert!(s.item_offset(2, 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn spring_ripple_cascades_by_line_delay() {
+        let tops = [0.0, 3.0, 6.0, 9.0, 12.0];
+        let physics = ScrollPhysics { spring: (1.0, 100.0, 18.0), line_delay: 0.05 };
+        let mut s = Scroller::default();
+        let input = |now: f64, desired: f64, target: usize| ScrollInput {
+            now,
+            dt: 1.0 / 60.0,
+            desired,
+            target,
+            tops: &tops,
+            mode: ScrollMode::Ripple,
+            silence: 0.5,
+            viewport: 20.0,
+            manual: false,
+            speed: 1.0,
+            physics: Some(physics),
+        };
+        s.update(input(0.0, 0.0, 0));
+        s.update(input(1.0, 3.0, 1));
+        assert!((s.item_offset(3, 1.1) - 3.0).abs() < 1e-9);
+        assert!(s.item_offset(1, 1.05) < 3.0);
+        assert!(s.item_offset(2, 1.2) < s.item_offset(3, 1.2));
+        assert!(s.item_offset(4, 3.0).abs() < 1e-2);
     }
 
     #[test]
@@ -214,6 +266,7 @@ mod tests {
             viewport: 20.0,
             manual: false,
             speed: 1.0,
+            physics: None,
         };
         s.update(mk(0.0));
         s.update(mk(10.0));

@@ -10,10 +10,10 @@ use self::raster::{Canvas, Mask};
 use super::effects::{self, EdgeWord, bloom, spring};
 use super::interlude::InterludeSpace;
 use super::lineanim::LineAnims;
-use super::scroll::{ScrollInput, Scroller};
+use super::scroll::{ScrollInput, ScrollPhysics, Scroller};
 use super::{FrameInfo, FrameInput, Mark, push_px_hit};
 use crate::config::ClickSeek;
-use crate::anim::{Rgb, Spring, lerp};
+use crate::anim::{Rgb, Spring, lerp, physical};
 use crate::config::{Alignment, Background, SyllableSpacing, VisualStyle};
 use crate::lyrics::process::{self, ItemKind, Prepared, State, WordSpan};
 use crate::lyrics::{LyricLine, SyncKind, VocalGroup};
@@ -66,6 +66,7 @@ struct Part {
     top: f32,
     height: f32,
     x: f32,
+    anchor_x: f32,
     glyphs: Vec<PGlyph>,
     syl_boxes: Vec<(f32, f32)>,
     syl_letters: Vec<usize>,
@@ -342,14 +343,46 @@ fn scale_about(p: (f32, f32), pivot: (f32, f32), s: f32) -> (f32, f32) {
     (pivot.0 + (p.0 - pivot.0) * s, pivot.1 + (p.1 - pivot.1) * s)
 }
 
-fn bloom_lift(tau: f64) -> f64 {
-    if tau <= 0.0 {
-        return 0.0;
+#[derive(Debug, Clone, Copy)]
+struct Zoom {
+    k: f32,
+    tx: f32,
+    ty: f32,
+}
+
+impl Zoom {
+    const NONE: Zoom = Zoom { k: 1.0, tx: 0.0, ty: 0.0 };
+
+    fn about(pivot: (f32, f32), k: f32) -> Zoom {
+        Zoom { k, tx: pivot.0 * (1.0 - k), ty: pivot.1 * (1.0 - k) }
     }
-    let w = 5.0;
-    let z = 0.93;
-    let wd = w * (1.0f64 - z * z).sqrt();
-    1.0 - (-z * w * tau).exp() * ((wd * tau).cos() + (z * w / wd) * (wd * tau).sin())
+
+    fn then(self, outer: Zoom) -> Zoom {
+        Zoom {
+            k: self.k * outer.k,
+            tx: outer.k * self.tx + outer.tx,
+            ty: outer.k * self.ty + outer.ty,
+        }
+    }
+
+    fn apply(self, p: (f32, f32)) -> (f32, f32) {
+        (self.k * p.0 + self.tx, self.k * p.1 + self.ty)
+    }
+}
+
+fn flow_zoom(part: &Part, block_height: f32, active: f32, offset: (f32, f32)) -> Zoom {
+    let k = lerp(bloom::DESELECTED_SCALE, 1.0, active as f64) as f32;
+    let line = Zoom::about((part.anchor_x + offset.0, block_height / 2.0 + offset.1), k);
+    if matches!(part.kind, PartKind::Bg(_)) {
+        let k = lerp(bloom::BG_DESELECTED_SCALE, 1.0, active as f64) as f32;
+        Zoom::about((part.anchor_x + offset.0, part.top + part.height / 2.0 + offset.1), k).then(line)
+    } else {
+        line
+    }
+}
+
+fn bloom_lift(tau: f64) -> f64 {
+    effects::spring_step(tau, bloom::LIFT_SPRING)
 }
 
 struct ShapeSpec<'a> {
@@ -361,10 +394,11 @@ struct ShapeSpec<'a> {
     align: Align,
     family: &'a str,
     weight: u16,
+    leading: f32,
 }
 
 fn shape(fonts: &mut Fonts, spec: ShapeSpec) -> (Vec<PGlyph>, f32) {
-    let mut buffer = Buffer::new(&mut fonts.system, Metrics::new(spec.size, spec.size * 1.22));
+    let mut buffer = Buffer::new(&mut fonts.system, Metrics::new(spec.size, spec.size * spec.leading));
     buffer.set_size(Some(spec.width.max(spec.size * 2.0)), None);
     buffer.set_wrap(Wrap::WordOrGlyph);
     let family = if spec.family.trim().is_empty() {
@@ -400,7 +434,7 @@ fn shape(fonts: &mut Fonts, spec: ShapeSpec) -> (Vec<PGlyph>, f32) {
             });
         }
     }
-    (glyphs, height.max(spec.size * 1.22))
+    (glyphs, height.max(spec.size * spec.leading))
 }
 
 impl PixelRenderer {
@@ -457,6 +491,7 @@ impl PixelRenderer {
         align: Align,
         family: &str,
         weight: u16,
+        leading: f32,
     ) -> Part {
         let (text, ranges) = group_text(group, roman, group.keeps_syllables_whole(sync));
         let words = process::words(group);
@@ -477,6 +512,7 @@ impl PixelRenderer {
                 align,
                 family,
                 weight,
+                leading,
             },
         );
         let mut syl_boxes = vec![(f32::MAX, f32::MIN); group.syllables.len().max(1)];
@@ -515,6 +551,11 @@ impl PixelRenderer {
             top: 0.0,
             height,
             x,
+            anchor_x: match align {
+                Align::Center => x + width / 2.0,
+                Align::Right | Align::End => x + width,
+                _ => x,
+            },
             glyphs,
             syl_boxes,
             syl_letters,
@@ -527,9 +568,17 @@ impl PixelRenderer {
     fn build_layout(&mut self, prepared: &Prepared, key: LayoutKey, content_w: f32, input: &FrameInput) {
         let size = key.size as f32;
         let has_duets = prepared.lyrics.lines.iter().any(|l| l.opposite);
-        let inset = if has_duets && !key.center { content_w * 0.15 } else { 0.0 };
+        let inset = if key.bloom {
+            content_w * (1.0 - bloom::GROUP_WIDTH as f32)
+        } else if has_duets && !key.center {
+            content_w * 0.15
+        } else {
+            0.0
+        };
         let width = content_w - inset;
-        let gap = if key.bloom { size * 0.8 } else { size * 0.6 };
+        let gap = if key.bloom { size * bloom::LINE_SPACING as f32 } else { size * 0.6 };
+        let leading = if key.bloom { bloom::LEADING as f32 } else { 1.22 };
+        let bg_size = if key.bloom { bloom::BG_FONT as f32 } else { 0.72 };
         let family = key.family.clone();
         let weight = key.weight;
         let mut blocks = Vec::new();
@@ -537,7 +586,7 @@ impl PixelRenderer {
         let mut top = 0.0f32;
         for (idx, item) in prepared.items.iter().enumerate() {
             let (align, x) = if key.center {
-                (Align::Center, 0.0)
+                (Align::Center, inset / 2.0)
             } else if item.opposite {
                 (Align::Right, inset)
             } else {
@@ -547,34 +596,38 @@ impl PixelRenderer {
             let mut height;
             match item.kind {
                 ItemKind::Interlude { .. } => {
-                    height = size * 0.9;
+                    height = if key.bloom { size * bloom::BREAK_HEIGHT as f32 } else { size * 0.9 };
                 }
                 ItemKind::Line(li) => {
                     let line = prepared.lyrics.lines[li].clone();
                     let mut y = 0.0;
+                    let mut last_gap = 0.0;
                     let mut push = |p: Part, parts: &mut Vec<Part>, gap_after: f32| {
                         let mut p = p;
                         p.top = y;
                         y += p.height + gap_after;
+                        last_gap = gap_after;
                         parts.push(p);
                     };
-                    let lead_size = if line.background_only { size * 0.72 } else { size };
-                    let mut lead = self.build_part(PartKind::Lead, &line.lead, prepared.lyrics.kind, false, lead_size, width, x, align, &family, weight);
+                    let lead_size = if line.background_only { size * bg_size } else { size };
+                    let mut lead = self.build_part(PartKind::Lead, &line.lead, prepared.lyrics.kind, false, lead_size, width, x, align, &family, weight, leading);
                     lead.background = line.background_only;
-                    push(lead, &mut parts, size * 0.08);
-                    if key.romanization && (line.lead.syllables.iter().any(|s| s.roman.is_some()) || line.lead.roman.is_some()) {
+                    let has_roman = key.romanization && (line.lead.syllables.iter().any(|s| s.roman.is_some()) || line.lead.roman.is_some());
+                    let bg_gap = if key.bloom && key.background && !line.background.is_empty() { size * bloom::BG_TOP_SPACING as f32 } else { size * 0.08 };
+                    push(lead, &mut parts, if has_roman { size * 0.08 } else { bg_gap });
+                    if has_roman {
                         let timed = line.lead.syllables.iter().any(|s| s.roman.is_some()) && prepared.lyrics.kind == SyncKind::Syllable;
                         let group = if timed {
                             line.lead.clone()
                         } else {
                             VocalGroup::single(line.lead.roman_text().unwrap_or_default(), line.start, line.end)
                         };
-                        let p = self.build_part(PartKind::Roman { bg: None, timed }, &group, prepared.lyrics.kind, timed, size * 0.62, width, x, align, &family, weight);
-                        push(p, &mut parts, size * 0.08);
+                        let p = self.build_part(PartKind::Roman { bg: None, timed }, &group, prepared.lyrics.kind, timed, size * 0.62, width, x, align, &family, weight, leading);
+                        push(p, &mut parts, bg_gap);
                     }
                     if key.background {
                         for (bi, bg) in line.background.iter().enumerate() {
-                            let p = self.build_part(PartKind::Bg(bi), bg, prepared.lyrics.kind, false, size * 0.72, width, x, align, &family, weight);
+                            let p = self.build_part(PartKind::Bg(bi), bg, prepared.lyrics.kind, false, size * bg_size, width, x, align, &family, weight, leading);
                             push(p, &mut parts, size * 0.06);
                         }
                     }
@@ -582,10 +635,10 @@ impl PixelRenderer {
                         && let Some(tr) = &line.lead.translation
                     {
                         let g = VocalGroup::single(tr.clone(), line.start, line.end);
-                        let p = self.build_part(PartKind::Translation, &g, prepared.lyrics.kind, false, size * 0.58, width, x, align, &family, 400);
+                        let p = self.build_part(PartKind::Translation, &g, prepared.lyrics.kind, false, size * 0.58, width, x, align, &family, 400, leading);
                         push(p, &mut parts, 0.0);
                     }
-                    height = y;
+                    height = if key.bloom { y - last_gap } else { y };
                 }
             }
             if height <= 0.0 {
@@ -611,6 +664,7 @@ impl PixelRenderer {
             content_w,
         });
         self.masks.clear();
+        self.glows.clear();
         self.clear_springs();
         self.lines.reset();
     }
@@ -648,6 +702,12 @@ impl PixelRenderer {
                 && group.is_some();
             let rest_scale = effects::SPLINES.word_scale.at(0.0) as f32;
             let chain = part.syllable_chain(input.appearance.syllable_spacing, |_| rest_scale);
+            let zoom = if input.style() == VisualStyle::Flow && input.prepared.lyrics.kind != SyncKind::Static {
+                let height = self.layout.as_ref().map_or(0.0, |l| l.blocks[bi].height);
+                flow_zoom(&part, height, 0.0, (fx, fy))
+            } else {
+                Zoom::NONE
+            };
             for g in part.glyphs.iter().filter(|g| !g.blank) {
                 let baseline = part.top + g.baseline;
                 let (origin, scale) = if spring_idle {
@@ -671,7 +731,8 @@ impl PixelRenderer {
                 } else {
                     ((part.x + g.glyph.x, baseline), 1.0)
                 };
-                self.stamp_glyph(&mut mask, &g.glyph, (origin.0 + fx, origin.1 + fy), scale, |_| 1.0);
+                let origin = zoom.apply((origin.0 + fx, origin.1 + fy));
+                self.stamp_glyph(&mut mask, &g.glyph, origin, scale * zoom.k, |_| 1.0);
             }
             let blurred = if blur > 0 { mask.blurred(blur as f32 / BLUR_KEY_SCALE) } else { mask };
             self.masks.insert(key, (blurred, self.frame));
@@ -832,6 +893,10 @@ impl PixelRenderer {
             viewport: lh as f64,
             manual,
             speed: input.scroll.speed,
+            physics: (style == VisualStyle::Flow).then_some(ScrollPhysics {
+                spring: bloom::LINE_CHANGE_SPRING,
+                line_delay: bloom::LINE_DELAY,
+            }),
         });
         if self.scroller.jumped() {
             self.space.snap();
@@ -853,9 +918,10 @@ impl PixelRenderer {
 
         let contrast = input.appearance.contrast;
         let text = input.theme.text;
-        let glow_color = input.theme.accent.mix(Rgb::WHITE, 0.45);
+        let glow_color = if style == VisualStyle::Flow { text } else { input.theme.accent.mix(Rgb::WHITE, 0.45) };
         let mut animating = self.scroller.is_animating() || self.space.is_animating();
         let block_count = self.layout.as_ref().map(|l| l.blocks.len()).unwrap_or(0);
+        self.lines.tune((style == VisualStyle::Flow).then(|| physical(bloom::LINE_CHANGE_SPRING)));
         self.lines.begin_frame();
         for bi in 0..block_count {
             let (item_idx, btop, bheight) = {
@@ -908,6 +974,7 @@ impl PixelRenderer {
                     let group = part_group(part.kind, line);
                     let times = glyph_times(part, group, input.scroll.click_seek, kind, it.start);
                     hovered |= input.hover.iter().any(|(h, k)| *k > 0.0 && times.contains(h));
+                    hovered |= style == VisualStyle::Flow && input.press.is_some_and(|(h, _)| times.contains(&h));
                     let chain = if style == VisualStyle::Rise && kind == SyncKind::Syllable && group.is_some() {
                         let anims = &self.anims;
                         part.syllable_chain(input.appearance.syllable_spacing, |si| {
@@ -964,6 +1031,7 @@ impl PixelRenderer {
                     start: it.start,
                     state,
                     t,
+                    height: bheight,
                     active: look.active as f32,
                     blur: look.depth as f32,
                     fade,
@@ -1027,8 +1095,9 @@ impl PixelRenderer {
         let size = parts.first().map(|p| p.size).unwrap_or(16.0);
         if input.appearance.glow && !glows.is_empty() {
             let visible = (1.0 - block.blur / (0.15 * size)).clamp(0.0, 1.0);
+            let radius = if input.style() == VisualStyle::Flow { bloom::GLOW_RADIUS as f32 } else { 0.078 };
             for (key, gx, gy, g, gsize) in glows {
-                if let Some(m) = self.glow_mask(key, (gsize * 0.078).max(2.4)) {
+                if let Some(m) = self.glow_mask(key, (gsize * radius).max(2.4)) {
                     let a = (g * 0.45 * visible).min(1.0);
                     self.canvas.draw_alpha(
                         &m.data,
@@ -1077,7 +1146,8 @@ impl PixelRenderer {
         let roman_k = if matches!(part.kind, PartKind::Roman { timed: true, .. }) { 0.82 } else { 1.0 };
         let (active, fade) = (block.active, block.fade);
         let mix = move |act: f32| ((rest + (act * roman_k - rest) * active) * contrast * fade).clamp(0.0, 1.0);
-        let times = if input.hover.is_empty() {
+        let press = input.press.filter(|_| style == VisualStyle::Flow);
+        let times = if input.hover.is_empty() && press.is_none() {
             Vec::new()
         } else {
             glyph_times(part, part_group(part.kind, line), input.scroll.click_seek, kind, block.start)
@@ -1085,9 +1155,34 @@ impl PixelRenderer {
         let hover_of = |gi: usize| {
             times.get(gi).map_or(0.0, |t| input.hover.iter().filter(|(h, _)| h == t).map(|(_, k)| *k).fold(0.0, f32::max))
         };
-        let raise = move |a: f32, k: f32| a + (HOVER_TONE * fade - a).max(0.0) * k;
+        let tone = if style == VisualStyle::Flow { bloom::HIGHLIGHT_ALPHA } else { HOVER_TONE };
+        let raise = move |a: f32, k: f32| a + (tone * fade - a).max(0.0) * k;
         let px = part.x + block.fx;
         let py = part.top + block.fy;
+        let zoom = if style == VisualStyle::Flow && kind != SyncKind::Static {
+            flow_zoom(part, block.height, block.active, (block.fx, block.fy))
+        } else {
+            Zoom::NONE
+        };
+        let pressed = press.and_then(|(at, amount)| {
+            let (lo, hi) = part
+                .glyphs
+                .iter()
+                .zip(&times)
+                .filter(|(g, t)| !g.blank && **t == at)
+                .fold(((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)), |(lo, hi), (g, _)| {
+                    let (x, y) = (px + g.glyph.x, py + g.baseline);
+                    ((lo.0.min(x), lo.1.min(y - size * MARK_ASCENT)), (hi.0.max(x + g.glyph.w), hi.1.max(y + size * MARK_DESCENT)))
+                });
+            (lo.0 <= hi.0).then(|| {
+                let k = 1.0 + (bloom::TOUCH_DOWN_SCALE - 1.0) * amount;
+                (at, Zoom::about(((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0), k).then(zoom))
+            })
+        });
+        let zoom_of = |gi: usize| match pressed {
+            Some((at, z)) if times.get(gi) == Some(&at) => z,
+            _ => zoom,
+        };
 
         let Some(group) = part_group(part.kind, line).filter(|_| kind == SyncKind::Syllable) else {
             let act = match (part.kind, kind, style) {
@@ -1109,7 +1204,8 @@ impl PixelRenderer {
             let alpha = mix(act);
             for (gi, g) in part.glyphs.iter().enumerate().filter(|(_, g)| !g.blank) {
                 let alpha = raise(alpha, hover_of(gi));
-                let placed = self.stamp_glyph(layer, &g.glyph, (px + g.glyph.x, py + g.baseline), 1.0, |_| alpha);
+                let z = zoom_of(gi);
+                let placed = self.stamp_glyph(layer, &g.glyph, z.apply((px + g.glyph.x, py + g.baseline)), z.k, |_| alpha);
                 if glow > 0.02
                     && let Some((key, gx, gy)) = placed
                 {
@@ -1190,7 +1286,7 @@ impl PixelRenderer {
         let units = if style == VisualStyle::Flow && !merge_words { process::syllable_spans(group) } else { Vec::new() };
         let mut edges: HashMap<i32, f64> = HashMap::new();
         if style == VisualStyle::Flow && state == State::Active {
-            let fade = 0.882 * size as f64;
+            let fade = bloom::FEATHER * size as f64;
             for (row, ws) in edge_rows(part, group, if merge_words { &words } else { &units }) {
                 edges.insert(row, effects::bloom_row_edge(&ws, t, fade));
             }
@@ -1268,7 +1364,7 @@ impl PixelRenderer {
                 VisualStyle::Flow => {
                     let w = &words[g.word.min(words.len() - 1)];
                     let lift_from = if merge_words { w.start } else { s.start };
-                    let mut lift = bloom_lift(t - lift_from) * 0.0588;
+                    let mut lift = bloom_lift(t - lift_from) * bloom::SYLLABLE_LIFT;
                     if let Some(done) = line_done {
                         lift *= 1.0 - bloom_lift(t - done);
                     }
@@ -1281,14 +1377,16 @@ impl PixelRenderer {
                         glow = (amount * 0.5) as f32 * active;
                     }
                     let edge = edges.get(&(g.baseline as i32)).copied();
-                    let fade_w = 0.882 * size as f64;
+                    let fade_w = bloom::FEATHER * size as f64;
                     let done = state == State::Sung;
                     let s_end = s.end;
                     let origin = scale_about(origin0, (gx0 + gw / 2.0, baseline), scale);
-                    let origin = (origin.0, origin.1 - lift as f32 * size);
+                    let z = zoom_of(gi);
+                    let origin = z.apply((origin.0, origin.1 - lift as f32 * size));
+                    let scale = scale * z.k;
                     let placed = self.stamp_glyph(layer, &g.glyph, origin, scale, move |x| {
                         let lit_amt = match edge {
-                            Some(e) => effects::bloom_edge_lit(e, (x as f32 - px) as f64, fade_w),
+                            Some(e) => effects::bloom_edge_lit(e, ((x as f32 - z.tx) / z.k - px) as f64, fade_w),
                             None => {
                                 if done || t >= s_end { 1.0 } else { 0.0 }
                             }
@@ -1320,6 +1418,7 @@ struct LiveBlock {
     start: f64,
     state: State,
     t: f64,
+    height: f32,
     active: f32,
     blur: f32,
     fade: f32,
@@ -1436,7 +1535,7 @@ mod tests {
         let mut renderer = PixelRenderer::new(load_fonts());
         let (glyphs, _) = shape(
             &mut renderer.fonts,
-            ShapeSpec { text: "o", ranges: std::slice::from_ref(&(0..1)), words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700 },
+            ShapeSpec { text: "o", ranges: std::slice::from_ref(&(0..1)), words_of_syl: &[0], size: 44.0, width: 400.0, align: Align::Left, family: "", weight: 700, leading: 1.22 },
         );
         let glyph = glyphs[0].glyph.clone();
         let mut last: Option<(f64, f64)> = None;
@@ -1481,7 +1580,7 @@ mod tests {
                 ..Default::default()
             };
             let rows = |renderer: &mut PixelRenderer, sync: SyncKind| {
-                let part = renderer.build_part(PartKind::Lead, &group, sync, false, 44.0, 300.0, 0.0, Align::Left, "", 700);
+                let part = renderer.build_part(PartKind::Lead, &group, sync, false, 44.0, 300.0, 0.0, Align::Left, "", 700, 1.22);
                 let mut rows: Vec<f32> = part.glyphs.iter().filter(|g| !g.blank && g.syl == 1).map(|g| g.baseline).collect();
                 rows.dedup();
                 (rows.len(), part.syl_letters[1])
@@ -1500,7 +1599,7 @@ mod tests {
         let word_spans = process::words(&group);
         let mut split = 0;
         for width in (300..1200).step_by(10) {
-            let part = renderer.build_part(PartKind::Lead, &group, SyncKind::Syllable, false, 44.0, width as f32, 0.0, Align::Left, "", 700);
+            let part = renderer.build_part(PartKind::Lead, &group, SyncKind::Syllable, false, 44.0, width as f32, 0.0, Align::Left, "", 700, 1.22);
             let last = word_spans.last().unwrap().syllables.clone();
             if part.syl_rows[last.start] != part.syl_rows[last.end - 1] {
                 split += 1;
@@ -1521,10 +1620,21 @@ mod tests {
     }
 
     #[test]
+    fn zooms_keep_their_pivot_and_compose_in_order() {
+        let inner = Zoom::about((10.0, 20.0), 0.95);
+        let outer = Zoom::about((0.0, 50.0), 0.98);
+        assert_eq!(inner.apply((10.0, 20.0)), (10.0, 20.0));
+        let p = (130.0, 44.0);
+        let (a, b) = (inner.then(outer).apply(p), outer.apply(inner.apply(p)));
+        assert!((a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4);
+        assert!((inner.then(outer).k - 0.95 * 0.98).abs() < 1e-6);
+    }
+
+    #[test]
     fn syllables_stay_joined_while_scaled() {
         let mut renderer = PixelRenderer::new(load_fonts());
         let group = words("brigh|ter to|night", 0.0, 0.3);
-        let part = renderer.build_part(PartKind::Lead, &group, SyncKind::Syllable, false, 44.0, 800.0, 0.0, Align::Left, "", 700);
+        let part = renderer.build_part(PartKind::Lead, &group, SyncKind::Syllable, false, 44.0, 800.0, 0.0, Align::Left, "", 700, 1.22);
         let uniform = part.syllable_chain(SyllableSpacing::Joined, |_| 0.95);
         for (si, &(a, s)) in uniform.iter().enumerate() {
             let (x0, x1) = part.syl_boxes[si];
@@ -1559,7 +1669,7 @@ mod tests {
         let mut renderer = PixelRenderer::new(load_fonts());
         for (name, style, t) in [("spring", VisualStyle::Rise, 4.6), ("spring-held", VisualStyle::Rise, 6.4), ("bloom", VisualStyle::Flow, 4.6)] {
             let appearance = AppearanceConfig { style, ..Default::default() };
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false, background_interludes: true });
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: (style == VisualStyle::Flow).then_some(bloom::MAX_END_OFFSET), join_split_words: false, fix_background: false, background_interludes: true });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();
@@ -1582,6 +1692,7 @@ mod tests {
                     screen_height: 34,
                     show_cursor: false,
                     hover: &[],
+                    press: None,
                 };
                 renderer.render(&input, 1 + name.len(), screen, area, (10.0, 22.0));
             }
@@ -1603,7 +1714,7 @@ mod tests {
         for (name, style, times, (cx, cy, cw, chh)) in strips {
             let mut renderer = PixelRenderer::new(load_fonts());
             let appearance = AppearanceConfig { style, ..Default::default() };
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: style == VisualStyle::Flow, join_split_words: false, fix_background: false, background_interludes: true });
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: (style == VisualStyle::Flow).then_some(bloom::MAX_END_OFFSET), join_split_words: false, fix_background: false, background_interludes: true });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();
@@ -1630,6 +1741,7 @@ mod tests {
                         screen_height: 34,
                         show_cursor: false,
                         hover: &[],
+                        press: None,
                     };
                     renderer.render(&input, 7, screen, area, (10.0, 22.0));
                     frame += 1;

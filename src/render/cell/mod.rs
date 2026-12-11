@@ -201,6 +201,7 @@ impl CellRenderer {
             viewport: area.height as f64,
             manual,
             speed: input.scroll.speed,
+            physics: None,
         });
         if self.scroller.jumped() {
             self.space.snap();
@@ -684,7 +685,7 @@ mod tests {
             ..Default::default()
         };
         let lyrics = crate::lyrics::formats::plain("only line", credits).unwrap();
-        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: false, join_split_words: false, fix_background: false, background_interludes: true });
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true });
         let appearance = AppearanceConfig::default();
         let theme = Theme::build(&appearance, None, None);
         let lyrics_cfg = LyricsConfig::default();
@@ -706,6 +707,7 @@ mod tests {
             screen_height: 3,
             show_cursor: false,
             hover: &[],
+            press: None,
         };
         let info = CellRenderer::default().render(&input, 1, area, &mut buf);
         assert_eq!(info.base, -1.0);

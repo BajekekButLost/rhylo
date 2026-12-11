@@ -581,7 +581,7 @@ mod tests {
             PrepareOptions {
                 interludes: true,
                 interlude_threshold: 3.0,
-                extend_lines: false,
+                extend_lines: None,
                 join_split_words: false,
                 fix_background: false,
                 background_interludes: true,

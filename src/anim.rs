@@ -77,6 +77,11 @@ impl Spring {
     }
 }
 
+pub fn physical((mass, stiffness, damping): (f64, f64, f64)) -> (f64, f64) {
+    let w = (stiffness / mass).sqrt();
+    (w / TAU, damping / (2.0 * (stiffness * mass).sqrt()))
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CubicBezier {
     cx: f64,

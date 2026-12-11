@@ -30,6 +30,7 @@ pub struct FrameInput<'a> {
     pub screen_height: u16,
     pub show_cursor: bool,
     pub hover: &'a [(f64, f32)],
+    pub press: Option<(f64, f32)>,
 }
 
 impl FrameInput<'_> {

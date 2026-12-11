@@ -49,8 +49,50 @@ pub mod bloom {
     pub const BG_LIT: f32 = 0.68;
     pub const SUNG_DELAY: f64 = 0.25;
     pub const SUNG_FADE: f64 = 0.35;
-    pub const ROW_RUSH: f64 = 0.5;
+    pub const ROW_RUSH: f64 = 0.25;
     pub const CLOCK_LAG: f64 = 0.0335;
+    pub const FONT_PT: f64 = 48.0;
+    pub const SYLLABLE_LIFT: f64 = 2.0 / FONT_PT;
+    pub const FEATHER: f64 = 40.0 / FONT_PT;
+    pub const LEADING: f64 = 52.0 / FONT_PT;
+    pub const BG_FONT: f64 = 32.0 / FONT_PT;
+    pub const LINE_SPACING: f64 = 25.0 / 34.0;
+    pub const BG_TOP_SPACING: f64 = 15.0 / 34.0;
+    pub const BREAK_HEIGHT: f64 = 40.0 / FONT_PT;
+    pub const GROUP_WIDTH: f64 = 0.85;
+    pub const LINE_CHANGE_SPRING: (f64, f64, f64) = (1.0, 100.0, 18.0);
+    pub const LINE_DELAY: f64 = 0.05;
+    pub const GLOW_RADIUS: f64 = 5.0 / FONT_PT;
+    pub const HIGHLIGHT_ALPHA: f32 = 0.85;
+    pub const HIGHLIGHT_FILL: f32 = 0.08;
+    pub const HIGHLIGHT_RADIUS: f64 = 16.0 / FONT_PT;
+    pub const HIGHLIGHT_MARGIN: f64 = 16.0 / FONT_PT;
+    pub const HIGHLIGHT_SPRING: (f64, f64, f64) = (1.0, 322.0, 24.0);
+    pub const RELEASE_SPRING: (f64, f64, f64) = (2.0, 300.0, 50.0);
+    pub const TOUCH_DOWN_SCALE: f32 = 0.95;
+    pub const MAX_END_OFFSET: f64 = 0.5;
+    pub const DESELECTED_SCALE: f64 = 0.98;
+    pub const BG_DESELECTED_SCALE: f64 = 0.9;
+    pub const LIFT_SPRING: (f64, f64, f64) = (1.0, 14.0, 7.0);
+}
+
+pub fn spring_step(tau: f64, (mass, stiffness, damping): (f64, f64, f64)) -> f64 {
+    if tau <= 0.0 {
+        return 0.0;
+    }
+    let w = (stiffness / mass).sqrt();
+    let z = damping / (2.0 * (stiffness * mass).sqrt());
+    if (z - 1.0).abs() < 1e-6 {
+        1.0 - (1.0 + w * tau) * (-w * tau).exp()
+    } else if z < 1.0 {
+        let wd = w * (1.0 - z * z).sqrt();
+        1.0 - (-z * w * tau).exp() * ((wd * tau).cos() + (z * w / wd) * (wd * tau).sin())
+    } else {
+        let r = (z * z - 1.0).sqrt();
+        let r1 = -w * (z - r);
+        let r2 = -w * (z + r);
+        1.0 - (r2 * (r1 * tau).exp() - r1 * (r2 * tau).exp()) / (r2 - r1)
+    }
 }
 
 pub const SUNG_DIM_CURVE: CubicBezier = CubicBezier::new(0.39, 0.575, 0.565, 1.0);
@@ -217,7 +259,7 @@ pub fn bloom_dots(t: f64, start: f64, end: f64) -> [Dot; 3] {
     let exit_at = (dur - 500.0 - 750.0).max(0.0);
     let share = (exit_at + 750.0) / 3.0;
     let cycles = (exit_at / 4000.0).floor();
-    let breath = if cycles >= 1.0 && local < cycles * 4000.0 {
+    let breath = if cycles >= 1.0 && local < exit_at {
         let cycle_len = exit_at / cycles;
         let phase = (local % cycle_len) / cycle_len;
         if phase < 0.5 {
@@ -283,6 +325,34 @@ mod tests {
         assert_eq!(spring_fill(1.0, 0.99), 1.0);
         assert!(spring_fill(0.5, 0.2) > 0.9);
         assert!(spring_fill(0.5, 0.8) < 0.1);
+    }
+
+    #[test]
+    fn interlude_dots_never_jump_in_size() {
+        for dots in [bloom_dots as fn(f64, f64, f64) -> [Dot; 3], spring_dots] {
+            for tenths in 20..200 {
+                let end = tenths as f64 / 10.0;
+                let mut last = dots(0.0, 0.0, end).map(|d| d.scale);
+                let mut t = 0.0;
+                while t < end - 0.5 {
+                    t += 0.002;
+                    let now = dots(t, 0.0, end).map(|d| d.scale);
+                    for i in 0..3 {
+                        assert!((now[i] - last[i]).abs() < 0.02, "{end} s interlude: dot {i} jumps from {} to {} at {t}", last[i], now[i]);
+                    }
+                    last = now;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spring_step_settles_for_every_damping() {
+        for params in [bloom::LIFT_SPRING, (1.0, 100.0, 20.0), (2.0, 300.0, 50.0), (1.0, 322.0, 24.0)] {
+            assert_eq!(spring_step(0.0, params), 0.0);
+            assert!((spring_step(10.0, params) - 1.0).abs() < 1e-3);
+            assert!(spring_step(0.05, params) > 0.0);
+        }
     }
 
     #[test]

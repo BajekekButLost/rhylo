@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use crate::anim::Spring;
+use crate::anim::{Spring, physical};
 
 pub const HOVER_IN: f32 = 0.12;
 pub const HOVER_OUT: f32 = 0.16;
@@ -21,6 +21,8 @@ pub const TINT_OUT: f32 = 0.42;
 const GLIDE_HZ: f64 = 4.5;
 const GLIDE_REST: f64 = 0.05;
 const PRESS_SALT: u64 = 0x9e37_79b9_7f4a_7c15;
+const SPRING_SALT: u64 = 0x5851_f42d_4c95_7f2d;
+const SPRING_REST: f64 = 0.0005;
 
 #[derive(Clone, Copy)]
 pub struct Bezier {
@@ -183,6 +185,30 @@ impl Motion {
 
     pub fn press(&mut self, key: u64, on: bool) -> f32 {
         self.toward(key ^ PRESS_SALT, on, PRESS_IN, PRESS_OUT, EASE_OUT)
+    }
+
+    pub fn spring(&mut self, key: u64, on: bool, rise: (f64, f64, f64), fall: (f64, f64, f64)) -> f32 {
+        let step = (self.dt * self.speed) as f64;
+        let frame = self.frame;
+        let (freq, damping) = physical(if on { rise } else { fall });
+        let item = self.glides.entry(key ^ SPRING_SALT).or_insert(Glide {
+            spring: Spring::new(0.0, freq, damping),
+            seen: frame,
+        });
+        item.seen = frame;
+        let s = &mut item.spring;
+        s.frequency = freq;
+        s.damping = damping;
+        s.set_goal(if on { 1.0 } else { 0.0 });
+        if s.position != s.goal || s.velocity != 0.0 {
+            s.step(step);
+            if (s.position - s.goal).abs() < SPRING_REST && s.velocity.abs() < SPRING_REST * 20.0 {
+                s.snap(s.goal);
+            } else {
+                self.busy = true;
+            }
+        }
+        s.position as f32
     }
 
     pub fn glide(&mut self, key: u64, target: f32, snap: bool) -> f32 {
