@@ -26,6 +26,8 @@ pub struct State {
     pub window: Option<[u32; 2]>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub maximized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped_update: Option<String>,
 }
 
 impl State {

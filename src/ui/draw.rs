@@ -173,7 +173,7 @@ pub fn draw(f: &mut Frame, app: &mut App, now: Instant, dt: f64) -> DrawOutput {
         hits = UiHits::default();
     }
     match &app.overlay {
-        Overlay::None => {}
+        Overlay::None | Overlay::Update(_) => {}
         Overlay::Help => draw_help(f, &theme, app.pixel_supported(), &mut hits),
         Overlay::Settings(_) => draw_settings(f, app, &mut hits),
         Overlay::Players { .. } => draw_players(f, app, &mut hits),
@@ -490,7 +490,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect, hits: &mut UiHits) {
     if app.follow.manual {
         right_parts.push(("scrolling · f to follow".into(), Some(Action::Follow)));
     }
-    if let Some(hint) = app.update.hint() {
+    if let Some(hint) = app.update_hint() {
         right_parts.push((hint, Some(Action::Updates)));
     }
     right_parts.push(("? help".into(), Some(Action::Help)));

@@ -8,6 +8,7 @@ mod logo;
 mod lyrics;
 mod menu;
 mod motion;
+mod notes_view;
 mod paint;
 mod perf;
 mod player_menu;
@@ -20,6 +21,7 @@ mod syncs_view;
 mod text;
 mod tour;
 mod ui;
+mod update_view;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -640,6 +642,7 @@ impl Shell {
                 Some(Hit::Key(row, code)) => self.app().settings_key(row, code),
                 Some(Hit::RowKey(row, code)) => self.app().overlay_key(row, code),
                 Some(Hit::Set(row, value)) => self.app().settings_direct(row, value),
+                Some(Hit::Link(url)) => input::open_url(&url),
                 Some(Hit::Slider(row, track)) => {
                     self.ui.dragging = Some((row, track));
                     let f = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;

@@ -54,6 +54,7 @@ pub struct Glyph {
     pub baseline: f32,
     pub advance: f32,
     pub start: usize,
+    pub run: usize,
 }
 
 impl Glyph {
@@ -158,6 +159,14 @@ struct ShapeKey {
     width: Option<u32>,
     align: u8,
     line_height: u32,
+    runs: Vec<(usize, u16, bool)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Run<'a> {
+    pub text: &'a str,
+    pub weight: u16,
+    pub mono: bool,
 }
 
 pub struct Style<'a> {
@@ -211,8 +220,14 @@ impl Text {
     }
 
     pub fn shape(&mut self, text: &str, style: &Style) -> Shaped {
+        self.shape_runs(&[Run { text, weight: style.weight, mono: false }], style)
+    }
+
+    pub fn shape_runs(&mut self, runs: &[Run], style: &Style) -> Shaped {
+        let plain = runs.len() == 1 && runs[0].weight == style.weight && !runs[0].mono;
         let key = ShapeKey {
-            text: text.to_string(),
+            text: runs.iter().map(|r| r.text).collect(),
+            runs: if plain { Vec::new() } else { runs.iter().map(|r| (r.text.len(), r.weight, r.mono)).collect() },
             size: (style.size * 8.0).round() as u32,
             weight: style.weight,
             family: style.family.to_string(),
@@ -232,7 +247,7 @@ impl Text {
         if self.cache.len() > 4000 {
             self.cache.clear();
         }
-        let shaped = shape(&mut self.system, text, style);
+        let shaped = shape(&mut self.system, runs, style);
         self.cache.insert(key, shaped.clone());
         shaped
     }
@@ -344,13 +359,24 @@ pub fn family(name: &str) -> Family<'_> {
     }
 }
 
-fn shape(system: &mut FontSystem, text: &str, style: &Style) -> Shaped {
+fn shape(system: &mut FontSystem, runs: &[Run], style: &Style) -> Shaped {
     let line_height = style.size * style.line_height;
     let mut buffer = Buffer::new(system, Metrics::new(style.size, line_height));
     buffer.set_size(style.width.map(|w| w.max(style.size)), None);
     buffer.set_wrap(if style.width.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
     let attrs = Attrs::new().family(family(style.family)).weight(Weight(style.weight));
-    buffer.set_text(text, &attrs, Shaping::Advanced, Some(style.align));
+    if let [run] = runs
+        && run.weight == style.weight
+        && !run.mono
+    {
+        buffer.set_text(run.text, &attrs, Shaping::Advanced, Some(style.align));
+    } else {
+        let spans = runs.iter().enumerate().map(|(i, r)| {
+            let face = if r.mono { Family::Monospace } else { family(style.family) };
+            (r.text, attrs.clone().family(face).weight(Weight(r.weight)).metadata(i))
+        });
+        buffer.set_rich_text(spans, &attrs, Shaping::Advanced, Some(style.align));
+    }
     buffer.shape_until_scroll(system, false);
     let mut out = Shaped {
         line_height,
@@ -377,6 +403,7 @@ fn shape(system: &mut FontSystem, text: &str, style: &Style) -> Shaped {
                 baseline: run.line_y - g.font_size * g.y_offset,
                 advance: g.w,
                 start: g.start,
+                run: g.metadata,
             });
         }
     }

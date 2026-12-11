@@ -1257,7 +1257,7 @@ impl Ui {
         if app.follow.manual {
             parts.push(("Follow the song".into(), Some(Icon::SCROLL), Some(Action::Follow), None));
         }
-        if let Some(hint) = app.update.hint() {
+        if let Some(hint) = app.update_hint() {
             parts.push((hint, Some(Icon::UPDATE), Some(Action::Updates), None));
         }
         parts.push(("Syncs".into(), Some(Icon::SYNCS), Some(Action::Syncs), None));

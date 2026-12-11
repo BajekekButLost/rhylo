@@ -49,6 +49,12 @@ impl Icon {
     pub const UNDOCK_BOTTOM: Icon = Icon('\u{e42f}');
     pub const COLLAPSE: Icon = Icon('\u{e072}');
     pub const EXPAND: Icon = Icon('\u{e073}');
+    pub const DOWNLOAD: Icon = Icon('\u{e0b2}');
+    pub const EXTERNAL: Icon = Icon('\u{e0b9}');
+    pub const ARROW_RIGHT: Icon = Icon('\u{e049}');
+    pub const RESTART: Icon = Icon('\u{e149}');
+    pub const RETRY: Icon = Icon('\u{e145}');
+    pub const BELL_OFF: Icon = Icon('\u{e05a}');
 
     pub fn section(title: &str) -> Icon {
         match title {

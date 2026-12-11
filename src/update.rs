@@ -16,6 +16,15 @@ pub struct Release {
     pub url: String,
     pub summary: String,
     pub asset: Option<Asset>,
+    pub notes: Vec<Notes>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notes {
+    pub version: String,
+    pub url: String,
+    pub date: Option<String>,
+    pub blocks: Vec<crate::release_notes::Block>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +51,15 @@ impl Status {
     }
 
     pub fn value(&self) -> String {
+        let label = self.label();
+        if crate::front::desktop() {
+            label.trim_end_matches(" ↵").to_string()
+        } else {
+            label
+        }
+    }
+
+    fn label(&self) -> String {
         match self {
             Status::Idle => "check ↵".into(),
             Status::Checking => "checking…".into(),
@@ -58,15 +76,25 @@ impl Status {
     }
 
     pub fn desc(&self) -> String {
+        self.describe(true)
+    }
+
+    pub fn brief(&self) -> String {
+        self.describe(false)
+    }
+
+    fn describe(&self, with_notes: bool) -> String {
         let notes = |r: &Release| {
-            if r.summary.is_empty() {
+            if !with_notes {
+                String::new()
+            } else if r.summary.is_empty() {
                 format!("Release notes: {}", r.url)
             } else {
                 format!("{} Release notes: {}", r.summary, r.url)
             }
         };
         let key = crate::front::confirm_key();
-        match self {
+        let text = match self {
             Status::Idle => format!("You have Rhylo v{CURRENT}. {key} looks for a newer release on GitHub."),
             Status::Checking => "Looking for a newer release on GitHub…".into(),
             Status::UpToDate => format!("Rhylo v{CURRENT} is the latest release. {key} checks again."),
@@ -87,7 +115,8 @@ impl Status {
                 path.display()
             ),
             Status::Failed(e) => format!("The update failed: {e}. {key} tries again."),
-        }
+        };
+        text.trim_end().to_string()
     }
 
     pub fn hint(&self) -> Option<String> {
@@ -142,6 +171,8 @@ struct GhRelease {
     #[serde(default)]
     prerelease: bool,
     #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
     assets: Vec<GhAsset>,
 }
 
@@ -182,26 +213,72 @@ fn release_from(gh: GhRelease, target: Option<&str>) -> Option<Release> {
             size: a.size,
         })
     });
+    let body = gh.body.as_deref().unwrap_or("");
+    let notes = Notes {
+        version: version.clone(),
+        url: gh.html_url.clone(),
+        date: gh.published_at.as_deref().and_then(pretty_date),
+        blocks: crate::release_notes::parse(body),
+    };
     Some(Release {
         version,
-        summary: summary(gh.body.as_deref().unwrap_or("")),
+        summary: summary(body),
         tag: gh.tag_name,
         url: gh.html_url,
         asset,
+        notes: vec![notes],
     })
 }
 
-pub async fn check(client: &reqwest::Client) -> Result<Option<Release>, String> {
-    Ok(fetch(client, None).await?.filter(|r| is_newer(&r.version, CURRENT)))
+fn pretty_date(iso: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let day = iso.get(..10)?;
+    let mut parts = day.split('-').map(|p| p.parse::<usize>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    let name = MONTHS.get(month.checked_sub(1)?)?;
+    Some(format!("{name} {day}, {year}"))
 }
 
-pub async fn fetch(client: &reqwest::Client, tag: Option<&str>) -> Result<Option<Release>, String> {
-    let which = match tag {
-        Some(t) => format!("tags/{t}"),
-        None => "latest".into(),
-    };
+fn collect(list: Vec<GhRelease>, current: &str, target: Option<&str>) -> Option<Release> {
+    let mut newer: Vec<Release> = list
+        .into_iter()
+        .filter_map(|gh| release_from(gh, target))
+        .filter(|r| is_newer(&r.version, current))
+        .collect();
+    newer.sort_by_key(|r| std::cmp::Reverse(parse_version(&r.version)));
+    newer.dedup_by(|a, b| parse_version(&a.version) == parse_version(&b.version));
+    let notes = newer.iter().flat_map(|r| r.notes.iter().cloned()).collect();
+    let mut latest = newer.into_iter().next()?;
+    latest.notes = notes;
+    Some(latest)
+}
+
+fn reached(list: &[GhRelease], current: &str) -> bool {
+    list.iter()
+        .filter(|gh| !gh.draft && !gh.prerelease)
+        .any(|gh| parse_version(&gh.tag_name).is_some_and(|v| parse_version(current).is_some_and(|c| v <= c)))
+}
+
+const PER_PAGE: usize = 100;
+const MAX_PAGES: usize = 10;
+
+pub async fn check(client: &reqwest::Client) -> Result<Option<Release>, String> {
+    let mut all = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let Some(resp) = get(client, &format!("releases?per_page={PER_PAGE}&page={page}")).await? else { break };
+        let list: Vec<GhRelease> = resp.json().await.map_err(|e| format!("unexpected answer from GitHub ({e})"))?;
+        let last = list.len() < PER_PAGE || reached(&list, CURRENT);
+        all.extend(list);
+        if last {
+            break;
+        }
+    }
+    Ok(collect(all, CURRENT, target()))
+}
+
+async fn get(client: &reqwest::Client, path: &str) -> Result<Option<reqwest::Response>, String> {
     let resp = client
-        .get(format!("https://api.github.com/repos/{REPO}/releases/{which}"))
+        .get(format!("https://api.github.com/repos/{REPO}/{path}"))
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .send()
@@ -217,6 +294,15 @@ pub async fn fetch(client: &reqwest::Client, tag: Option<&str>) -> Result<Option
     if !status.is_success() {
         return Err(format!("GitHub answered {status}"));
     }
+    Ok(Some(resp))
+}
+
+pub async fn fetch(client: &reqwest::Client, tag: Option<&str>) -> Result<Option<Release>, String> {
+    let which = match tag {
+        Some(t) => format!("releases/tags/{t}"),
+        None => "releases/latest".into(),
+    };
+    let Some(resp) = get(client, &which).await? else { return Ok(None) };
     let gh: GhRelease = resp.json().await.map_err(|e| format!("unexpected answer from GitHub ({e})"))?;
     Ok(release_from(gh, target()))
 }
@@ -514,6 +600,40 @@ mod tests {
         assert!(release_from(gh, Some("riscv64-linux")).unwrap().asset.is_none());
         let gh: GhRelease = serde_json::from_str(&json.replace("\"v1.0.1\"", "\"v1.0.1\", \"prerelease\": true")).unwrap();
         assert!(release_from(gh, Some("x86_64-linux")).is_none());
+    }
+
+    fn gh(tag: &str, body: &str, extra: &str) -> GhRelease {
+        let json = format!(
+            r#"{{"tag_name": "{tag}", "html_url": "https://example.com/{tag}", "body": {}, "published_at": "2026-12-0{}T10:00:00Z" {extra}}}"#,
+            serde_json::to_string(body).unwrap(),
+            tag.chars().last().unwrap()
+        );
+        serde_json::from_str(&json).unwrap()
+    }
+
+    #[test]
+    fn collects_notes_between_the_running_and_the_latest_release() {
+        let list = vec![
+            gh("v0.2.2", "- two two", ""),
+            gh("v0.3.0-beta.1", "- beta", r#", "prerelease": true"#),
+            gh("v0.2.3", "## Fixes\n- two three", r#", "assets": [{"name": "rhylo-v0.2.3-x86_64-linux", "browser_download_url": "https://example.com/bin", "size": 3}]"#),
+            gh("v0.2.4", "- draft", r#", "draft": true"#),
+            gh("v0.2.1", "- two one", ""),
+            gh("v0.2.0", "- current", ""),
+            gh("v0.1.0", "- old", ""),
+        ];
+        assert!(reached(&list, "0.2.0"));
+        assert!(!reached(&list[..5], "0.2.0"));
+        let r = collect(list, "0.2.0", Some("x86_64-linux")).unwrap();
+        assert_eq!(r.version, "0.2.3");
+        assert_eq!(r.asset.as_ref().map(|a| a.url.as_str()), Some("https://example.com/bin"));
+        let versions: Vec<&str> = r.notes.iter().map(|n| n.version.as_str()).collect();
+        assert_eq!(versions, ["0.2.3", "0.2.2", "0.2.1"]);
+        assert_eq!(r.notes[0].date.as_deref(), Some("Dec 3, 2026"));
+        assert_eq!(r.notes[0].url, "https://example.com/v0.2.3");
+        assert_eq!(r.notes[0].blocks[0], crate::release_notes::Block::Heading("Fixes".into()));
+        assert!(collect(vec![gh("v0.2.0", "", ""), gh("v0.1.0", "", "")], "0.2.0", None).is_none());
+        assert_eq!(pretty_date("bad"), None);
     }
 
     #[test]
