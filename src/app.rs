@@ -119,6 +119,7 @@ pub enum Overlay {
     Players { selected: usize },
     Syncs(SyncPicker),
     Library(LibraryDialog),
+    Update(Box<Release>),
 }
 
 pub const TEMPORARY_ID: &str = "temporary";
@@ -205,6 +206,9 @@ pub struct App {
     pub update: UpdateStatus,
     update_checks: bool,
     next_update_check: Option<Instant>,
+    update_checked_once: bool,
+    update_startup: bool,
+    update_dialog_due: bool,
     pub restart_into: Option<std::path::PathBuf>,
     pub fullscreen_toggle: bool,
     config_stamp: Option<(std::time::SystemTime, u64)>,
@@ -283,6 +287,9 @@ impl App {
             update: UpdateStatus::Idle,
             update_checks: false,
             next_update_check: None,
+            update_checked_once: false,
+            update_startup: false,
+            update_dialog_due: false,
             restart_into: None,
             fullscreen_toggle: false,
             config_stamp,
@@ -453,6 +460,7 @@ impl App {
             self.dirty = true;
         }
         self.update_tick(now);
+        self.update_dialog_tick();
         self.guide_tick(now);
         self.watch_config(now);
     }
@@ -974,6 +982,15 @@ impl App {
                 }
                 return;
             }
+            Overlay::Update(_) => {
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => self.set_overlay(Overlay::None),
+                    KeyCode::Enter => self.update_go(),
+                    KeyCode::Char('s') => self.skip_update(),
+                    _ => {}
+                }
+                return;
+            }
             Overlay::Syncs(picker) => {
                 let order = ordered_ids(&self.cfg);
                 let rows = picker.rows(&order);
@@ -1168,7 +1185,7 @@ impl App {
                 d.confirm_remove = None;
                 d.selected = i;
             }
-            Overlay::None | Overlay::Help => {}
+            Overlay::None | Overlay::Help | Overlay::Update(_) => {}
         }
     }
 
@@ -1342,7 +1359,61 @@ impl App {
             return;
         }
         self.next_update_check = Some(now + update::CHECK_EVERY);
+        self.update_startup = !self.update_checked_once;
+        self.update_checked_once = true;
         self.check_updates(false);
+    }
+
+    fn update_dialog_tick(&mut self) {
+        if !self.update_dialog_due || self.guide.is_some() || !matches!(self.overlay, Overlay::None) {
+            return;
+        }
+        self.update_dialog_due = false;
+        if self.open_update_dialog() {
+            self.dirty = true;
+        }
+    }
+
+    pub fn update_release(&self) -> Option<&Release> {
+        match &self.update {
+            UpdateStatus::Available(r) => Some(r),
+            UpdateStatus::Downloading { release, .. } | UpdateStatus::Installed { release, .. } => Some(release),
+            _ => None,
+        }
+    }
+
+    pub fn update_skipped(&self) -> bool {
+        matches!(&self.update, UpdateStatus::Available(r) if self.state.skipped_update.as_deref() == Some(r.version.as_str()))
+    }
+
+    pub fn update_hint(&self) -> Option<String> {
+        if self.update_skipped() { None } else { self.update.hint() }
+    }
+
+    fn open_update_dialog(&mut self) -> bool {
+        let Some(release) = self.update_release().cloned() else { return false };
+        self.set_overlay(Overlay::Update(Box::new(release)));
+        true
+    }
+
+    fn update_go(&mut self) {
+        let Overlay::Update(release) = &self.overlay else { return };
+        if matches!(self.update, UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Failed(_)) {
+            self.update = UpdateStatus::Available(release.as_ref().clone());
+        }
+        self.update_action();
+    }
+
+    fn skip_update(&mut self) {
+        let Overlay::Update(release) = &self.overlay else { return };
+        if !matches!(self.update, UpdateStatus::Available(_) | UpdateStatus::Failed(_)) {
+            return;
+        }
+        let version = release.version.clone();
+        self.state.skipped_update = Some(version.clone());
+        self.state.save();
+        self.set_overlay(Overlay::None);
+        self.notify(format!("Skipped v{version} · Settings → Updates still has it"));
     }
 
     fn check_updates(&mut self, manual: bool) {
@@ -1360,14 +1431,20 @@ impl App {
     }
 
     fn on_update_checked(&mut self, manual: bool, result: Result<Option<Release>, String>) {
+        let startup = std::mem::take(&mut self.update_startup) && !manual;
         match result {
             Ok(Some(release)) => {
                 let installable = release.asset.is_some();
                 let version = release.version.clone();
                 self.update = UpdateStatus::Available(release);
+                let skipped = self.update_skipped();
                 if installable && self.cfg.updates.auto_install {
                     self.notify(format!("Installing Rhylo v{version}"));
                     self.install_update();
+                } else if startup && !skipped && crate::front::desktop() {
+                    self.update_dialog_due = true;
+                } else if skipped && !manual {
+                    self.dirty = true;
                 } else if installable {
                     self.notify(format!("Rhylo v{version} is available · U to update"));
                 } else {
@@ -1432,6 +1509,13 @@ impl App {
     }
 
     fn open_updates(&mut self) {
+        if crate::front::desktop() && self.open_update_dialog() {
+            return;
+        }
+        self.open_updates_tab();
+    }
+
+    fn open_updates_tab(&mut self) {
         let secs = settings::sections(&self.cfg, self.pixel_supported());
         let Some(section) = secs.iter().position(|s| s.title == settings::UPDATES_SECTION) else { return };
         let item = secs[section].items.iter().position(|i| i.label == settings::UPDATE_LABEL).unwrap_or(0);
@@ -2774,6 +2858,40 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert!(app.quit);
         assert_eq!(app.restart_into, Some(path));
+    }
+
+    #[tokio::test]
+    async fn the_update_dialog_waits_for_the_tour_and_remembers_a_skipped_version() {
+        let state = std::env::temp_dir().join(format!("rhylo-state-test-{}.json", std::process::id()));
+        crate::config::set_state_file(state);
+        let mut app = app();
+        let release = Release {
+            version: "8.8.8".into(),
+            tag: "v8.8.8".into(),
+            url: "https://github.com/BajekekButLost/rhylo/releases/tag/v8.8.8".into(),
+            summary: String::new(),
+            asset: None,
+            notes: Vec::new(),
+        };
+        app.update = UpdateStatus::Available(release.clone());
+        app.update_dialog_due = true;
+        app.update_dialog_tick();
+        assert!(matches!(app.overlay, Overlay::None));
+        app.guide = None;
+        app.update_dialog_tick();
+        assert!(matches!(&app.overlay, Overlay::Update(r) if r.version == "8.8.8"));
+        assert!(!app.update_dialog_due);
+        assert_eq!(app.update_hint().as_deref(), Some("update v8.8.8"));
+
+        press(&mut app, KeyCode::Char('s'));
+        assert!(matches!(app.overlay, Overlay::None));
+        assert_eq!(app.state.skipped_update.as_deref(), Some("8.8.8"));
+        assert_eq!(app.update_hint(), None);
+
+        app.update_startup = true;
+        app.on_msg(AppMsg::UpdateChecked { manual: false, result: Ok(Some(release)) });
+        assert!(!app.update_dialog_due);
+        assert!(matches!(app.overlay, Overlay::None));
     }
 
     #[tokio::test]
