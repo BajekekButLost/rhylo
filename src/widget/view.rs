@@ -106,6 +106,7 @@ fn ink(app: &App, ink: Ink) -> Rgb {
 }
 
 pub fn look(app: &App, opts: &Options, text: Rgb) -> TextLook {
+    let highlight = opts.highlight.map(|i| ink(app, i)).filter(|c| *c != text);
     TextLook {
         align: opts.align,
         padding: Some(opts.padding),
@@ -113,7 +114,8 @@ pub fn look(app: &App, opts: &Options, text: Rgb) -> TextLook {
         line_height: opts.line_height,
         letter_spacing: opts.letter_spacing,
         italic: opts.italic,
-        highlight: opts.highlight.map(|i| ink(app, i)).filter(|c| *c != text),
+        highlight,
+        glow: highlight.or((opts.color != Ink::Theme).then_some(text)),
         inactive: opts.inactive_opacity,
         shadow: opts.shadow,
         outline: opts.outline,

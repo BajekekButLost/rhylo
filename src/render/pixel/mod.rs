@@ -965,7 +965,7 @@ impl PixelRenderer {
 
         let contrast = input.appearance.contrast;
         let text = input.theme.text;
-        let glow_color = if style == VisualStyle::Flow { text } else { input.theme.accent.mix(Rgb::WHITE, 0.45) };
+        let glow_color = input.look.glow.unwrap_or(if style == VisualStyle::Flow { text } else { input.theme.accent.mix(Rgb::WHITE, 0.45) });
         let mut animating = self.scroller.is_animating() || self.space.is_animating();
         let block_count = self.layout.as_ref().map(|l| l.blocks.len()).unwrap_or(0);
         self.lines.tune((style == VisualStyle::Flow).then(|| physical(bloom::LINE_CHANGE_SPRING)));
