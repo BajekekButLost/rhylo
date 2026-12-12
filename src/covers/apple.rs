@@ -37,30 +37,53 @@ pub async fn find(client: &reqwest::Client, store: &Store, q: &Query<'_>) -> Res
     if q.title.trim().is_empty() {
         return Ok(None);
     }
+    let single = is_single(q, &first.albums);
     let mut songs = first.songs;
     let mut albums = first.albums;
-    if !songs.iter().any(|s| song_matches(s, q)) {
+    if !songs.iter().any(|s| song_matches(s, q, single)) {
         let performer = q.artists.iter().find(|a| squash(a) != "variousartists").map(String::as_str).unwrap_or(artist);
         songs.extend(api.search(&format!("{} {}", performer, q.title), "songs").await?.songs);
     }
-    let owners: Vec<String> = songs.iter().filter(|s| song_matches(s, q)).filter_map(|s| s.album_id.clone()).collect();
-    if owners.is_empty() {
-        return Ok(None);
-    }
-    if !albums.iter().any(|a| has_video(a) && name_tier(&a.name, q.album).is_some()) {
-        albums.extend(api.search(&edition_free(q.album), "albums").await?.albums);
-    }
-    let mut credited: Vec<String> = Vec::new();
-    for id in owners.iter().take(3) {
-        let artist = match albums.iter().find(|a| &a.id == id) {
-            Some(a) => Some(a.artist.clone()),
-            None => api.album(id).await?.map(|a| a.artist),
-        };
-        if let Some(artist) = artist.filter(|a| !a.trim().is_empty()) {
-            credited.push(artist);
+    let mut owners: Vec<String> = Vec::new();
+    for id in songs.iter().filter(|s| song_matches(s, q, single)).filter_map(|s| s.album_id.clone()) {
+        if !owners.contains(&id) {
+            owners.push(id);
         }
     }
-    Ok(pick_by(&albums, q.album, |a| credited.iter().any(|c| squash(c) == squash(&a.artist))))
+    let mut homes: Vec<(String, String, bool)> = Vec::new();
+    for id in owners.iter().take(4) {
+        let owner = match albums.iter().find(|a| &a.id == id) {
+            Some(a) => Some(a.clone()),
+            None => api.album(id).await?,
+        };
+        if let Some(owner) = owner.filter(|a| !a.artist.trim().is_empty()) {
+            if !albums.iter().any(|a| a.id == owner.id) {
+                albums.push(owner.clone());
+            }
+            let home = (owner.name, owner.artist, owner.single);
+            if !homes.iter().any(|h| squash(&edition_free(&h.0)) == squash(&edition_free(&home.0)) && squash(&h.1) == squash(&home.1)) {
+                homes.push(home);
+            }
+        }
+    }
+    homes.sort_by_key(|h| h.2);
+    let mut searched: Vec<String> = Vec::new();
+    for (name, _, _) in homes.iter().take(2) {
+        let base = edition_free(name);
+        if searched.contains(&base) || albums.iter().any(|a| has_video(a) && name_tier(&a.name, name).is_some()) {
+            continue;
+        }
+        albums.extend(api.search(&base, "albums").await?.albums);
+        searched.push(base);
+    }
+    Ok(homes.iter().find_map(|(name, credit, _)| pick_by(&albums, name, |a| squash(credit) == squash(&a.artist))))
+}
+
+fn is_single(q: &Query<'_>, albums: &[Album]) -> bool {
+    let note = words(q.album).iter().any(|w| w == "single" || w == "ep");
+    let named_after_song = !q.title.trim().is_empty() && title_key(q.album) == title_key(q.title);
+    let apple = albums.iter().any(|a| a.single && artist_matches(&a.artist, q.artists) && name_tier(&a.name, q.album).is_some());
+    note || named_after_song || apple
 }
 
 struct Session<'a> {
@@ -125,6 +148,7 @@ struct Album {
     artist: String,
     square: Option<String>,
     tall: Option<String>,
+    single: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,6 +175,7 @@ fn albums(data: Option<&Value>) -> Vec<Album> {
                 artist: attrs.get("artistName").and_then(Value::as_str).unwrap_or_default().to_string(),
                 square: video(["motionDetailSquare", "motionSquareVideo1x1"]),
                 tall: video(["motionDetailTall", "motionTallVideo3x4"]),
+                single: attrs.get("isSingle").and_then(Value::as_bool).unwrap_or(false),
             })
         })
         .collect()
@@ -185,8 +210,11 @@ fn title_key(title: &str) -> String {
     if key.is_empty() { squash(title) } else { key }
 }
 
-fn song_matches(song: &Song, q: &Query<'_>) -> bool {
-    !q.title.trim().is_empty() && title_key(&song.name) == title_key(q.title) && artist_matches(&song.artist, q.artists) && name_tier(&song.album, q.album).is_some()
+fn song_matches(song: &Song, q: &Query<'_>, any_album: bool) -> bool {
+    !q.title.trim().is_empty()
+        && title_key(&song.name) == title_key(q.title)
+        && artist_matches(&song.artist, q.artists)
+        && (any_album || name_tier(&song.album, q.album).is_some())
 }
 
 fn has_video(a: &Album) -> bool {
@@ -334,6 +362,7 @@ mod tests {
             artist: artist.into(),
             square: video.then(|| format!("{id}-square")),
             tall: video.then(|| format!("{id}-tall")),
+            single: false,
         }
     }
 
@@ -369,10 +398,20 @@ mod tests {
         };
         let on_deluxe = song("Burn This Shit Down", "Travis Scott", "Grand Theft Auto VI: The Album (Deluxe Edition)", "https://music.apple.com/us/album/gta/6837496123?i=6837497403");
         assert_eq!(on_deluxe.album_id.as_deref(), Some("6837496123"));
-        assert!(song_matches(&on_deluxe, &q));
-        assert!(!song_matches(&song("RHYNO", "Travis Scott", "Grand Theft Auto VI: The Album", ""), &q));
-        assert!(!song_matches(&song("Burn This Shit Down", "Travis Scott", "UTOPIA", ""), &q));
-        assert!(song_matches(&song("Burn This Shit Down (feat. Someone)", "Travis Scott", "Grand Theft Auto VI: The Album", ""), &q));
+        assert!(song_matches(&on_deluxe, &q, false));
+        assert!(!song_matches(&song("RHYNO", "Travis Scott", "Grand Theft Auto VI: The Album", ""), &q, false));
+        assert!(!song_matches(&song("Burn This Shit Down", "Travis Scott", "UTOPIA", ""), &q, false));
+        assert!(song_matches(&song("Burn This Shit Down (feat. Someone)", "Travis Scott", "Grand Theft Auto VI: The Album", ""), &q, false));
+        assert!(song_matches(&song("Burn This Shit Down", "Travis Scott", "UTOPIA", ""), &q, true));
+        let single_artists = vec!["Travis Scott".to_string(), "Grand Theft Auto VI".to_string()];
+        let single = |album| Query {
+            artists: &single_artists,
+            album,
+            title: "Burn This Shit Down (from GTAVI: The Album)",
+        };
+        assert!(is_single(&single("Burn This Shit Down (from GTAVI: The Album)"), &[]));
+        assert!(is_single(&single("Burn This Shit Down - Single"), &[]));
+        assert!(!is_single(&single("Grand Theft Auto VI: The Album"), &[]));
         let list = vec![
             album("6812476961", "Grand Theft Auto VI: The Album", "Various Artists", true),
             album("1", "Grand Theft Auto VI: The Album", "Someone Else", true),

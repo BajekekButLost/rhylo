@@ -31,7 +31,7 @@ struct Entry {
     matcher: u32,
 }
 
-const MATCHER: u32 = 2;
+const MATCHER: u32 = 3;
 
 #[derive(Debug, Clone)]
 pub struct Store {

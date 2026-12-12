@@ -112,6 +112,16 @@ mod tests {
             let found = apple::find(&client, &store, &q).await.unwrap();
             assert_eq!(found.map(|f| f.album_id).as_deref(), Some("6812476961"), "{album}");
         }
+        let credits = vec!["Travis Scott".to_string(), "Grand Theft Auto VI".to_string()];
+        for album in ["Burn This Shit Down (from GTAVI: The Album)", "Burn This Shit Down (from GTAVI: The Album) - Single"] {
+            let q = apple::Query {
+                artists: &credits,
+                album,
+                title: "Burn This Shit Down (from GTAVI: The Album)",
+            };
+            let found = apple::find(&client, &store, &q).await.unwrap();
+            assert_eq!(found.map(|f| f.album_id).as_deref(), Some("6812476961"), "{album}");
+        }
         let wrong = apple::Query {
             artists: &travis,
             album: "Grand Theft Auto VI: The Album",
