@@ -536,6 +536,15 @@ fn desktop_sections() -> Vec<Section> {
                         set: |c, i| c.desktop.immersive_cover = ImmersiveCover::ALL[i.min(2)],
                     },
                 ),
+                setting(
+                    "desktop.expandImmersiveCover",
+                    "Expand immersive cover",
+                    "While the immersive album cover shows, the window splits evenly between the cover and the lyrics instead of 40/60, giving the cover more room.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.expand_immersive_cover,
+                        set: |c, v| c.desktop.expand_immersive_cover = v,
+                    },
+                ),
             ],
         },
         Section {
