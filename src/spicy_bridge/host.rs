@@ -57,7 +57,7 @@ fn fatal(message: &str) -> i32 {
     1
 }
 
-pub fn run(key: String, data_dir: String) -> i32 {
+pub fn run(key: String, data_dir: String, _embed: bool) -> i32 {
     let Some(api) = ffi::api() else {
         return fatal("Spicy Lyrics needs WebKitGTK 4.1 (webkit2gtk-4.1)");
     };
@@ -299,6 +299,7 @@ fn handle_line(line: &str) {
     match serde_json::from_str::<Inbound>(line) {
         Ok(Inbound::Call { id, method, arg }) => call(id, method, arg),
         Ok(Inbound::Init { .. }) => eprintln!("spicy-bridge: ignoring a second init"),
+        Ok(Inbound::Pointer { .. } | Inbound::Dismiss) => {}
         Err(e) => {
             let id = serde_json::from_str::<Value>(line)
                 .ok()

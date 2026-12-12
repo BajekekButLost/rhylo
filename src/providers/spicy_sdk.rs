@@ -332,6 +332,7 @@ impl Bridge {
         let init = serde_json::to_string(&Inbound::Init {
             key: self.key.clone(),
             data_dir: self.data_dir.to_string_lossy().into_owned(),
+            embed: false,
         })
         .map_err(|e| ProviderError::Parse(e.to_string()))?;
         let (tx, rx) = mpsc::unbounded_channel();
@@ -373,7 +374,7 @@ async fn read_loop(conn: Arc<Conn>, shared: Arc<Shared>, stdout: ChildStdout, gr
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(msg) = serde_json::from_str::<Outbound>(&line) else { continue };
         match msg {
-            Outbound::Ready => {}
+            Outbound::Ready | Outbound::Frame { .. } => {}
             Outbound::Challenge { active, .. } => shared.set_challenge(active),
             Outbound::Ok { id, body } => conn.finish(id, Ok(body)),
             Outbound::Err { id, code, message, status, .. } => conn.finish(id, Err(map_error(&code, &message, status))),

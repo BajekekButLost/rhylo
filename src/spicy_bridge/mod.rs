@@ -18,12 +18,29 @@ pub enum Inbound {
         key: String,
         #[serde(rename = "dataDir")]
         data_dir: String,
+        #[serde(default)]
+        embed: bool,
     },
     Call {
         id: u64,
         method: Method,
         arg: serde_json::Value,
     },
+    Pointer {
+        kind: PointerKind,
+        x: f64,
+        y: f64,
+    },
+    Dismiss,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PointerKind {
+    Move,
+    Down,
+    Up,
+    Leave,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +62,11 @@ pub enum Outbound {
         active: bool,
         #[serde(default)]
         dismissed: bool,
+    },
+    Frame {
+        width: u32,
+        height: u32,
+        png: String,
     },
     Ok {
         id: u64,
@@ -106,7 +128,7 @@ pub fn run() -> i32 {
         }
     }
     match serde_json::from_str::<Inbound>(first.trim()) {
-        Ok(Inbound::Init { key, data_dir }) => host::run(key, data_dir),
+        Ok(Inbound::Init { key, data_dir, embed }) => host::run(key, data_dir, embed),
         _ => {
             emit(&Outbound::Fatal {
                 message: "The Spicy Lyrics bridge expected an init line first".into(),
