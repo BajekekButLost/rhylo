@@ -294,6 +294,7 @@ pub struct Clip {
     id: i64,
     instant: bool,
     source: u64,
+    shown: bool,
 }
 
 impl Art {
@@ -319,12 +320,17 @@ impl Art {
         self.clips[slot.min(1) as usize]
     }
 
+    fn visible(&self, slot: u32) -> bool {
+        self.clip(slot).is_some_and(|c| c.shown)
+    }
+
     pub fn show_clip(&mut self, aspect: f32, instant: bool, source: u64) -> Option<u32> {
         let slot = self.current? as usize;
         if let Some(c) = self.clips[slot].as_mut()
             && c.source == source
         {
             c.aspect = aspect;
+            c.shown = true;
             return Some(c.tex);
         }
         let old = self.clips[slot].take();
@@ -342,6 +348,7 @@ impl Art {
             id: self.clip_ids,
             instant: instant && old.is_none(),
             source,
+            shown: true,
         });
         Some(tex)
     }
@@ -350,6 +357,12 @@ impl Art {
         if let Some(slot) = self.current {
             self.clips[slot as usize] = None;
             self.fading[slot as usize] = None;
+        }
+    }
+
+    pub fn fade_clip(&mut self) {
+        if let Some(c) = self.current.and_then(|slot| self.clips[slot as usize].as_mut()) {
+            c.shown = false;
         }
     }
 }
@@ -666,7 +679,7 @@ impl Ui {
         let immersive_on = match mode {
             ImmersiveCover::Off => false,
             ImmersiveCover::On => true,
-            ImmersiveCover::Animated => self.art.current.and_then(|slot| self.art.clip(slot)).is_some() || (self.immersive_k > 0.0 && self.cover_expected),
+            ImmersiveCover::Animated => self.art.current.is_some_and(|slot| self.art.visible(slot)) || (self.immersive_k > 0.0 && self.cover_expected),
         };
         self.wants_tall = side && mode != ImmersiveCover::Off;
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
@@ -942,7 +955,17 @@ impl Ui {
     fn clip_fade(&mut self, slot: Option<u32>) -> Option<ClipDraw> {
         let slot = slot?;
         let clip = self.art.clip(slot)?;
-        let fade = if clip.instant { 1.0 } else { self.motion.toward(motion::key("cover-video", clip.id as usize), true, motion::OPEN * 3.0, motion::CLOSE, motion::EASE) };
+        let key = motion::key("cover-video", clip.id as usize);
+        let fade = if clip.instant {
+            self.motion.latch(key, clip.shown, motion::OPEN * 3.0, motion::MORPH_OUT, motion::EASE)
+        } else {
+            self.motion.toward(key, clip.shown, motion::OPEN * 3.0, motion::MORPH_OUT, motion::EASE)
+        };
+        if !clip.shown && fade <= 0.0 {
+            self.art.clips[slot as usize] = None;
+            self.art.fading[slot as usize] = None;
+            return None;
+        }
         if fade >= 1.0 {
             self.art.fading[slot as usize] = None;
         }

@@ -731,6 +731,15 @@ fn desktop_sections() -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "desktop.animatedCovers.immersiveOnly",
+                    "Only in immersive",
+                    "Play animated covers only where the immersive album cover can show them, in the side-by-side layout. The stacked layout keeps the still cover.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.animated_covers.immersive_only,
+                        set: |c, v| c.desktop.animated_covers.immersive_only = v,
+                    },
+                ),
+                setting(
                     "desktop.animatedCovers.squareQuality",
                     "Cover quality",
                     "Resolution of the square cover. The two largest only come as HEVC, which takes more processing power to play.",

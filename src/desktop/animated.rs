@@ -6,7 +6,7 @@ use winit::event_loop::EventLoopProxy;
 
 use super::UserEvent;
 use crate::app::App;
-use crate::config::CoverCache;
+use crate::config::{CoverCache, ImmersiveCover, WindowLayout};
 use crate::covers::player::{self, Frame, Player, Spec};
 use crate::covers::store::{Found, Store};
 use crate::covers::{self, lookup_key};
@@ -58,6 +58,7 @@ pub struct Animated {
     wake_pending: Arc<AtomicBool>,
     cleared: u64,
     warned: bool,
+    gated: bool,
     pub notice: Option<String>,
 }
 
@@ -87,6 +88,7 @@ impl Animated {
             wake_pending: Arc::new(AtomicBool::new(false)),
             cleared: 0,
             warned: false,
+            gated: false,
             notice: None,
         }
     }
@@ -126,12 +128,29 @@ impl Animated {
         self.looking
     }
 
+    pub fn gated(&self) -> bool {
+        self.gated
+    }
+
+    fn shelve(&mut self, alt: Option<&Want>) {
+        self.preparing = None;
+        let ready = |r: &Option<Running>| r.as_ref().is_some_and(|r| r.player.started() && Some(&r.want) == alt);
+        if ready(&self.running) {
+            self.standby = self.running.take();
+        } else if ready(&self.next) {
+            self.standby = self.next.take();
+        }
+        self.running = None;
+        self.next = None;
+    }
+
     pub fn update(&mut self, app: &App, tall: bool, paused: bool, now: Instant) {
         if app.covers_cleared != self.cleared {
             self.cleared = app.covers_cleared;
             self.reset();
         }
         let cfg = &app.cfg.desktop.animated_covers;
+        self.gated = cfg.immersive_only && !tall;
         let album = app
             .track
             .as_ref()
@@ -168,14 +187,20 @@ impl Animated {
                     cache: cfg.cache,
                 })
             };
-            let want = pick(tall);
-            let alt = pick(!tall).filter(|a| Some(a) != want.as_ref());
+            let desktop = &app.cfg.desktop;
+            let may_immerse = desktop.immersive_cover != ImmersiveCover::Off && desktop.layout != WindowLayout::Stacked;
+            let (want, alt) = if self.gated {
+                (None, pick(true).filter(|_| may_immerse))
+            } else if cfg.immersive_only {
+                (pick(tall), None)
+            } else {
+                let want = pick(tall);
+                let alt = pick(!tall).filter(|a| Some(a) != want.as_ref());
+                (want, alt)
+            };
             match want {
                 Some(want) => self.ensure(want),
-                None => {
-                    self.running = None;
-                    self.next = None;
-                }
+                None => self.shelve(alt.as_ref()),
             }
             match alt {
                 Some(alt) => self.ensure_standby(alt),
@@ -210,7 +235,7 @@ impl Animated {
     }
 
     fn ensure_standby(&mut self, alt: Want) {
-        if !self.running.as_ref().is_some_and(|r| r.player.started())
+        if !(self.gated || self.running.as_ref().is_some_and(|r| r.player.started()))
             || self.standby.as_ref().is_some_and(|s| s.want == alt)
             || self.standby_prep.as_ref().is_some_and(|(_, w)| *w == alt)
             || self.standby_failed.as_ref() == Some(&alt)
@@ -360,13 +385,14 @@ impl Animated {
     }
 
     pub fn holding(&self, now: Instant) -> bool {
-        self.key.is_some()
+        !self.gated
+            && self.key.is_some()
             && now.saturating_duration_since(self.since) < GRACE
             && (self.looking || self.preparing.is_some() || self.next.as_ref().is_some_and(|n| !n.player.started()))
     }
 
     pub fn expecting(&self) -> bool {
-        self.key.is_some() && (self.looking || self.preparing.is_some() || self.next.is_some() || self.running.is_some())
+        !self.gated && self.key.is_some() && (self.looking || self.preparing.is_some() || self.next.is_some() || self.running.is_some())
     }
 
     pub fn within_grace(&self, now: Instant) -> bool {
