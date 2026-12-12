@@ -67,6 +67,8 @@ struct Record {
 struct Submitter {
     key_id: Option<String>,
     display_name: Option<String>,
+    #[serde(default)]
+    avatar_url: Option<String>,
 }
 
 fn split_artists(artist: &str) -> Vec<String> {
@@ -117,6 +119,7 @@ fn credits(record: &Record) -> Credits {
                     .as_deref()
                     .filter(|k| valid_id(k))
                     .map(|k| format!("{BASE}/curator/{k}")),
+                avatar: s.avatar_url.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string),
             })
         })
         .into_iter()
@@ -398,6 +401,7 @@ mod tests {
             submitter: Some(Submitter {
                 key_id: Some("a80e8e35".into()),
                 display_name: Some("boidu".into()),
+                avatar_url: Some("https://cdn.betterlyrics.org/avatars/face-paint.webp".into()),
             }),
         };
         let l = convert(record, None).unwrap();
@@ -408,6 +412,10 @@ mod tests {
         assert_eq!(
             l.credits.contributors[0].url.as_deref(),
             Some("https://unison.betterlyrics.org/curator/a80e8e35")
+        );
+        assert_eq!(
+            l.credits.contributors[0].avatar.as_deref(),
+            Some("https://cdn.betterlyrics.org/avatars/face-paint.webp")
         );
     }
 }

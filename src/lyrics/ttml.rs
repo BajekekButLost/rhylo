@@ -94,6 +94,7 @@ pub struct Meta {
     pub isrc: Option<String>,
     pub spotify_id: Option<String>,
     pub author: Option<String>,
+    pub songwriters: Vec<String>,
 }
 
 pub fn metadata(doc: &str) -> Meta {
@@ -140,6 +141,7 @@ pub fn metadata(doc: &str) -> Meta {
                     "ttmlAuthorGithubLogin" => {
                         meta.author.get_or_insert(value);
                     }
+                    "songwriter" if !meta.songwriters.contains(&value) => meta.songwriters.push(value),
                     _ => {}
                 }
             }
@@ -747,15 +749,17 @@ pub fn parse(doc: &str, credits: Credits) -> Option<Lyrics> {
         return None;
     }
     let mut credits = credits;
+    let meta = metadata(doc);
     if credits.songwriters.is_empty() {
-        credits.songwriters = songwriters;
+        credits.songwriters = if songwriters.is_empty() { meta.songwriters } else { songwriters };
     }
-    if let Some(login) = metadata(doc).author
+    if let Some(login) = meta.author
         && !credits.contributors.iter().any(|c| c.name.eq_ignore_ascii_case(&login))
     {
         credits.contributors.push(Contributor {
             role: "Synced by".into(),
             url: Some(format!("https://github.com/{login}")),
+            avatar: None,
             name: login,
         });
     }
@@ -789,6 +793,13 @@ mod tests {
         assert!(l.lines[1].opposite);
         assert_eq!(l.credits.songwriters, vec!["Writer One".to_string()]);
         assert_eq!(l.language.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn reads_songwriters_from_meta_tags() {
+        let doc = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:composer="c"><head><metadata><composer:meta key="songwriter" value="Gaspard Augé"/><composer:meta key="songwriter" value="Xavier de Rosnay"/><composer:meta key="songwriter" value="Gaspard Augé"/></metadata></head><body><div><p begin="1.0" end="2.0">hello</p></div></body></tt>"#;
+        let l = parse(doc, Credits::default()).unwrap();
+        assert_eq!(l.credits.songwriters, vec!["Gaspard Augé".to_string(), "Xavier de Rosnay".to_string()]);
     }
 
     #[test]

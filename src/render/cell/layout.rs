@@ -2,7 +2,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::lyrics::process::{ItemKind, Prepared};
-use crate::lyrics::{Credits, SyncKind, VocalGroup};
+use crate::lyrics::{Contributor, Credits, SyncKind, VocalGroup};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Group {
@@ -293,45 +293,62 @@ pub fn text_rows(text: &str, width: u16, kind: RowKind, align: Align, link: Opti
     rows_from(wrap(plain_tokens(text), width), kind, align, link)
 }
 
+pub const PEOPLE_ROWS: usize = 2;
+
 pub struct CreditParts {
     pub written: Option<String>,
     pub provided: Option<(String, Option<String>)>,
-    pub segments: Vec<(String, Option<String>)>,
+    pub credit: Option<(String, Option<String>)>,
+    pub people: Vec<Contributor>,
+}
+
+impl CreditParts {
+    pub fn segments(&self) -> Vec<(String, Option<String>)> {
+        self.credit
+            .iter()
+            .cloned()
+            .chain(self.people.iter().map(|c| (format!("{} {}", c.role, c.name), c.url.clone())))
+            .collect()
+    }
+
+    pub fn distinct_people(&self) -> Vec<&Contributor> {
+        let mut out: Vec<&Contributor> = Vec::new();
+        for c in &self.people {
+            if !out.iter().any(|o| o.name.eq_ignore_ascii_case(&c.name) && o.url == c.url) {
+                out.push(c);
+            }
+        }
+        out
+    }
 }
 
 pub fn credit_parts(credits: &Credits, header: bool) -> CreditParts {
     let written = (!credits.songwriters.is_empty()).then(|| format!("Written by {}", credits.songwriters.join(", ")));
-    let mut segments: Vec<(String, Option<String>)> = Vec::new();
     let mut provided = None;
-    if let Some(credit) = &credits.provider_credit {
-        segments.push((credit.clone(), credits.provider_url.clone()));
-    } else if !(header && provider_in_header(credits)) {
+    let credit = credits.provider_credit.as_ref().map(|c| (c.clone(), credits.provider_url.clone()));
+    if credit.is_none() && !(header && provider_in_header(credits)) {
         let mut short = credits.provider.clone();
         if let Some(src) = &credits.source {
             short.push_str(&format!(" · {src}"));
         }
         provided = Some((short, credits.provider_url.clone()));
     }
-    segments.extend(
-        credits
-            .contributors
-            .iter()
-            .map(|c| (format!("{} {}", c.role, c.name), c.url.clone())),
-    );
     CreditParts {
         written,
         provided,
-        segments,
+        credit,
+        people: credits.contributors.clone(),
     }
 }
 
 pub fn credit_rows(credits: &Credits, width: u16, align: Align, header: bool) -> Vec<Row> {
+    let parts = credit_parts(credits, header);
+    if crate::front::desktop() {
+        return desktop_credit_rows(parts, width, align);
+    }
     let mut rows = Vec::new();
-    let CreditParts {
-        written,
-        provided,
-        segments,
-    } = credit_parts(credits, header);
+    let segments = parts.segments();
+    let CreditParts { written, provided, .. } = parts;
     if let Some(written) = written {
         rows.extend(text_rows(&written, width, RowKind::Credit { emphasis: false }, align, None));
     }
@@ -350,6 +367,29 @@ pub fn credit_rows(credits: &Credits, width: u16, align: Align, header: bool) ->
         for (text, url) in segments {
             rows.extend(text_rows(&text, width, RowKind::Credit { emphasis: true }, align, url));
         }
+    }
+    rows
+}
+
+fn desktop_credit_rows(parts: CreditParts, width: u16, align: Align) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if let Some(written) = &parts.written {
+        rows.extend(text_rows(written, width, RowKind::Credit { emphasis: false }, align, None));
+    }
+    if let Some((short, url)) = &parts.provided {
+        rows.extend(text_rows(&format!("Lyrics provided by {short}"), width, RowKind::Credit { emphasis: true }, align, url.clone()));
+    }
+    if let Some((credit, url)) = &parts.credit {
+        rows.extend(text_rows(credit, width, RowKind::Credit { emphasis: true }, align, url.clone()));
+    }
+    if !parts.people.is_empty() {
+        rows.extend((0..PEOPLE_ROWS).map(|_| Row {
+            kind: RowKind::Credit { emphasis: true },
+            glyphs: Vec::new(),
+            width: 0,
+            align,
+            links: Vec::new(),
+        }));
     }
     rows
 }
@@ -617,11 +657,13 @@ mod tests {
                     role: "Synced by".into(),
                     name: "ana".into(),
                     url: Some("https://x/ana".into()),
+                    avatar: None,
                 },
                 crate::lyrics::Contributor {
                     role: "Uploaded by".into(),
                     name: "bo".into(),
                     url: Some("https://x/bo".into()),
+                    avatar: None,
                 },
             ],
             ..Default::default()
@@ -691,6 +733,7 @@ mod tests {
                 role: "submitted by".into(),
                 name: "boidu".into(),
                 url: Some("https://unison.betterlyrics.org/curator/k1".into()),
+                avatar: None,
             }],
             ..Default::default()
         };
@@ -705,5 +748,22 @@ mod tests {
         assert_eq!(narrow.len(), 2);
         assert_eq!(row_text(&narrow[0]), "Lyrics from Unison");
         assert_eq!(row_text(&narrow[1]), "submitted by boidu");
+    }
+
+    #[test]
+    fn desktop_reserves_room_for_the_avatar_row() {
+        let rows = desktop_credit_rows(credit_parts(&spicy_credits(), true), 60, Align::Left);
+        assert_eq!(rows.len(), PEOPLE_ROWS);
+        let rows = desktop_credit_rows(credit_parts(&spicy_credits(), false), 60, Align::Left);
+        assert_eq!(rows.len(), 1 + PEOPLE_ROWS);
+        assert_eq!(row_text(&rows[0]), "Lyrics provided by Spicy Lyrics · Community sync");
+    }
+
+    #[test]
+    fn same_person_twice_gets_one_face() {
+        let mut credits = spicy_credits();
+        credits.contributors[1].name = "ANA".into();
+        credits.contributors[1].url = credits.contributors[0].url.clone();
+        assert_eq!(credit_parts(&credits, true).distinct_people().len(), 1);
     }
 }

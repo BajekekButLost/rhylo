@@ -1120,14 +1120,20 @@ impl PixelRenderer {
         let frame = self.frame;
         self.masks.retain(|_, (_, used)| frame - *used <= MASK_TTL_FRAMES);
         info.animating = animating;
-        let credits_offset = item_tops
-            .len()
-            .checked_sub(1)
-            .map(|last| self.scroller.item_offset(last, input.wall))
+        let last = item_tops.len().checked_sub(1);
+        let credits_offset = last.map(|last| self.scroller.item_offset(last, input.wall)).unwrap_or(0.0);
+        let credits_y = ly + (credits_top as f64 - spacing.shift(usize::MAX) - base + credits_offset) as f32;
+        let snap = last
+            .and_then(|last| self.layout.as_ref()?.blocks.iter().rev().find(|b| b.item == last).map(|b| (last, b.top)))
+            .map(|(last, top)| {
+                let y = ly + (top as f64 - spacing.shift(last) - base + credits_offset) as f32;
+                let (whole, sub) = split_subpixel(y);
+                whole as f32 + sub as f32 / SUBPIXEL_STEPS - y
+            })
             .unwrap_or(0.0);
         PixelFrame {
             info,
-            credits_y: Some(ly + (credits_top as f64 - spacing.shift(usize::MAX) - base + credits_offset) as f32).filter(|cy| *cy < ly + lh),
+            credits_y: Some(credits_y + snap).filter(|cy| *cy < ly + lh),
             content_x: x0,
         }
     }

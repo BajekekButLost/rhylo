@@ -170,6 +170,8 @@ pub struct Contributor {
     pub role: String,
     pub name: String,
     pub url: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

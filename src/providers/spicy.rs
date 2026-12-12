@@ -395,6 +395,25 @@ struct Attribution {
 struct Person {
     username: String,
     url: Option<String>,
+    #[serde(default)]
+    id: Option<serde_json::Value>,
+    #[serde(default)]
+    avatar: Option<String>,
+}
+
+impl Person {
+    fn profile(&self) -> Option<String> {
+        if let Some(url) = self.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+            return Some(url.to_string());
+        }
+        let id = match self.id.as_ref()? {
+            serde_json::Value::String(s) => s.trim().to_string(),
+            serde_json::Value::Number(n) => n.to_string(),
+            _ => return None,
+        };
+        let safe = !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        safe.then(|| format!("https://spicylyrics.org/uid/{id}"))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -512,19 +531,15 @@ fn convert(body: Body) -> ProviderResult<Lyrics> {
     if body.source.as_deref() == Some("spicy_lyrics")
         && let Some(attr) = body.upload_attribution
     {
-        if let Some(m) = attr.maker {
-            contributors.push(Contributor {
-                role: "Synced by".into(),
-                name: m.username,
-                url: m.url,
-            });
-        }
-        if let Some(u) = attr.uploader {
-            contributors.push(Contributor {
-                role: "Uploaded by".into(),
-                name: u.username,
-                url: u.url,
-            });
+        for (role, person) in [("Synced by", attr.maker), ("Uploaded by", attr.uploader)] {
+            if let Some(p) = person {
+                contributors.push(Contributor {
+                    role: role.into(),
+                    url: p.profile(),
+                    avatar: p.avatar.filter(|a| !a.trim().is_empty()),
+                    name: p.username,
+                });
+            }
         }
     }
     let credits = Credits {
@@ -709,6 +724,25 @@ mod tests {
         assert_eq!(l.lines[0].background.len(), 1);
         assert_eq!(l.credits.contributors.len(), 1);
         assert_eq!(l.credits.contributors[0].role, "Uploaded by");
+    }
+
+    #[test]
+    fn keeps_avatars_and_links_profiles_by_id() {
+        let json = serde_json::json!({
+            "Type": "Static",
+            "Lines": [{"Text": "hello"}],
+            "UploadAttribution": {
+                "Maker": {"id": 42, "username": "ana", "avatar": "https://cdn.example/ana.png"},
+                "Uploader": {"id": "u-1", "username": "bo", "url": "https://x/bo"}
+            },
+            "source": "spicy_lyrics"
+        });
+        let body: Body = serde_json::from_value(json).unwrap();
+        let people = convert(body).unwrap().credits.contributors;
+        assert_eq!(people[0].url.as_deref(), Some("https://spicylyrics.org/uid/42"));
+        assert_eq!(people[0].avatar.as_deref(), Some("https://cdn.example/ana.png"));
+        assert_eq!(people[1].url.as_deref(), Some("https://x/bo"));
+        assert_eq!(people[1].avatar, None);
     }
 
     #[test]
