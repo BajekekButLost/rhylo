@@ -18,18 +18,26 @@ const GDK_WINDOW_TYPE_HINT_DIALOG: c_int = 1;
 const FLUSH_MS: std::ffi::c_uint = 1500;
 const WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE: c_int = 1;
 const WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS: c_int = 0;
+const WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER: c_int = 0;
+const PARK_MS: std::ffi::c_uint = 15_000;
 const TITLE: &std::ffi::CStr = c"Spicy Lyrics verification · Rhylo";
 
 static INBOX: Mutex<VecDeque<Option<String>>> = Mutex::new(VecDeque::new());
 
 struct State {
     api: &'static Api,
+    context: Ptr,
+    content: Ptr,
+    uri: CString,
     view: Ptr,
     offscreen: Ptr,
     window: Ptr,
     in_window: bool,
     ready: bool,
+    announced: bool,
     pending: Vec<(u64, Method, Value)>,
+    inflight: usize,
+    park_gen: usize,
     exit: Option<i32>,
 }
 
@@ -79,26 +87,33 @@ pub fn run(key: String, data_dir: String) -> i32 {
         return fatal("Couldn't start the Spicy Lyrics page server");
     };
 
-    let view = unsafe { build_view(api, &data, &cache, &cookies) };
-    if view.is_null() {
+    let Some((context, content)) = (unsafe { build_context(api, &data, &cache, &cookies) }) else {
         return fatal("Couldn't create the Spicy Lyrics web view");
-    }
-    let (offscreen, window) = unsafe { build_windows(api, view) };
+    };
+    let (offscreen, window) = unsafe { build_windows(api) };
 
     STATE.with(|cell| {
         *cell.borrow_mut() = Some(State {
             api,
-            view,
+            context,
+            content,
+            uri,
+            view: null_mut(),
             offscreen,
             window,
             in_window: false,
             ready: false,
+            announced: false,
             pending: Vec::new(),
+            inflight: 0,
+            park_gen: 0,
             exit: None,
         })
     });
 
-    unsafe { (api.webkit_web_view_load_uri)(view, uri.as_ptr()) };
+    if !open_view() {
+        return fatal("Couldn't create the Spicy Lyrics web view");
+    }
     spawn_stdin(api);
     unsafe { (api.gtk_main)() };
     with(|s| s.exit.unwrap_or(0)).unwrap_or(0)
@@ -108,7 +123,7 @@ fn cstring(path: &Path) -> Option<CString> {
     CString::new(path.to_str()?).ok()
 }
 
-unsafe fn build_view(api: &Api, data: &CString, cache: &CString, cookies: &CString) -> Ptr {
+unsafe fn build_context(api: &Api, data: &CString, cache: &CString, cookies: &CString) -> Option<(Ptr, Ptr)> {
     unsafe {
         let manager = (api.g_object_new)(
             (api.webkit_website_data_manager_get_type)(),
@@ -119,7 +134,7 @@ unsafe fn build_view(api: &Api, data: &CString, cache: &CString, cookies: &CStri
             std::ptr::null::<c_char>(),
         );
         if manager.is_null() {
-            return null_mut();
+            return None;
         }
         let jar = (api.webkit_website_data_manager_get_cookie_manager)(manager);
         if !jar.is_null() {
@@ -127,10 +142,12 @@ unsafe fn build_view(api: &Api, data: &CString, cache: &CString, cookies: &CStri
             (api.webkit_cookie_manager_set_accept_policy)(jar, WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
         }
         let context = (api.webkit_web_context_new_with_website_data_manager)(manager);
+        (api.g_object_unref)(manager);
         let content = (api.webkit_user_content_manager_new)();
         if context.is_null() || content.is_null() {
-            return null_mut();
+            return None;
         }
+        (api.webkit_web_context_set_cache_model)(context, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
         ffi::signal(
             api,
             content,
@@ -142,8 +159,37 @@ unsafe fn build_view(api: &Api, data: &CString, cache: &CString, cookies: &CStri
             c"rhylo".as_ptr(),
         ) == 0
         {
-            return null_mut();
+            return None;
         }
+        Some((context, content))
+    }
+}
+
+fn open_view() -> bool {
+    let Some((api, context, content, offscreen)) = with(|s| (s.api, s.context, s.content, s.offscreen)) else {
+        return false;
+    };
+    let view = unsafe { new_view(api, context, content) };
+    if view.is_null() {
+        return false;
+    }
+    let uri = with(|s| {
+        s.view = view;
+        s.ready = false;
+        s.uri.clone()
+    });
+    unsafe {
+        (api.gtk_container_add)(offscreen, view);
+        (api.gtk_widget_show_all)(offscreen);
+        if let Some(uri) = uri {
+            (api.webkit_web_view_load_uri)(view, uri.as_ptr());
+        }
+    }
+    true
+}
+
+unsafe fn new_view(api: &Api, context: Ptr, content: Ptr) -> Ptr {
+    unsafe {
         let view = (api.g_object_new)(
             (api.webkit_web_view_get_type)(),
             c"web-context".as_ptr(),
@@ -152,9 +198,6 @@ unsafe fn build_view(api: &Api, data: &CString, cache: &CString, cookies: &CStri
             content,
             std::ptr::null::<c_char>(),
         );
-        (api.g_object_unref)(content);
-        (api.g_object_unref)(context);
-        (api.g_object_unref)(manager);
         if view.is_null() {
             return null_mut();
         }
@@ -190,10 +233,9 @@ unsafe fn build_view(api: &Api, data: &CString, cache: &CString, cookies: &CStri
     }
 }
 
-unsafe fn build_windows(api: &Api, view: Ptr) -> (Ptr, Ptr) {
+unsafe fn build_windows(api: &Api) -> (Ptr, Ptr) {
     unsafe {
         let offscreen = (api.gtk_offscreen_window_new)();
-        (api.gtk_container_add)(offscreen, view);
         (api.gtk_widget_show_all)(offscreen);
         let window = (api.gtk_window_new)(GTK_WINDOW_TOPLEVEL);
         (api.gtk_window_set_title)(window, TITLE.as_ptr());
@@ -275,13 +317,17 @@ fn handle_line(line: &str) {
 }
 
 fn call(id: u64, method: Method, arg: Value) {
+    let mut reopen = false;
     let target = with(|s| {
         if s.exit.is_some() {
             return None;
         }
-        if s.ready {
+        s.inflight += 1;
+        s.park_gen += 1;
+        if s.ready && !s.view.is_null() {
             Some((s.api, s.view, arg))
         } else {
+            reopen = s.view.is_null();
             s.pending.push((id, method, arg));
             None
         }
@@ -290,6 +336,43 @@ fn call(id: u64, method: Method, arg: Value) {
     if let Some((api, view, arg)) = target {
         evaluate(api, view, id, method, &arg);
     }
+    if reopen && !open_view() {
+        fatal("Couldn't create the Spicy Lyrics web view");
+        quit(1);
+    }
+}
+
+fn settled() {
+    let Some((api, stamp)) = with(|s| {
+        s.inflight = s.inflight.saturating_sub(1);
+        s.park_gen += 1;
+        (s.inflight == 0).then_some((s.api, s.park_gen))
+    })
+    .flatten() else {
+        return;
+    };
+    schedule_park(api, stamp);
+}
+
+fn schedule_park(api: &Api, stamp: usize) {
+    unsafe { (api.g_timeout_add)(PARK_MS, park, stamp as Ptr) };
+}
+
+unsafe extern "C" fn park(data: Ptr) -> c_int {
+    let stamp = data as usize;
+    let target = with(|s| {
+        if s.park_gen != stamp || s.inflight > 0 || s.in_window || s.view.is_null() || s.exit.is_some() {
+            return None;
+        }
+        let view = std::mem::replace(&mut s.view, null_mut());
+        s.ready = false;
+        Some((s.api, view, s.offscreen))
+    })
+    .flatten();
+    if let Some((api, view, offscreen)) = target {
+        unsafe { (api.gtk_container_remove)(offscreen, view) };
+    }
+    0
 }
 
 fn evaluate(api: &Api, view: Ptr, id: u64, method: Method, arg: &Value) {
@@ -330,7 +413,9 @@ fn wind_down() {
     .flatten();
     let Some((api, view)) = target else { return };
     unsafe {
-        (api.webkit_web_view_load_uri)(view, c"about:blank".as_ptr());
+        if !view.is_null() {
+            (api.webkit_web_view_load_uri)(view, c"about:blank".as_ptr());
+        }
         (api.g_timeout_add)(FLUSH_MS, finish, null_mut());
     }
 }
@@ -382,11 +467,15 @@ fn page_message(message: &Value) {
             let active = message.get("active").and_then(Value::as_bool).unwrap_or(false);
             challenge(active, false);
         }
-        (Some("ok"), Some(id)) => emit(&Outbound::Ok {
-            id,
-            body: message.get("body").cloned().unwrap_or(Value::Null),
-        }),
+        (Some("ok"), Some(id)) => {
+            emit(&Outbound::Ok {
+                id,
+                body: message.get("body").cloned().unwrap_or(Value::Null),
+            });
+            settled();
+        }
         (Some("err"), Some(id)) => {
+            settled();
             let text = |name: &str| message.get(name).and_then(Value::as_str);
             emit(&Outbound::Err {
                 id,
@@ -419,19 +508,25 @@ fn page_message(message: &Value) {
 }
 
 fn ready() {
-    let Some((api, view, pending)) = with(|s| {
-        if s.ready {
+    let Some((api, view, pending, first)) = with(|s| {
+        if s.ready || s.view.is_null() {
             return None;
         }
         s.ready = true;
-        Some((s.api, s.view, std::mem::take(&mut s.pending)))
+        let first = !std::mem::replace(&mut s.announced, true);
+        Some((s.api, s.view, std::mem::take(&mut s.pending), first))
     })
     .flatten() else {
         return;
     };
-    emit(&Outbound::Ready);
+    if first {
+        emit(&Outbound::Ready);
+    }
     for (id, method, arg) in pending {
         evaluate(api, view, id, method, &arg);
+    }
+    if let Some(stamp) = with(|s| (s.inflight == 0).then_some(s.park_gen)).flatten() {
+        schedule_park(api, stamp);
     }
 }
 
@@ -441,6 +536,9 @@ fn challenge(active: bool, dismissed: bool) {
     else {
         return;
     };
+    if view.is_null() {
+        return;
+    }
     unsafe {
         if active {
             if !in_window {
@@ -453,8 +551,16 @@ fn challenge(active: bool, dismissed: bool) {
             reparent(api, view, window, offscreen);
         }
     }
-    with(|s| s.in_window = active);
+    let idle = with(|s| {
+        s.in_window = active;
+        s.park_gen += 1;
+        (!active && s.inflight == 0).then_some(s.park_gen)
+    })
+    .flatten();
     emit(&Outbound::Challenge { active, dismissed });
+    if let Some(stamp) = idle {
+        schedule_park(api, stamp);
+    }
 }
 
 unsafe fn reparent(api: &Api, view: Ptr, from: Ptr, to: Ptr) {
