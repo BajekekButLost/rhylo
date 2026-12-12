@@ -66,6 +66,7 @@ trait MediaPlayer2 {
 
 const BURST_INTERVAL: Duration = Duration::from_millis(100);
 const BURST_LENGTH: Duration = Duration::from_millis(3500);
+const STOP_SETTLE: Duration = Duration::from_millis(1200);
 
 enum SelEvent {
     Changed,
@@ -299,10 +300,12 @@ async fn run_conn(
     let mut rescan = tokio::time::interval(Duration::from_secs(2));
     rescan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut need_reselect = true;
+    let mut settle_at: Option<Instant> = None;
 
     loop {
-        if need_reselect {
+        if need_reselect && (settle_at.is_none() || selected.is_none()) {
             need_reselect = false;
+            settle_at = None;
             let current = selected.as_ref().map(|s| s.bus.clone());
             let target = choose(&players, cfg, current.as_deref()).cloned();
             if target.as_ref().map(|t| &t.bus) != current.as_ref() {
@@ -350,6 +353,12 @@ async fn run_conn(
                     }
                     need_reselect = true;
                 }
+            }
+            _ = tokio::time::sleep_until(settle_at.unwrap_or_else(Instant::now).into()), if settle_at.is_some() => {
+                settle_at = None;
+                players = scan(conn, &dbus).await;
+                let _ = ev_tx.send(PlayerEvent::Players(players.clone()));
+                need_reselect = true;
             }
             _ = rescan.tick() => {
                 let fresh = scan(conn, &dbus).await;
@@ -401,10 +410,17 @@ async fn run_conn(
                             });
                             let snap = snapshot(&sel.player, &info).await;
                             sel.track_id = snap.track.as_ref().and_then(|t| t.track_id.clone());
-                            if let Some(p) = players.iter_mut().find(|p| p.bus == sel.bus)
-                                && p.status != snap.status
-                            {
-                                p.status = snap.status;
+                            let was = players.iter().find(|p| p.bus == sel.bus).map(|p| p.status);
+                            if was.is_some_and(|s| s != snap.status) {
+                                if was == Some(Status::Playing) {
+                                    settle_at = Some(Instant::now() + STOP_SETTLE);
+                                } else {
+                                    settle_at = None;
+                                    players = scan(conn, &dbus).await;
+                                }
+                                if let Some(p) = players.iter_mut().find(|p| p.bus == sel.bus) {
+                                    p.status = snap.status;
+                                }
                                 let _ = ev_tx.send(PlayerEvent::Players(players.clone()));
                                 need_reselect = true;
                             }
