@@ -418,6 +418,7 @@ pub struct Ui {
     lyric_marks: Vec<(Rect, f64)>,
     immersive: Option<Rect>,
     immersive_k: f32,
+    split_k: f32,
     pub wants_tall: bool,
     pub cover_expected: bool,
     pub check: Option<std::sync::Arc<crate::providers::spicy_sdk::ChallengeFrame>>,
@@ -475,6 +476,7 @@ impl Default for Ui {
             lyric_marks: Vec::new(),
             immersive: None,
             immersive_k: 0.0,
+            split_k: 0.0,
             wants_tall: false,
             cover_expected: false,
             check: None,
@@ -677,16 +679,23 @@ impl Ui {
         let header = app.cfg.appearance.show_header && app.track.is_some();
         let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         let mode = app.cfg.desktop.immersive_cover;
+        let animated_shown = self.art.current.is_some_and(|slot| self.art.visible(slot));
         let immersive_on = match mode {
             ImmersiveCover::Off => false,
             ImmersiveCover::On => true,
-            ImmersiveCover::Animated => self.art.current.is_some_and(|slot| self.art.visible(slot)) || (self.immersive_k > 0.0 && self.cover_expected),
+            ImmersiveCover::Animated => animated_shown || (self.immersive_k > 0.0 && self.cover_expected),
+        };
+        let expand = match app.cfg.desktop.expand_immersive_cover {
+            ImmersiveCover::Off => false,
+            ImmersiveCover::On => true,
+            ImmersiveCover::Animated => animated_shown || (self.split_k > 0.0 && self.cover_expected),
         };
         self.wants_tall = side && mode != ImmersiveCover::Off;
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
-        let expanded = immersive_on && app.cfg.desktop.expand_immersive_cover && app.cfg.appearance.album_art && self.art.current().is_some();
+        let expanded = immersive_on && expand && app.cfg.appearance.album_art && self.art.current().is_some();
         let split_k = self.motion.latch(motion::key("immersive-split", 0), expanded, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+        self.split_k = split_k;
         let split_moving = split_k > 0.0 && split_k < 1.0;
         animating |= split_moving;
         let split_at = |k: f32| SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * k;

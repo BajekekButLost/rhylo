@@ -95,7 +95,7 @@ pub struct DesktopConfig {
     pub layout: WindowLayout,
     pub song_side: SongSide,
     pub immersive_cover: ImmersiveCover,
-    pub expand_immersive_cover: bool,
+    pub expand_immersive_cover: ImmersiveCover,
     pub toast_position: ToastPosition,
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
@@ -197,7 +197,7 @@ impl Default for DesktopConfig {
             layout: WindowLayout::Auto,
             song_side: SongSide::Left,
             immersive_cover: ImmersiveCover::Animated,
-            expand_immersive_cover: true,
+            expand_immersive_cover: ImmersiveCover::On,
             toast_position: ToastPosition::Bottom,
             start_fullscreen: false,
             hide_cursor: true,
@@ -949,6 +949,11 @@ mod tests {
         assert_eq!(read(r#""animated""#), ImmersiveCover::Animated);
         assert_eq!(Config::parse("{}").unwrap().desktop.immersive_cover, ImmersiveCover::Animated);
         assert!(serde_json::to_string(&ImmersiveCover::Animated).unwrap().contains("animated"));
+        let expand = |v: &str| Config::parse(&format!(r#"{{"desktop": {{"expandImmersiveCover": {v}}}}}"#)).unwrap().desktop.expand_immersive_cover;
+        assert_eq!(expand("true"), ImmersiveCover::On);
+        assert_eq!(expand("false"), ImmersiveCover::Off);
+        assert_eq!(expand(r#""animated""#), ImmersiveCover::Animated);
+        assert_eq!(Config::parse("{}").unwrap().desktop.expand_immersive_cover, ImmersiveCover::On);
     }
 
     #[test]
