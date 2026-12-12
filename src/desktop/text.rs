@@ -105,10 +105,18 @@ pub struct Tile {
     pub color: bool,
 }
 
+struct Live {
+    id: etagere::AllocId,
+    seq: u64,
+    size: (u32, u32),
+    tile: Tile,
+}
+
 pub struct Atlas {
     alloc: AtlasAllocator,
     tiles: HashMap<(CacheKey, bool), Option<Tile>>,
     images: HashMap<(u64, u32), Option<Tile>>,
+    live: HashMap<u64, Live>,
     pending: Vec<(u32, u32, u32, u32, Vec<u8>)>,
     pub generation: u64,
 }
@@ -119,6 +127,7 @@ impl Default for Atlas {
             alloc: AtlasAllocator::new(size2(ATLAS_W as i32, ATLAS_H as i32)),
             tiles: HashMap::new(),
             images: HashMap::new(),
+            live: HashMap::new(),
             pending: Vec::new(),
             generation: 0,
         }
@@ -126,19 +135,80 @@ impl Default for Atlas {
 }
 
 impl Atlas {
-    fn place(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
-        let alloc = match self.alloc.allocate(size2(w as i32 + 1, h as i32 + 1)) {
-            Some(a) => a,
+    fn allocate(&mut self, w: u32, h: u32) -> Option<etagere::Allocation> {
+        match self.alloc.allocate(size2(w as i32 + 1, h as i32 + 1)) {
+            Some(a) => Some(a),
             None => {
                 self.alloc.clear();
                 self.tiles.clear();
                 self.images.clear();
+                self.live.clear();
                 self.pending.clear();
                 self.generation += 1;
-                self.alloc.allocate(size2(w as i32 + 1, h as i32 + 1))?
+                self.alloc.allocate(size2(w as i32 + 1, h as i32 + 1))
+            }
+        }
+    }
+
+    fn place(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
+        let alloc = self.allocate(w, h)?;
+        Some((alloc.rectangle.min.x as u32, alloc.rectangle.min.y as u32))
+    }
+
+    pub fn live(&mut self, key: u64, seq: u64, (w, h): (u32, u32), rgba: &[u8]) -> Option<Tile> {
+        if w == 0 || h == 0 || rgba.len() < (w * h * 4) as usize {
+            return None;
+        }
+        if let Some(l) = self.live.get(&key)
+            && l.size == (w, h)
+            && l.seq == seq
+        {
+            return Some(l.tile);
+        }
+        let reuse = self.live.get(&key).filter(|l| l.size == (w, h)).map(|l| (l.id, l.tile));
+        let (id, tile) = match reuse {
+            Some(found) => found,
+            None => {
+                if let Some(old) = self.live.remove(&key) {
+                    self.alloc.deallocate(old.id);
+                }
+                let a = self.allocate(w + 2, h + 2)?;
+                let (x, y) = (a.rectangle.min.x as u32, a.rectangle.min.y as u32);
+                let tile = Tile {
+                    uv: [(x + 1) as f32, (y + 1) as f32, (x + 1 + w) as f32, (y + 1 + h) as f32],
+                    left: 0.0,
+                    top: 0.0,
+                    width: w as f32,
+                    height: h as f32,
+                    color: true,
+                };
+                (a.id, tile)
             }
         };
-        Some((alloc.rectangle.min.x as u32, alloc.rectangle.min.y as u32))
+        let side = (w + 2, h + 2);
+        let mut out = vec![0u8; (side.0 * side.1 * 4) as usize];
+        for ty in 0..side.1 {
+            let sy = ty.saturating_sub(1).min(h - 1);
+            for tx in 0..side.0 {
+                let sx = tx.saturating_sub(1).min(w - 1);
+                let s = ((sy * w + sx) * 4) as usize;
+                let o = ((ty * side.0 + tx) * 4) as usize;
+                let a = rgba[s + 3] as u32;
+                out[o] = (rgba[s] as u32 * a / 255) as u8;
+                out[o + 1] = (rgba[s + 1] as u32 * a / 255) as u8;
+                out[o + 2] = (rgba[s + 2] as u32 * a / 255) as u8;
+                out[o + 3] = a as u8;
+            }
+        }
+        self.pending.push((tile.uv[0] as u32 - 1, tile.uv[1] as u32 - 1, side.0, side.1, out));
+        self.live.insert(key, Live { id, seq, size: (w, h), tile });
+        Some(tile)
+    }
+
+    pub fn drop_live(&mut self, key: u64) {
+        if let Some(old) = self.live.remove(&key) {
+            self.alloc.deallocate(old.id);
+        }
     }
 }
 

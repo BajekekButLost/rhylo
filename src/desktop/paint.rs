@@ -292,6 +292,22 @@ impl Pen<'_> {
         });
     }
 
+    pub fn live_image(&mut self, key: u64, seq: u64, size: (u32, u32), rgba: &[u8], r: Rect, alpha: f32) {
+        let Some(tile) = self.text.atlas.live(key, seq, size, rgba) else { return };
+        if alpha <= 0.001 {
+            return;
+        }
+        self.layer.glyphs.push(GlyphInst {
+            rect: [r.x.round(), r.y.round(), r.w.round(), r.h.round()],
+            uv: tile.uv,
+            lit: [1.0, 1.0, 1.0, alpha],
+            dim: [1.0, 1.0, 1.0, alpha],
+            params: [1.0e6, 1.0, 0.0, 0.0],
+            clip: self.clip,
+            flags: [1.0, self.edge[0], self.edge[1], 0.0],
+        });
+    }
+
     pub fn shape(&mut self, s: &str, size: f32, weight: u16, wrap: Option<f32>, align: Align) -> Shaped {
         let mut style = Style::new(size * self.scale, weight, self.family).align(align);
         if let Some(w) = wrap {
