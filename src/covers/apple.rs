@@ -69,14 +69,15 @@ pub async fn find(client: &reqwest::Client, store: &Store, q: &Query<'_>) -> Res
     homes.sort_by_key(|h| h.2);
     let mut searched: Vec<String> = Vec::new();
     for (name, _, _) in homes.iter().take(2) {
-        let base = edition_free(name);
-        if searched.contains(&base) || albums.iter().any(|a| has_video(a) && name_tier(&a.name, name).is_some()) {
+        let freed = edition_free(name);
+        let base = if squash(&freed) == squash(name) { stem(name).to_string() } else { freed };
+        if searched.contains(&base) || albums.iter().any(|a| has_video(a) && strict_tier(&a.name, name).is_some()) {
             continue;
         }
         albums.extend(api.search(&base, "albums").await?.albums);
         searched.push(base);
     }
-    Ok(homes.iter().find_map(|(name, credit, _)| pick_by(&albums, name, |a| squash(credit) == squash(&a.artist))))
+    Ok(homes.iter().find_map(|(name, credit, _)| pick_by(&albums, name, true, |a| squash(credit) == squash(&a.artist))))
 }
 
 fn is_single(q: &Query<'_>, albums: &[Album]) -> bool {
@@ -204,10 +205,13 @@ fn album_id_of(url: &str) -> Option<String> {
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).then(|| id.to_string())
 }
 
-fn title_key(title: &str) -> String {
+fn stem(title: &str) -> &str {
     let cut = [" (", " [", " - ", " – ", " — "].iter().filter_map(|m| title.find(m)).min().unwrap_or(title.len());
-    let key = squash(&title[..cut]);
-    if key.is_empty() { squash(title) } else { key }
+    if squash(&title[..cut]).is_empty() { title.trim() } else { title[..cut].trim() }
+}
+
+fn title_key(title: &str) -> String {
+    squash(stem(title))
 }
 
 fn song_matches(song: &Song, q: &Query<'_>, any_album: bool) -> bool {
@@ -223,23 +227,36 @@ fn has_video(a: &Album) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Tier {
+    Loose,
     Edition,
+    Base,
     Exact,
 }
 
 fn name_tier(found: &str, wanted: &str) -> Option<Tier> {
+    strict_tier(found, wanted).filter(|t| *t != Tier::Loose)
+}
+
+fn strict_tier(found: &str, wanted: &str) -> Option<Tier> {
     let base = squash(&edition_free(wanted));
     let f = squash(found);
     if base.is_empty() {
         return None;
     }
-    if f == squash(wanted) || f == base || squash(&edition_free(found)) == base {
+    if f == squash(wanted) {
         return Some(Tier::Exact);
+    }
+    if f == base || squash(&edition_free(found)) == base {
+        return Some(Tier::Base);
     }
     let fw = words(found);
     let bw = words(&edition_free(wanted));
     if fw.len() > bw.len() && fw[..bw.len()] == bw[..] && is_edition_note(&fw[bw.len()..].join(" ")) {
         return Some(Tier::Edition);
+    }
+    let live = |s: &str| words(s).iter().any(|w| w == "live");
+    if title_key(found) == title_key(wanted) && !live(found) && !live(wanted) {
+        return Some(Tier::Loose);
     }
     None
 }
@@ -251,15 +268,16 @@ fn artist_matches(found: &str, wanted: &[String]) -> bool {
 }
 
 fn pick(albums: &[Album], q: &Query<'_>) -> Option<Found> {
-    pick_by(albums, q.album, |a| artist_matches(&a.artist, q.artists))
+    pick_by(albums, q.album, false, |a| artist_matches(&a.artist, q.artists))
 }
 
-fn pick_by(albums: &[Album], album: &str, credited: impl Fn(&Album) -> bool) -> Option<Found> {
+fn pick_by(albums: &[Album], album: &str, loose: bool, credited: impl Fn(&Album) -> bool) -> Option<Found> {
+    let tier = if loose { strict_tier } else { name_tier };
     albums
         .iter()
         .filter(|a| has_video(a))
         .filter(|a| credited(a))
-        .filter_map(|a| name_tier(&a.name, album).map(|t| (t, a)))
+        .filter_map(|a| tier(&a.name, album).map(|t| (t, a)))
         .max_by_key(|(t, a)| (*t, a.square.is_some() && a.tall.is_some()))
         .map(|(_, a)| Found {
             album_id: a.id.clone(),
@@ -419,8 +437,28 @@ mod tests {
         ];
         assert!(pick(&list, &q).is_none());
         let credited = ["Various Artists".to_string()];
-        let found = pick_by(&list, q.album, |a| credited.iter().any(|c| squash(c) == squash(&a.artist))).unwrap();
+        let found = pick_by(&list, q.album, true, |a| credited.iter().any(|c| squash(c) == squash(&a.artist))).unwrap();
         assert_eq!(found.album_id, "6812476961");
+    }
+
+    #[test]
+    fn ranks_album_names() {
+        assert_eq!(name_tier("Ruby", "Ruby (The Complete Collection)"), Some(Tier::Base));
+        assert_eq!(name_tier("Ruby (The Complete Collection)", "Ruby"), Some(Tier::Base));
+        assert_eq!(name_tier("1989 (Taylor's Version)", "1989 (Taylor's Version)"), Some(Tier::Exact));
+        assert_eq!(name_tier("1989", "1989 (Taylor's Version)"), Some(Tier::Base));
+        assert_eq!(name_tier("Ruby (Midnight Bloom)", "Ruby"), None);
+        assert_eq!(strict_tier("Ruby (Midnight Bloom)", "Ruby"), Some(Tier::Loose));
+        assert_eq!(strict_tier("Ruby (Live in Seoul)", "Ruby"), None);
+        assert_eq!(strict_tier("Ruby", "Ruby (Live)"), None);
+        let list = vec![album("1", "1989", "Taylor Swift", true), album("2", "1989 (Taylor's Version)", "Taylor Swift", true)];
+        let artists = vec!["Taylor Swift".to_string()];
+        let q = |album| Query { artists: &artists, album, title: "" };
+        assert_eq!(pick(&list, &q("1989 (Taylor's Version)")).unwrap().album_id, "2");
+        assert_eq!(pick(&list, &q("1989")).unwrap().album_id, "1");
+        let loose = vec![album("3", "Ruby", "JENNIE", true)];
+        assert!(pick_by(&loose, "Ruby (Midnight Bloom)", false, |_| true).is_none());
+        assert_eq!(pick_by(&loose, "Ruby (Midnight Bloom)", true, |_| true).unwrap().album_id, "3");
     }
 
     #[test]

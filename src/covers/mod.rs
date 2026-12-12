@@ -54,7 +54,29 @@ fn strip_once(s: &str) -> String {
     s.to_string()
 }
 
-const EDITION_WORDS: [&str; 12] = ["deluxe", "edition", "remaster", "remastered", "expanded", "anniversary", "bonus", "reissue", "ep", "single", "explicit", "clean"];
+const EDITION_WORDS: [&str; 21] = [
+    "deluxe",
+    "edition",
+    "remaster",
+    "remastered",
+    "expanded",
+    "anniversary",
+    "bonus",
+    "reissue",
+    "ep",
+    "single",
+    "explicit",
+    "clean",
+    "complete",
+    "collection",
+    "version",
+    "special",
+    "extended",
+    "platinum",
+    "collector",
+    "ultimate",
+    "super",
+];
 
 pub fn is_edition_note(note: &str) -> bool {
     let words: Vec<String> = words(note);
@@ -121,6 +143,16 @@ mod tests {
             };
             let found = apple::find(&client, &store, &q).await.unwrap();
             assert_eq!(found.map(|f| f.album_id).as_deref(), Some("6812476961"), "{album}");
+        }
+        let jennie = vec!["JENNIE".to_string()];
+        for title in ["twin", "Damn Right"] {
+            let q = apple::Query {
+                artists: &jennie,
+                album: "Ruby (The Complete Collection)",
+                title,
+            };
+            let found = apple::find(&client, &store, &q).await.unwrap().unwrap();
+            assert!(["1795979743", "1800280826"].contains(&found.album_id.as_str()), "{title}: {}", found.album_id);
         }
         let wrong = apple::Query {
             artists: &travis,
