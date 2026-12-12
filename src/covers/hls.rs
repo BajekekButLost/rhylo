@@ -59,6 +59,19 @@ pub fn variants(master: &str, base: &str) -> Vec<Variant> {
     out
 }
 
+pub fn duration(playlist: &str) -> Option<f64> {
+    let mut total = 0.0;
+    let mut ended = false;
+    for line in playlist.lines().map(str::trim) {
+        if let Some(info) = line.strip_prefix("#EXTINF:") {
+            total += info.split(',').next()?.trim().parse::<f64>().ok()?;
+        } else if line == "#EXT-X-ENDLIST" {
+            ended = true;
+        }
+    }
+    (ended && total > 0.0).then_some(total)
+}
+
 pub fn choose(variants: &[Variant], want_height: u32) -> Option<&Variant> {
     let fits = variants.iter().filter(|v| v.height <= want_height).map(|v| v.height).max();
     let height = fits.or_else(|| variants.iter().map(|v| v.height).min())?;
@@ -106,5 +119,13 @@ v_2160.m3u8
         assert!(choose(&v, 1000).unwrap().uri.ends_with("v_960.m3u8"));
         assert!(choose(&v, 300).unwrap().uri.ends_with("v_960.m3u8"));
         assert!(choose(&[], 1080).is_none());
+    }
+
+    #[test]
+    fn sums_segment_durations_of_finished_playlists() {
+        let media = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"v.mp4\",BYTERANGE=\"966@0\"\n#EXTINF:3.66667,\t\n#EXT-X-BYTERANGE:3032741@966\nv.mp4\n#EXTINF:3.66667,\t\n#EXT-X-BYTERANGE:4311955@3033707\nv.mp4\n#EXTINF:7.33333,\nv.mp4\n#EXT-X-ENDLIST\n";
+        assert!((duration(media).unwrap() - 14.66667).abs() < 1e-4);
+        assert_eq!(duration(&media.replace("#EXT-X-ENDLIST\n", "")), None);
+        assert_eq!(duration("#EXTM3U\n#EXT-X-ENDLIST\n"), None);
     }
 }
