@@ -27,7 +27,11 @@ pub struct VideoMeta {
 struct Entry {
     saved_at: u64,
     found: Option<Found>,
+    #[serde(default)]
+    matcher: u32,
 }
+
+const MATCHER: u32 = 2;
 
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -64,7 +68,7 @@ impl Store {
     pub fn get(&self, key: &str, missing_days: u32) -> Option<Option<Found>> {
         let text = fs::read_to_string(self.lookup_path(key)).ok()?;
         let entry: Entry = serde_json::from_str(&text).ok()?;
-        if entry.found.is_none() && missing_days > 0 && now().saturating_sub(entry.saved_at) > missing_days as u64 * 86_400 {
+        if entry.found.is_none() && (entry.matcher < MATCHER || (missing_days > 0 && now().saturating_sub(entry.saved_at) > missing_days as u64 * 86_400)) {
             return None;
         }
         Some(entry.found)
@@ -75,6 +79,7 @@ impl Store {
         let entry = Entry {
             saved_at: now(),
             found: found.cloned(),
+            matcher: MATCHER,
         };
         if let Ok(text) = serde_json::to_string(&entry) {
             write_atomic(&path, text.as_bytes());
@@ -201,6 +206,8 @@ mod tests {
         assert_eq!(store.get("a|b", 30), Some(Some(found)));
         store.put("c|d", None);
         assert_eq!(store.get("c|d", 30), Some(None));
+        write_atomic(&store.lookup_path("old|miss"), format!(r#"{{"saved_at":{},"found":null}}"#, now()).as_bytes());
+        assert!(store.get("old|miss", 30).is_none());
         store.clear().unwrap();
         assert!(store.get("a|b", 30).is_none());
     }

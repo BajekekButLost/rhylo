@@ -19,43 +19,103 @@ const TOKEN_MARGIN: u64 = 86_400;
 pub struct Query<'a> {
     pub artists: &'a [String],
     pub album: &'a str,
+    pub title: &'a str,
 }
 
 pub async fn find(client: &reqwest::Client, store: &Store, q: &Query<'_>) -> Result<Option<Found>> {
     let artist = q.artists.first().map(String::as_str).unwrap_or_default();
-    let term = format!("{} {}", artist, edition_free(q.album));
-    let mut token = token(client, store).await?;
-    let mut fresh = false;
-    loop {
-        match search(client, &token, &term).await {
-            Ok(albums) => return Ok(pick(&albums, q)),
-            Err(Denied) if !fresh => {
-                token = token_refresh(client, store).await?;
-                fresh = true;
-            }
-            Err(Denied) => bail!("Apple Music refused the request"),
+    let mut api = Session {
+        client,
+        store,
+        token: token(client, store).await?,
+        fresh: false,
+    };
+    let first = api.search(&format!("{} {}", artist, edition_free(q.album)), "albums,songs").await?;
+    if let Some(found) = pick(&first.albums, q) {
+        return Ok(Some(found));
+    }
+    if q.title.trim().is_empty() {
+        return Ok(None);
+    }
+    let mut songs = first.songs;
+    let mut albums = first.albums;
+    if !songs.iter().any(|s| song_matches(s, q)) {
+        let performer = q.artists.iter().find(|a| squash(a) != "variousartists").map(String::as_str).unwrap_or(artist);
+        songs.extend(api.search(&format!("{} {}", performer, q.title), "songs").await?.songs);
+    }
+    let owners: Vec<String> = songs.iter().filter(|s| song_matches(s, q)).filter_map(|s| s.album_id.clone()).collect();
+    if owners.is_empty() {
+        return Ok(None);
+    }
+    if !albums.iter().any(|a| has_video(a) && name_tier(&a.name, q.album).is_some()) {
+        albums.extend(api.search(&edition_free(q.album), "albums").await?.albums);
+    }
+    let mut credited: Vec<String> = Vec::new();
+    for id in owners.iter().take(3) {
+        let artist = match albums.iter().find(|a| &a.id == id) {
+            Some(a) => Some(a.artist.clone()),
+            None => api.album(id).await?.map(|a| a.artist),
+        };
+        if let Some(artist) = artist.filter(|a| !a.trim().is_empty()) {
+            credited.push(artist);
         }
+    }
+    Ok(pick_by(&albums, q.album, |a| credited.iter().any(|c| squash(c) == squash(&a.artist))))
+}
+
+struct Session<'a> {
+    client: &'a reqwest::Client,
+    store: &'a Store,
+    token: String,
+    fresh: bool,
+}
+
+impl Session<'_> {
+    async fn get(&mut self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
+        loop {
+            let res = self
+                .client
+                .get(format!("{API}/{STOREFRONT}/{path}"))
+                .query(query)
+                .bearer_auth(&self.token)
+                .header("Origin", WEB)
+                .header("User-Agent", BROWSER_UA)
+                .send()
+                .await?;
+            if matches!(res.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                if self.fresh {
+                    bail!("Apple Music refused the request");
+                }
+                self.token = token_refresh(self.client, self.store).await?;
+                self.fresh = true;
+                continue;
+            }
+            if res.status() == StatusCode::NOT_FOUND {
+                return Ok(Value::Null);
+            }
+            return Ok(res.error_for_status()?.json().await.unwrap_or(Value::Null));
+        }
+    }
+
+    async fn search(&mut self, term: &str, types: &str) -> Result<Results> {
+        let body = self
+            .get("search", &[("term", term), ("types", types), ("limit", "10"), ("extend", "editorialVideo"), ("platform", "web")])
+            .await?;
+        Ok(Results {
+            albums: albums(body.pointer("/results/albums/data")),
+            songs: songs(body.pointer("/results/songs/data")),
+        })
+    }
+
+    async fn album(&mut self, id: &str) -> Result<Option<Album>> {
+        let body = self.get(&format!("albums/{id}"), &[("extend", "editorialVideo"), ("platform", "web")]).await?;
+        Ok(albums(body.get("data")).into_iter().next())
     }
 }
 
-struct Denied;
-
-async fn search(client: &reqwest::Client, token: &str, term: &str) -> std::result::Result<Vec<Album>, Denied> {
-    let url = format!("{API}/{STOREFRONT}/search");
-    let res = client
-        .get(url)
-        .query(&[("term", term), ("types", "albums"), ("limit", "10"), ("extend", "editorialVideo"), ("platform", "web")])
-        .bearer_auth(token)
-        .header("Origin", WEB)
-        .header("User-Agent", BROWSER_UA)
-        .send()
-        .await
-        .map_err(|_| Denied)?;
-    if matches!(res.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
-        return Err(Denied);
-    }
-    let body: Value = res.json().await.unwrap_or(Value::Null);
-    Ok(albums(&body))
+struct Results {
+    albums: Vec<Album>,
+    songs: Vec<Song>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,8 +127,16 @@ struct Album {
     tall: Option<String>,
 }
 
-fn albums(body: &Value) -> Vec<Album> {
-    let Some(data) = body.pointer("/results/albums/data").and_then(Value::as_array) else { return Vec::new() };
+#[derive(Debug, Clone, PartialEq)]
+struct Song {
+    name: String,
+    artist: String,
+    album: String,
+    album_id: Option<String>,
+}
+
+fn albums(data: Option<&Value>) -> Vec<Album> {
+    let Some(data) = data.and_then(Value::as_array) else { return Vec::new() };
     data.iter()
         .filter_map(|a| {
             let attrs = a.get("attributes")?;
@@ -86,6 +154,43 @@ fn albums(body: &Value) -> Vec<Album> {
             })
         })
         .collect()
+}
+
+fn songs(data: Option<&Value>) -> Vec<Song> {
+    let Some(data) = data.and_then(Value::as_array) else { return Vec::new() };
+    data.iter()
+        .filter_map(|s| {
+            let attrs = s.get("attributes")?;
+            let text = |k: &str| attrs.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+            Some(Song {
+                name: attrs.get("name")?.as_str()?.to_string(),
+                artist: text("artistName"),
+                album: text("albumName"),
+                album_id: attrs.get("url").and_then(Value::as_str).and_then(album_id_of),
+            })
+        })
+        .collect()
+}
+
+fn album_id_of(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next()?;
+    let after = &path[path.find("/album/")? + "/album/".len()..];
+    let id = after.rsplit('/').next()?;
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).then(|| id.to_string())
+}
+
+fn title_key(title: &str) -> String {
+    let cut = [" (", " [", " - ", " – ", " — "].iter().filter_map(|m| title.find(m)).min().unwrap_or(title.len());
+    let key = squash(&title[..cut]);
+    if key.is_empty() { squash(title) } else { key }
+}
+
+fn song_matches(song: &Song, q: &Query<'_>) -> bool {
+    !q.title.trim().is_empty() && title_key(&song.name) == title_key(q.title) && artist_matches(&song.artist, q.artists) && name_tier(&song.album, q.album).is_some()
+}
+
+fn has_video(a: &Album) -> bool {
+    a.square.is_some() || a.tall.is_some()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -118,11 +223,15 @@ fn artist_matches(found: &str, wanted: &[String]) -> bool {
 }
 
 fn pick(albums: &[Album], q: &Query<'_>) -> Option<Found> {
+    pick_by(albums, q.album, |a| artist_matches(&a.artist, q.artists))
+}
+
+fn pick_by(albums: &[Album], album: &str, credited: impl Fn(&Album) -> bool) -> Option<Found> {
     albums
         .iter()
-        .filter(|a| a.square.is_some() || a.tall.is_some())
-        .filter(|a| artist_matches(&a.artist, q.artists))
-        .filter_map(|a| name_tier(&a.name, q.album).map(|t| (t, a)))
+        .filter(|a| has_video(a))
+        .filter(|a| credited(a))
+        .filter_map(|a| name_tier(&a.name, album).map(|t| (t, a)))
         .max_by_key(|(t, a)| (*t, a.square.is_some() && a.tall.is_some()))
         .map(|(_, a)| Found {
             album_id: a.id.clone(),
@@ -236,19 +345,50 @@ mod tests {
             album("3", "Plastic Beach - Single", "Neon Beast", true),
         ];
         let artists = vec!["Gorillaz".to_string()];
-        let q = |album| Query { artists: &artists, album };
+        let q = |album| Query { artists: &artists, album, title: "" };
         assert_eq!(pick(&list, &q("Plastic Beach")).unwrap().album_id, "2");
         assert_eq!(pick(&list[..1], &q("Plastic Beach")).unwrap().album_id, "1");
         assert!(pick(&list, &q("Demon Days")).is_none());
         let strangers = vec!["Someone".to_string()];
-        assert!(pick(&list, &Query { artists: &strangers, album: "Plastic Beach" }).is_none());
+        assert!(pick(&list, &Query { artists: &strangers, album: "Plastic Beach", title: "" }).is_none());
+    }
+
+    #[test]
+    fn matches_compilations_through_the_song() {
+        let artists = vec!["Travis Scott".to_string()];
+        let q = Query {
+            artists: &artists,
+            album: "Grand Theft Auto VI: The Album (Deluxe Edition)",
+            title: "Burn This Shit Down",
+        };
+        let song = |name: &str, artist: &str, album: &str, url: &str| Song {
+            name: name.into(),
+            artist: artist.into(),
+            album: album.into(),
+            album_id: album_id_of(url),
+        };
+        let on_deluxe = song("Burn This Shit Down", "Travis Scott", "Grand Theft Auto VI: The Album (Deluxe Edition)", "https://music.apple.com/us/album/gta/6837496123?i=6837497403");
+        assert_eq!(on_deluxe.album_id.as_deref(), Some("6837496123"));
+        assert!(song_matches(&on_deluxe, &q));
+        assert!(!song_matches(&song("RHYNO", "Travis Scott", "Grand Theft Auto VI: The Album", ""), &q));
+        assert!(!song_matches(&song("Burn This Shit Down", "Travis Scott", "UTOPIA", ""), &q));
+        assert!(song_matches(&song("Burn This Shit Down (feat. Someone)", "Travis Scott", "Grand Theft Auto VI: The Album", ""), &q));
+        let list = vec![
+            album("6812476961", "Grand Theft Auto VI: The Album", "Various Artists", true),
+            album("1", "Grand Theft Auto VI: The Album", "Someone Else", true),
+            album("6837496123", "Grand Theft Auto VI: The Album (Deluxe Edition)", "Various Artists", false),
+        ];
+        assert!(pick(&list, &q).is_none());
+        let credited = ["Various Artists".to_string()];
+        let found = pick_by(&list, q.album, |a| credited.iter().any(|c| squash(c) == squash(&a.artist))).unwrap();
+        assert_eq!(found.album_id, "6812476961");
     }
 
     #[test]
     fn skips_albums_without_motion_artwork() {
         let list = vec![album("1", "Currents", "Tame Impala", false)];
         let artists = vec!["Tame Impala".to_string()];
-        assert!(pick(&list, &Query { artists: &artists, album: "Currents" }).is_none());
+        assert!(pick(&list, &Query { artists: &artists, album: "Currents", title: "" }).is_none());
     }
 
     #[test]
@@ -260,7 +400,7 @@ mod tests {
             }}},
             {"id": "10", "attributes": {"name": "C", "artistName": "D"}}
         ]}}});
-        let list = albums(&body);
+        let list = albums(body.pointer("/results/albums/data"));
         assert_eq!(list[0].square.as_deref(), Some("sq.m3u8"));
         assert_eq!(list[0].tall.as_deref(), Some("tall.m3u8"));
         assert!(list[1].square.is_none());

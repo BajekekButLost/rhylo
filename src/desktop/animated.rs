@@ -52,6 +52,7 @@ pub struct Animated {
     standby_prep: Option<(u64, Want)>,
     standby_failed: Option<Want>,
     standby_ticket: u64,
+    carried: Vec<Running>,
     ids: u64,
     limit: Option<u32>,
     wake_pending: Arc<AtomicBool>,
@@ -80,6 +81,7 @@ impl Animated {
             standby_prep: None,
             standby_failed: None,
             standby_ticket: 0,
+            carried: Vec::new(),
             ids: 0,
             limit: None,
             wake_pending: Arc::new(AtomicBool::new(false)),
@@ -105,7 +107,23 @@ impl Animated {
         self.standby = None;
         self.standby_prep = None;
         self.standby_failed = None;
+        self.carried.clear();
         self.ticket += 1;
+    }
+
+    fn carry(&mut self) {
+        let players = [self.running.take(), self.next.take(), self.standby.take()];
+        self.reset();
+        self.carried = players.into_iter().flatten().collect();
+    }
+
+    fn reuse(&mut self, want: &Want) -> Option<Running> {
+        let at = self.carried.iter().position(|r| &r.want == want)?;
+        Some(self.carried.swap_remove(at))
+    }
+
+    pub fn resolving(&self) -> bool {
+        self.looking
     }
 
     pub fn update(&mut self, app: &App, tall: bool, paused: bool, now: Instant) {
@@ -132,12 +150,13 @@ impl Animated {
         };
         let key = lookup_key(&artists[0], &album);
         if self.key.as_deref() != Some(key.as_str()) {
-            self.reset();
+            self.carry();
             self.key = Some(key.clone());
             self.album = Some((artists.clone(), album.clone()));
             self.since = now;
             self.looking = true;
-            self.spawn_lookup(key, artists, album, cfg.lookup_days);
+            let title = app.track.as_ref().map(|t| t.title.clone()).unwrap_or_default();
+            self.spawn_lookup(key, artists, album, title, cfg.lookup_days);
         }
         if let Some(found) = self.found.clone() {
             let pick = |tall: bool| {
@@ -162,6 +181,9 @@ impl Animated {
                 Some(alt) => self.ensure_standby(alt),
                 None => self.standby = None,
             }
+        }
+        if !self.looking {
+            self.carried.clear();
         }
         if self.next.as_ref().is_some_and(|n| n.player.started()) {
             self.running = self.next.take();
@@ -193,6 +215,10 @@ impl Animated {
             || self.standby_prep.as_ref().is_some_and(|(_, w)| *w == alt)
             || self.standby_failed.as_ref() == Some(&alt)
         {
+            return;
+        }
+        if let Some(r) = self.reuse(&alt) {
+            self.standby = Some(r);
             return;
         }
         self.standby = None;
@@ -243,6 +269,10 @@ impl Animated {
             self.next = None;
             return;
         }
+        if let Some(r) = self.reuse(&want) {
+            self.next = Some(r);
+            return;
+        }
         self.ticket += 1;
         self.preparing = Some(want.clone());
         let ticket = self.ticket;
@@ -255,12 +285,17 @@ impl Animated {
         });
     }
 
-    fn spawn_lookup(&self, key: String, artists: Vec<String>, album: String, days: u32) {
+    fn spawn_lookup(&self, key: String, artists: Vec<String>, album: String, title: String, days: u32) {
         let client = self.client.clone();
         let store = self.store.clone();
         let proxy = self.proxy.clone();
         tokio::spawn(async move {
-            let result = covers::lookup(&client, &store, &artists, &album, days).await.map_err(|e| e.to_string());
+            let q = covers::apple::Query {
+                artists: &artists,
+                album: &album,
+                title: &title,
+            };
+            let result = covers::lookup(&client, &store, &q, days).await.map_err(|e| e.to_string());
             let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Found { key, result }));
         });
     }

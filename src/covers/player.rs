@@ -275,7 +275,7 @@ mod tests {
         let store = Store::new(dir);
         let client = crate::providers::http_client();
         let artists = vec!["Gorillaz".to_string()];
-        let found = super::super::lookup(&client, &store, &artists, "Plastic Beach", 30).await.unwrap().unwrap();
+        let found = super::super::lookup(&client, &store, &super::super::apple::Query { artists: &artists, album: "Plastic Beach", title: "" }, 30).await.unwrap().unwrap();
         let spec = prepare(&client, &store, found.tall.as_deref().unwrap(), 1440, CoverCache::Disk).await.unwrap();
         assert_eq!((spec.meta.width, spec.meta.height), (1080, 1440));
         assert!(matches!(spec.source, Source::Stream(_)) && spec.save.is_some());

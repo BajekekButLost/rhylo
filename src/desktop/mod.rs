@@ -290,7 +290,7 @@ impl Shell {
                     self.animated.recycle(frame.data);
                 }
             }
-            _ if key.is_none() || settled => {
+            _ if key.is_none() || (settled && !self.animated.resolving()) => {
                 self.ui.art.hide_clip();
                 if key.is_none() {
                     self.shown_key = None;

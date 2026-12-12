@@ -5,13 +5,13 @@ pub mod store;
 
 use store::{Found, Store};
 
-pub async fn lookup(client: &reqwest::Client, store: &Store, artists: &[String], album: &str, missing_days: u32) -> anyhow::Result<Option<Found>> {
-    let artist = artists.first().map(String::as_str).unwrap_or_default();
-    let key = lookup_key(artist, album);
+pub async fn lookup(client: &reqwest::Client, store: &Store, q: &apple::Query<'_>, missing_days: u32) -> anyhow::Result<Option<Found>> {
+    let artist = q.artists.first().map(String::as_str).unwrap_or_default();
+    let key = lookup_key(artist, q.album);
     if let Some(saved) = store.get(&key, missing_days) {
         return Ok(saved);
     }
-    let found = apple::find(client, store, &apple::Query { artists, album }).await?;
+    let found = apple::find(client, store, q).await?;
     store.put(&key, found.as_ref());
     Ok(found)
 }
@@ -97,11 +97,27 @@ mod tests {
         let store = Store::new(dir);
         let client = crate::providers::http_client();
         let artists = vec!["Gorillaz".to_string()];
-        let found = lookup(&client, &store, &artists, "Plastic Beach (Deluxe Version)", 30).await.unwrap().unwrap();
+        let found = lookup(&client, &store, &apple::Query { artists: &artists, album: "Plastic Beach (Deluxe Version)", title: "Rhinestone Eyes" }, 30).await.unwrap().unwrap();
         assert!(found.square.is_some() && found.tall.is_some());
         assert_eq!(store.get(&lookup_key("Gorillaz", "Plastic Beach"), 30), Some(Some(found)));
-        let none = lookup(&client, &store, &artists, "An Album That Does Not Exist 9x", 30).await.unwrap();
+        let none = lookup(&client, &store, &apple::Query { artists: &artists, album: "An Album That Does Not Exist 9x", title: "Nope" }, 30).await.unwrap();
         assert!(none.is_none());
+        let travis = vec!["Travis Scott".to_string()];
+        for album in ["Grand Theft Auto VI: The Album", "Grand Theft Auto VI: The Album (Deluxe Edition)"] {
+            let q = apple::Query {
+                artists: &travis,
+                album,
+                title: "Burn This Shit Down",
+            };
+            let found = apple::find(&client, &store, &q).await.unwrap();
+            assert_eq!(found.map(|f| f.album_id).as_deref(), Some("6812476961"), "{album}");
+        }
+        let wrong = apple::Query {
+            artists: &travis,
+            album: "Grand Theft Auto VI: The Album",
+            title: "A Song That Is Not On It",
+        };
+        assert!(apple::find(&client, &store, &wrong).await.unwrap().is_none());
         store.clear().unwrap();
     }
 
