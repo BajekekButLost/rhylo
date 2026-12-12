@@ -21,6 +21,8 @@ pub struct VideoMeta {
     pub width: u32,
     pub height: u32,
     pub fps: f32,
+    #[serde(default)]
+    pub frames: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -93,6 +95,9 @@ impl Store {
     pub fn cached_video(&self, key: &str) -> Option<(PathBuf, VideoMeta)> {
         let path = self.video_path(key);
         let meta: VideoMeta = serde_json::from_str(&fs::read_to_string(path.with_extension("json")).ok()?).ok()?;
+        if meta.frames == 0 {
+            return None;
+        }
         let file = fs::File::options().append(true).open(&path).ok()?;
         let _ = file.set_modified(SystemTime::now());
         Some((path, meta))
