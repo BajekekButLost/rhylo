@@ -148,10 +148,12 @@ Options of each provider (case, `-` and `_` don't matter here either):
 | Provider | Options |
 | --- | --- |
 | `local-library` | `enabled`, `prioritize`, `defaultDir`, `durationToleranceSecs` |
-| `spicy-lyrics` | `enabled`, `useOwnKey`, `apiKey`, `minTier`, `checkResults`, `checkedResults` |
+| `spicy-lyrics` | `enabled`, `useOwnKey`, `apiKey`, `minTier`, `checkResults`, `checkedResults`, `keepCheckHours` |
 | `lrc-red`, `unison`, `lrcmux`, `lrclib` | `enabled`, `durationToleranceSecs` |
 
 As setting keys these are `providers.<provider>.<option>`, e.g. `providers.spicyLyrics.minTier`, which is what `--set` takes.
+
+`keepCheckHours` (0.25 to 6, default 6) is how long Spicy Lyrics' passed human check is kept after the last Spicy Lyrics request; see [Spicy Lyrics' human check](README.md#spicy-lyrics-human-check). Setting the environment variable `RHYLO_SPICY_SDK=1` makes Rhylo use the Spicy Lyrics SDK even while Spicy Lyrics still answers directly, which is handy for trying the check out.
 
 ```sh
 rhylo providers move lrclib top

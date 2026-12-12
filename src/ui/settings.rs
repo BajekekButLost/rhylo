@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS,
+    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
     SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
@@ -36,6 +36,7 @@ pub enum SettingsAction {
     ResetDefaults,
     Onboarding,
     Update,
+    ClearSpicyCheck,
 }
 
 pub const UPDATES_SECTION: &str = "Updates";
@@ -274,6 +275,25 @@ pub fn provider_page(id: &str) -> Vec<Item> {
                     set: |c, v| c.providers.spicy_lyrics.checked_results = v as u32,
                 },
             ),
+            setting(
+                "providers.spicyLyrics.keepCheckHours",
+                "Keep check for",
+                "Only matters once Spicy Lyrics requires its SDK. How long Rhylo keeps a passed check after the last Spicy Lyrics request. Its helper idles at about 50 MB until then; once it stops, the next song may ask for a new check. A check lasts 6 h at most.",
+                Kind::Number {
+                    min: *SPICY_KEEP_CHECK_HOURS.start(),
+                    max: *SPICY_KEEP_CHECK_HOURS.end(),
+                    step: 0.25,
+                    decimals: 2,
+                    unit: " h",
+                    get: |c| c.providers.spicy_lyrics.keep_check_hours,
+                    set: |c, v| c.providers.spicy_lyrics.keep_check_hours = v,
+                },
+            ),
+            item(
+                "Clear check",
+                "Forget Spicy Lyrics' passed check: stops its helper and deletes the helper's saved data and cookies. The next Spicy Lyrics request asks for a new check.",
+                Kind::Action(SettingsAction::ClearSpicyCheck),
+            ),
             item(
                 "Lookups",
                 "By Spotify id when the player exposes one (Spotify, spotifast), otherwise by searching title, artist, album and length.",
@@ -282,6 +302,16 @@ pub fn provider_page(id: &str) -> Vec<Item> {
             item(
                 "Credits",
                 "The provider and source are shown in the track header, or under the lyrics when the header is hidden. Community syncs also credit and link the people who made them, on one line under the lyrics.",
+                Kind::Info,
+            ),
+            item(
+                "Verification",
+                "When Spicy Lyrics only accepts its client SDK, Rhylo runs it in a small built-in web view (WebKitGTK) in the background. When it needs a click, the desktop app shows the box in a Quick check dialog; the terminal and the widget open a small verification window. The helper stops after Keep check for and as soon as Spicy Lyrics is turned off. Secret keys (sl_sk_) never need it.",
+                Kind::Info,
+            ),
+            item(
+                "Privacy",
+                "Rhylo uses the Spicy Lyrics SDK. Its frame receives your IP address and technical details of your browser and connection and passes them to Cloudflare Turnstile to check that a person is using Rhylo. See the SDK Privacy Notice: https://developers.spicylyrics.org/privacy/sdk",
                 Kind::Info,
             ),
         ],

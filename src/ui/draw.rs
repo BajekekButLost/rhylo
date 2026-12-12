@@ -731,6 +731,7 @@ pub fn settings_desc(app: &App, state: &settings::SettingsState, items: &[settin
             settings::SettingsAction::PickPlayer => "pick a player",
             settings::SettingsAction::Onboarding => "start the welcome tour",
             settings::SettingsAction::Update => "update Rhylo",
+            settings::SettingsAction::ClearSpicyCheck => "clear the Spicy Lyrics check",
         };
         if crate::front::desktop() {
             format!("Click it again to {what}.")

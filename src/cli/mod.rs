@@ -128,6 +128,7 @@ impl Cli {
                 launch.merge(widget.session.launch());
                 Entry::Widget(widget)
             }
+            Command::SpicyBridge => Entry::SpicyBridge,
             other => Entry::Command(Box::new(other)),
         });
         (entry, launch)
@@ -149,6 +150,7 @@ impl LaunchArgs {
 pub enum Entry {
     Tui,
     Widget(Box<widget::WidgetArgs>),
+    SpicyBridge,
     Command(Box<Command>),
 }
 
@@ -179,6 +181,8 @@ pub enum Command {
     Library(library::LibraryArgs),
     #[command(about = "Check for a new release and install it")]
     Update(update::UpdateArgs),
+    #[command(hide = true)]
+    SpicyBridge,
 }
 
 pub fn non_empty(s: &str) -> Result<String, String> {
@@ -289,7 +293,7 @@ pub fn read_value(value: Option<String>, what: &str) -> String {
 
 pub async fn run(command: Command) -> i32 {
     match command {
-        Command::Tui(_) | Command::Widget(_) => 2,
+        Command::Tui(_) | Command::Widget(_) | Command::SpicyBridge => 2,
         Command::Paths(args) => paths::run(args),
         Command::Settings(args) => settings::run(args),
         Command::Providers(args) => providers::run(args),

@@ -35,6 +35,9 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 > [!CAUTION]
 > **There is no guarantee that this project will be maintained.** I may stop working on it at any time, and issues or pull requests may never get an answer. If a lyrics provider changes its API, things may just break.
 
+> [!IMPORTANT]
+> **Update to Rhylo 0.5.5 or later.** Spicy Lyrics is changing how apps get its lyrics. From December 14th, versions before 0.5.5 won't receive any syncs from Spicy Lyrics. The other providers keep working, but Spicy Lyrics' community syncs will be gone. Update from the app (Settings → Updates) or with `rhylo update`. See [Spicy Lyrics' human check](#spicy-lyrics-human-check) for what changes.
+
 ## Contents
 
 - [Features](#features)
@@ -52,6 +55,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - [Playback controls](#playback-controls)
 - [Files](#files)
 - [Troubleshooting](#troubleshooting)
+- [Privacy](#privacy)
 - [Credits](#credits)
 - [Disclaimer](#disclaimer)
 - [License](#license)
@@ -102,6 +106,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - **A music player that speaks MPRIS**: Spotifast, Spotify, most browsers, mpv with an MPRIS plugin, and so on.
 - **Optional, for importing from the clipboard**: `wl-paste` (Wayland), `xclip` or `xsel`.
 - **Optional, for animated covers**: `ffmpeg`. Without it the window shows the still cover.
+- **For Spicy Lyrics** (once it requires its human check): WebKitGTK 4.1 (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-0` on Debian and Ubuntu). A systemd user session with zram or swap keeps its memory use low while idle. Without WebKitGTK, Spicy Lyrics is skipped and the other providers keep working. See [Spicy Lyrics' human check](#spicy-lyrics-human-check).
 
 ## Installation
 
@@ -259,6 +264,32 @@ Spicy Lyrics returns community syncs first, then Apple Music and Spotify syncs. 
 When the player doesn't give a Spotify ID, "Auto-match" decides how loose a search match Spicy Lyrics may pick on its own: `exact`, `likely`, `version`, `other artist` or `related`. A different version of a song has different timings, so `exact` (the default) is safest.
 
 Spicy Lyrics' search finds tracks, not lyrics, so some of its results in the sync picker (`s`) may have no lyrics at all. With **Check results** on (the default), Rhylo asks for the lyrics of the first results and only lists the ones that have them; the rest aren't listed. **Results to check** sets how many, from 1 to 20 (5 by default). Each one is a request against the key's rate limit. Turn Check results off to list every result unchecked, using a single request.
+
+### Spicy Lyrics' human check
+
+Spicy Lyrics now only gives its lyrics to apps that use its official SDK, and the SDK makes sure a person is using the app with a [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/) check. This is Spicy Lyrics' requirement, not Rhylo's, and there's no way around it: their terms forbid skipping, automating or reimplementing the check, so Rhylo runs the SDK exactly as Spicy Lyrics publishes it.
+
+**How it works:**
+
+- As long as Spicy Lyrics still answers Rhylo directly, nothing changes. There's no check and no extra memory use.
+- Once it stops answering directly, Rhylo starts a small helper in the background. The helper runs Spicy Lyrics' SDK in a built-in web view (WebKitGTK) and sends every Spicy Lyrics request through it.
+- Most of the time you only see a check when the helper first starts. In the window, a **Quick check** dialog shows the "Verify you are human" box; click it and the lyrics load. In `rhylo tui` and `rhylo widget`, a small "Spicy Lyrics verification" window opens instead.
+- A passed check lasts up to 6 hours. Songs you play in that time need no new check.
+
+**What it costs:**
+
+- While a Spicy Lyrics request runs, the helper uses about 160–170 MB of memory for a few seconds.
+- Five seconds after the last request, it closes its page and hands its idle memory back to the system. It then sits at about 55 MB, plus a little in zram or swap. Without a systemd user session or without zram or swap, that's about 110 MB.
+- It uses no CPU while idle.
+- The helper stops after **Keep check for** (6 h by default) without Spicy Lyrics requests, and right away when you turn Spicy Lyrics off or quit Rhylo.
+
+**If it bothers you:**
+
+- **Keep check for** (Settings → Providers → Spicy Lyrics, 15 minutes to 6 hours): lower it to free the memory sooner. The next song after it stops may ask for a new check.
+- **Clear check**: forgets the passed check and deletes the helper's saved data and cookies right away.
+- **Turn Spicy Lyrics off**: the helper never runs. The other providers keep finding lyrics, just without Spicy Lyrics' community syncs.
+- **Use your own secret key**: an approved Spicy Lyrics *Server* app's secret key (`sl_sk_…`) keeps working without the SDK, so it never needs the check or the helper.
+- **"Not now"** in the Quick check dialog closes it. That song's Spicy Lyrics request gives up after a short wait, and the other providers still answer.
 
 ### Matching other copies of a song
 
@@ -446,6 +477,7 @@ Press `p` to pick from the players that are running right now.
 | `~/.local/state/rhylo/state.json` | Per-track offsets, chosen syncs and the welcome tour status |
 | `~/.cache/rhylo/` | Cached lyrics and lookups. `covers/` holds the saved animated covers and their lookups |
 | `~/.local/share/rhylo/library/` | Your saved syncs: an `index.json` plus a copy of each file in its original format |
+| `~/.local/share/rhylo/spicy-webview/` | The Spicy Lyrics helper's web data (cookies, storage). Settings → Providers → Spicy Lyrics → Clear check deletes it |
 | `$XDG_RUNTIME_DIR/rhylo.sock` | The socket the running app answers `rhylo` commands on |
 
 On the first start with these default paths, when `~/.config/rhylo/config.json` doesn't exist yet, Rhylo copies the settings, state and library of Lyrminal (its old name) from the matching `lyrminal` folders. Lyrminal's files are left as they are.
@@ -489,6 +521,22 @@ Settings are best changed in the app or with `rhylo settings`, but the file is p
 **The clipboard import fails**
 
 - Install `wl-paste` (Wayland), `xclip` or `xsel`.
+
+**Spicy Lyrics says it needs WebKitGTK or a desktop session**
+
+- Install WebKitGTK 4.1 (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-0` on Debian and Ubuntu).
+- The check needs a graphical session, so it can't run over plain SSH. The other providers still work there.
+
+**Spicy Lyrics keeps asking for the check**
+
+- A check is kept for up to 6 hours, but only while its helper runs. Raise Settings → Providers → Spicy Lyrics → Keep check for so the helper stays around longer.
+- A check that failed, or that you closed with "Not now", is asked for again on the next Spicy Lyrics request.
+
+## Privacy
+
+Rhylo has no account, no telemetry and no server of its own. It asks the lyrics providers for lyrics directly from your computer and checks GitHub for new releases unless you turn that off, so those services see your IP address like any website would.
+
+**Spicy Lyrics SDK:** Rhylo uses the Spicy Lyrics SDK. Its frame receives your IP address and technical details of your browser and connection, and passes them to Cloudflare Turnstile to check that a person is using Rhylo. Spicy Lyrics' [SDK Privacy Notice](https://developers.spicylyrics.org/privacy/sdk) explains what is collected and how to exercise your rights. Rhylo only gives the SDK the song it needs lyrics for. The SDK only runs once Spicy Lyrics requires it, and never while Spicy Lyrics is turned off.
 
 ## Credits
 

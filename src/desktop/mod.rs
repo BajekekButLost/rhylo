@@ -1,4 +1,5 @@
 mod animated;
+mod check_view;
 mod dialogs;
 mod field;
 pub(crate) mod gpu;
@@ -46,6 +47,7 @@ use crate::config::ClickSeek;
 use crate::ipc::Incoming;
 use crate::launch::{self, Channels, Core, Launch};
 use crate::player::PlayerEvent;
+use crate::providers::spicy_sdk::{self, PointerKind};
 use crate::ui::draw::Target;
 use crate::ui::keys::Action;
 
@@ -63,13 +65,19 @@ pub enum UserEvent {
     Paste(String),
     Notice(String),
     Cover(animated::CoverEvent),
+    Check,
 }
 
 pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
     crate::front::set_desktop();
+    spicy_sdk::set_embedded(true);
     let _guard = runtime.enter();
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().context("opening a connection to the display")?;
     let proxy = event_loop.create_proxy();
+    let check = proxy.clone();
+    spicy_sdk::on_challenge_change(move || {
+        let _ = check.send_event(UserEvent::Check);
+    });
     let start_fullscreen = launch.effective().desktop.start_fullscreen;
     let (core, channels) = launch::start(launch, crate::term::TermCaps::default());
     forward(channels, proxy.clone());
@@ -145,6 +153,8 @@ struct Shell {
     last_click: Option<(Instant, (f32, f32))>,
     field_drag: Option<field::Placed>,
     field_clicks: Option<(Instant, u8, usize)>,
+    check_inside: bool,
+    check_down: bool,
     title: String,
     interval: f64,
     error: Option<anyhow::Error>,
@@ -189,6 +199,8 @@ impl Shell {
             last_click: None,
             field_drag: None,
             field_clicks: None,
+            check_inside: false,
+            check_down: false,
             title: "Rhylo".to_string(),
             interval: DEFAULT_INTERVAL,
             error: None,
@@ -626,6 +638,73 @@ impl Shell {
         });
     }
 
+    fn check_point(&self, (x, y): (f32, f32)) -> Option<(f64, f64, bool)> {
+        let (r, (fw, fh)) = self.ui.check_frame?;
+        let fx = (x - r.x) / r.w.max(1.0) * fw as f32;
+        let fy = (y - r.y) / r.h.max(1.0) * fh as f32;
+        Some((fx as f64, fy as f64, r.contains(x, y)))
+    }
+
+    fn check_move(&mut self, p: (f32, f32)) {
+        let Some((x, y, inside)) = self.check_point(p) else {
+            self.check_inside = false;
+            self.check_down = false;
+            return;
+        };
+        if inside || self.check_down {
+            spicy_sdk::pointer(PointerKind::Move, x, y);
+        } else if self.check_inside {
+            spicy_sdk::pointer(PointerKind::Leave, x, y);
+        }
+        self.check_inside = inside || self.check_down;
+    }
+
+    fn check_leave(&mut self) {
+        if self.check_inside || self.check_down {
+            spicy_sdk::pointer(PointerKind::Leave, -1.0, -1.0);
+        }
+        self.check_inside = false;
+        self.check_down = false;
+    }
+
+    fn check_press(&mut self) -> bool {
+        if self.ui.check_frame.is_none() {
+            return false;
+        }
+        let Some(p) = self.cursor else { return true };
+        match self.ui.hit_at(p.0, p.1) {
+            Some(Hit::CheckFrame) => {
+                if let Some((x, y, _)) = self.check_point(p) {
+                    spicy_sdk::pointer(PointerKind::Down, x, y);
+                    self.check_down = true;
+                    self.check_inside = true;
+                }
+            }
+            Some(Hit::CheckDismiss) => self.dismiss_check(),
+            _ => {}
+        }
+        true
+    }
+
+    fn check_release(&mut self) {
+        if !std::mem::take(&mut self.check_down) {
+            return;
+        }
+        let Some((x, y, inside)) = self.cursor.and_then(|p| self.check_point(p)) else { return };
+        spicy_sdk::pointer(PointerKind::Up, x, y);
+        if !inside {
+            spicy_sdk::pointer(PointerKind::Leave, x, y);
+            self.check_inside = false;
+        }
+    }
+
+    fn dismiss_check(&mut self) {
+        spicy_sdk::dismiss();
+        self.check_inside = false;
+        self.check_down = false;
+        self.app().dirty = true;
+    }
+
     fn click(&mut self, event_loop: &ActiveEventLoop) {
         let Some((x, y)) = self.cursor else { return };
         let hit = self.ui.hit_at(x, y);
@@ -663,6 +742,9 @@ impl Shell {
                     self.close_popover();
                 }
             }
+            return;
+        }
+        if self.check_press() {
             return;
         }
         if !matches!(hit, Some(Hit::GuideSave | Hit::Key(..) | Hit::RowKey(..)))
@@ -763,6 +845,10 @@ impl Shell {
         if matches!(key, Key::Named(NamedKey::Escape)) && self.close_menu() {
             return true;
         }
+        if matches!(key, Key::Named(NamedKey::Escape)) && self.ui.check_frame.is_some() {
+            self.dismiss_check();
+            return true;
+        }
         if self.popover_key(key) {
             return true;
         }
@@ -801,6 +887,9 @@ impl Shell {
         let scale = self.scale();
         let (x, y) = self.cursor.unwrap_or((0.0, 0.0));
         self.ui.keyboard = false;
+        if self.ui.check_frame.is_some() {
+            return;
+        }
         self.close_menu();
         if !self.ui.popover.covers(self.cursor) {
             self.close_popover();
@@ -851,6 +940,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 app.dirty = true;
                 self.animated.on_event(ev);
             }
+            UserEvent::Check => app.dirty = true,
         }
     }
 
@@ -930,6 +1020,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                 }
                 self.cursor = Some(p);
                 self.last_motion = Instant::now();
+                if self.ui.check_frame.is_some() || self.check_inside || self.check_down {
+                    self.check_move(p);
+                }
                 if let (Some(_), Some(bar)) = (self.ui.scrub, self.ui.bar) {
                     self.ui.scrub = Some(((p.0 - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);
                     self.app().dirty = true;
@@ -960,6 +1053,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.update_cursor();
             }
             WindowEvent::CursorLeft { .. } => {
+                self.check_leave();
                 self.cursor = None;
                 self.ui.hover = None;
                 self.app().dirty = true;
@@ -973,6 +1067,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.update_cursor();
                 }
                 ElementState::Released => {
+                    self.check_release();
                     self.ui.pressed = None;
                     self.ui.dragging = None;
                     self.field_drag = None;
@@ -990,6 +1085,9 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
                 self.ui.keyboard = false;
+                if self.ui.check_frame.is_some() {
+                    return;
+                }
                 if !self.close_popover() {
                     self.open_menu();
                 }
@@ -1033,7 +1131,8 @@ impl ApplicationHandler<UserEvent> for Shell {
         let hide_cursor = self.fullscreen
             && app.cfg.desktop.hide_cursor
             && now.saturating_duration_since(self.last_motion) > CHROME_IDLE
-            && matches!(app.overlay, Overlay::None);
+            && matches!(app.overlay, Overlay::None)
+            && self.ui.check.is_none();
         if hide_cursor && !self.cursor_hidden {
             if let Some(w) = self.window.as_ref() {
                 w.set_cursor_visible(false);

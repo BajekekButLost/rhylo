@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spicy Lyrics verification · Rhylo</title>
+<style>
+:root { color-scheme: light dark; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: flex;
+  flex-direction: column;
+  background: #f4f4f6;
+  color: #1d1d1f;
+  font: 13px/1.4 system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  body { background: #1c1c1e; color: #f2f2f7; }
+}
+#note { margin: 0; padding: 12px 16px 0; text-align: center; }
+#box { position: relative; flex: 1; min-height: 0; }
+.embed #note { display: none; }
+</style>
+<script>
+if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embed");
+</script>
+</head>
+<body>
+<p id="note">Spicy Lyrics needs a quick check before it can load lyrics in Rhylo</p>
+<div id="box"></div>
+<script type="module">
+const KEY = __RHYLO_KEY__;
+const SDK = "https://cdn.spicylyrics.org/sdk.js";
+const post = (message) => {
+  window.webkit.messageHandlers.rhylo.postMessage(JSON.stringify(message));
+};
+const text = (value, fallback) => {
+  if (value === undefined || value === null) return fallback;
+  return String(value);
+};
+let spicy = null;
+window.rhyloCall = async (id, method, arg) => {
+  try {
+    const body = await spicy[method](arg);
+    post({ t: "ok", id, body: body === undefined ? null : body });
+  } catch (error) {
+    if (error && error.name === "SpicyLyricsError") {
+      post({
+        t: "err",
+        id,
+        code: text(error.code, "internal_error"),
+        message: text(error.message, ""),
+        status: Number.isInteger(error.status) && error.status >= 0 ? error.status : 0,
+        retryable: Boolean(error.retryable),
+      });
+    } else {
+      post({
+        t: "err",
+        id,
+        code: "internal_error",
+        message: text(error && error.message ? error.message : error, ""),
+        status: 0,
+        retryable: true,
+      });
+    }
+  }
+};
+try {
+  const { createClient } = await import(SDK);
+  spicy = createClient({
+    key: KEY,
+    challengeContainer: document.getElementById("box"),
+    onChallenge: (active) => post({ t: "challenge", active: Boolean(active) }),
+    theme: "auto",
+  });
+  post({ t: "ready" });
+} catch (error) {
+  post({
+    t: "fatal",
+    message: "Couldn't load the Spicy Lyrics SDK: " + text(error && error.message ? error.message : error, "unknown error"),
+  });
+}
+</script>
+</body>
+</html>

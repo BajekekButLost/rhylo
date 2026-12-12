@@ -64,6 +64,9 @@ pub enum Hit {
     MenuArea,
     PlayerPick(usize),
     PlayerArea,
+    CheckArea,
+    CheckFrame,
+    CheckDismiss,
 }
 
 pub struct Ctx {
@@ -415,6 +418,8 @@ pub struct Ui {
     immersive_k: f32,
     pub wants_tall: bool,
     pub cover_expected: bool,
+    pub check: Option<std::sync::Arc<crate::providers::spicy_sdk::ChallengeFrame>>,
+    pub check_frame: Option<(Rect, (u32, u32))>,
 }
 
 impl Default for Ui {
@@ -470,6 +475,8 @@ impl Default for Ui {
             immersive_k: 0.0,
             wants_tall: false,
             cover_expected: false,
+            check: None,
+            check_frame: None,
         }
     }
 }
@@ -497,7 +504,7 @@ impl Ui {
             Some(Hit::Seek | Hit::Slider(..)) => CursorIcon::Grab,
             Some(Hit::Key(..) | Hit::Target(_) | Hit::Guide(_)) if field => CursorIcon::Text,
             Some(Hit::Lyric(_)) if lyric_seek => CursorIcon::Pointer,
-            Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea | Hit::MenuArea | Hit::PlayerArea) | None => CursorIcon::Default,
+            Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea | Hit::MenuArea | Hit::PlayerArea | Hit::CheckArea | Hit::CheckFrame) | None => CursorIcon::Default,
             Some(_) => CursorIcon::Pointer,
         }
     }
@@ -896,6 +903,11 @@ impl Ui {
             self.corner_button(&mut pen, &ink, ctx, (w, h), overlay_open);
             animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
             self.cursor = ctx.cursor;
+            let live = if crate::providers::spicy_sdk::challenge_active() { crate::providers::spicy_sdk::challenge_frame() } else { None };
+            if live.is_some() || self.check.is_some() {
+                let k = super::check_view::draw(self, &mut pen, live, Rect::new(0.0, 0.0, w, h), &ink);
+                frame.dim = frame.dim.min(1.0 - 0.28 * k);
+            }
             super::player_menu::draw(self, &mut pen, app, Rect::new(0.0, 0.0, w, h), &ink);
             pen.chunk();
             animating |= super::menu::draw(self, &mut pen, Rect::new(0.0, 0.0, w, h), &ink);

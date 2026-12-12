@@ -17,6 +17,7 @@ mod providers;
 mod release_notes;
 mod render;
 mod setting_keys;
+mod spicy_bridge;
 mod state;
 mod term;
 mod theme;
@@ -97,6 +98,9 @@ fn main() -> Result<()> {
             cli::Cli::command().error(clap::error::ErrorKind::InvalidValue, e).exit();
         }
     }
+    if matches!(command, Some(cli::Entry::SpicyBridge)) {
+        std::process::exit(spicy_bridge::run());
+    }
     setup_base(&args.global);
     let runtime = tokio::runtime::Runtime::new()?;
     match command {
@@ -111,6 +115,7 @@ fn main() -> Result<()> {
             let launch = launch::prepare(args.global.temp_base_directory, migrate::detect());
             runtime.block_on(tui::run(launch))
         }
+        Some(cli::Entry::SpicyBridge) => Ok(()),
         Some(cli::Entry::Widget(widget)) => {
             let options = widget.options().unwrap_or_else(|e| cli::Cli::command().error(clap::error::ErrorKind::InvalidValue, e).exit());
             let launch = launch::prepare(args.global.temp_base_directory, None);
