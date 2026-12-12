@@ -284,6 +284,16 @@ pub fn provider_page(id: &str) -> Vec<Item> {
                 "The provider and source are shown in the track header, or under the lyrics when the header is hidden. Community syncs also credit and link the people who made them, on one line under the lyrics.",
                 Kind::Info,
             ),
+            item(
+                "Verification",
+                "When Spicy Lyrics only accepts its client SDK, Rhylo runs it in a small built-in web view (WebKitGTK) in the background. It usually passes on its own; when it needs a click, a small Spicy Lyrics verification window opens. The helper stops when idle and as soon as Spicy Lyrics is turned off. Secret keys (sl_sk_) never need it.",
+                Kind::Info,
+            ),
+            item(
+                "Privacy",
+                "Rhylo uses the Spicy Lyrics SDK. Its frame receives your IP address and technical details of your browser and connection and passes them to Cloudflare Turnstile to check that a person is using Rhylo. See the SDK Privacy Notice: https://developers.spicylyrics.org/privacy/sdk",
+                Kind::Info,
+            ),
         ],
         crate::providers::lrcred::ID => vec![
             setting(
