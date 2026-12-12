@@ -93,7 +93,7 @@ pub struct DesktopConfig {
     pub depth_blur: bool,
     pub layout: WindowLayout,
     pub song_side: SongSide,
-    pub immersive_cover: bool,
+    pub immersive_cover: ImmersiveCover,
     pub toast_position: ToastPosition,
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
@@ -102,6 +102,75 @@ pub struct DesktopConfig {
     pub status_vocals: bool,
     pub show_performance: bool,
     pub hover_highlight: HoverHighlight,
+    pub animated_covers: AnimatedCoversConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ImmersiveCover {
+    Off,
+    Animated,
+    On,
+}
+
+impl ImmersiveCover {
+    pub const ALL: [ImmersiveCover; 3] = [Self::Off, Self::Animated, Self::On];
+}
+
+impl<'de> Deserialize<'de> for ImmersiveCover {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Flag(bool),
+            Name(String),
+        }
+        match Raw::deserialize(d)? {
+            Raw::Flag(on) => Ok(if on { Self::On } else { Self::Off }),
+            Raw::Name(name) => match name.as_str() {
+                "off" => Ok(Self::Off),
+                "animated" => Ok(Self::Animated),
+                "on" => Ok(Self::On),
+                other => Err(serde::de::Error::unknown_variant(other, &["off", "animated", "on"])),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoverCache {
+    Disk,
+    Stream,
+}
+
+pub const SQUARE_QUALITIES: [u32; 6] = [486, 768, 960, 1080, 1920, 2160];
+pub const TALL_QUALITIES: [(u32, u32); 6] = [(486, 648), (664, 886), (830, 1108), (1080, 1440), (1662, 2216), (2048, 2732)];
+pub const COVER_CACHE_LIMITS_MB: [u32; 6] = [256, 512, 1024, 2048, 5120, 0];
+pub const COVER_LOOKUP_DAYS: [u32; 4] = [1, 7, 30, 0];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AnimatedCoversConfig {
+    pub enabled: bool,
+    pub square_quality: u32,
+    pub tall_quality: u32,
+    pub cache: CoverCache,
+    pub cache_limit_mb: u32,
+    pub lookup_days: u32,
+}
+
+impl Default for AnimatedCoversConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            square_quality: 1080,
+            tall_quality: 1440,
+            cache: CoverCache::Disk,
+            cache_limit_mb: 1024,
+            lookup_days: 30,
+        }
+    }
 }
 
 impl Default for DesktopConfig {
@@ -121,7 +190,7 @@ impl Default for DesktopConfig {
             depth_blur: true,
             layout: WindowLayout::Auto,
             song_side: SongSide::Left,
-            immersive_cover: false,
+            immersive_cover: ImmersiveCover::Animated,
             toast_position: ToastPosition::Bottom,
             start_fullscreen: false,
             hide_cursor: true,
@@ -130,6 +199,7 @@ impl Default for DesktopConfig {
             status_vocals: false,
             show_performance: false,
             hover_highlight: HoverHighlight::Colored,
+            animated_covers: AnimatedCoversConfig::default(),
         }
     }
 }
@@ -858,6 +928,16 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir(&temp);
         let _ = fs::remove_dir(&other);
+    }
+
+    #[test]
+    fn immersive_cover_reads_old_switches_and_new_modes() {
+        let read = |v: &str| Config::parse(&format!(r#"{{"desktop": {{"immersiveCover": {v}}}}}"#)).unwrap().desktop.immersive_cover;
+        assert_eq!(read("true"), ImmersiveCover::On);
+        assert_eq!(read("false"), ImmersiveCover::Off);
+        assert_eq!(read(r#""animated""#), ImmersiveCover::Animated);
+        assert_eq!(Config::parse("{}").unwrap().desktop.immersive_cover, ImmersiveCover::Animated);
+        assert!(serde_json::to_string(&ImmersiveCover::Animated).unwrap().contains("animated"));
     }
 
     #[test]

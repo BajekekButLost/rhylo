@@ -240,6 +240,8 @@ pub struct Renderer {
     glyph_buf: (wgpu::Buffer, usize),
     atlas_generation: u64,
     lyrics_stale: bool,
+    video: [Video; 4],
+    video_changed: bool,
 }
 
 fn texture(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -282,6 +284,43 @@ fn upload(queue: &wgpu::Queue, tex: &wgpu::Texture, x: u32, y: u32, w: u32, h: u
     );
 }
 
+fn upload_r8(queue: &wgpu::Queue, tex: &wgpu::Texture, (x, y): (u32, u32), (w, h): (u32, u32), data: &[u8]) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d { x, y, z: 0 },
+            aspect: wgpu::TextureAspect::All,
+        },
+        data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+}
+
+struct Video {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
+impl Video {
+    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let texture = texture(device, "video", width.max(2), (height.max(2) / 2) * 3, wgpu::TextureFormat::R8Unorm);
+        let view = texture.create_view(&Default::default());
+        Self { texture, view, width, height }
+    }
+}
+
 fn instance_layout<T>(attrs: &[wgpu::VertexAttribute]) -> wgpu::VertexBufferLayout<'_> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<T>() as u64,
@@ -309,7 +348,17 @@ impl Renderer {
         });
         let quad_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("quad"),
-            entries: &[gpu::uniform_entry(0), gpu::texture_entry(1), gpu::sampler_entry(2), gpu::texture_entry(3), gpu::texture_entry(4)],
+            entries: &[
+                gpu::uniform_entry(0),
+                gpu::texture_entry(1),
+                gpu::sampler_entry(2),
+                gpu::texture_entry(3),
+                gpu::texture_entry(4),
+                gpu::texture_entry(5),
+                gpu::texture_entry(6),
+                gpu::texture_entry(7),
+                gpu::texture_entry(8),
+            ],
         });
         let glyph_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("glyph"),
@@ -418,6 +467,8 @@ impl Renderer {
             glyph_buf: (instance_buffer("glyphs", 1 << 18), 1 << 18),
             atlas_generation: 0,
             lyrics_stale: true,
+            video: std::array::from_fn(|_| Video::new(device, 2, 2)),
+            video_changed: false,
         }
     }
 
@@ -491,8 +542,56 @@ impl Renderer {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(lyrics),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.video[0].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&self.video[1].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&self.video[2].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&self.video[3].view),
+                },
             ],
         })
+    }
+
+    fn rebind_quads(&mut self, device: &wgpu::Device) {
+        self.video_changed = false;
+        let Some(t) = self.targets.as_ref() else { return };
+        let lyrics_view = t.lyrics.create_view(&Default::default());
+        let quad_scene = self.quad_group(device, &t.scenery, &lyrics_view);
+        let quad_blur = self.quad_group(device, &t.levels[0].0, &lyrics_view);
+        let quad_plain = self.quad_group(device, &t.scene, &lyrics_view);
+        if let Some(t) = self.targets.as_mut() {
+            t.quad_scene = quad_scene;
+            t.quad_blur = quad_blur;
+            t.quad_plain = quad_plain;
+        }
+    }
+
+    pub fn set_video(&mut self, gpu: &Gpu, slot: u32, frame: &crate::covers::player::Frame) {
+        let (w, h) = (frame.width, frame.height);
+        let slot = slot.min(3) as usize;
+        if (self.video[slot].width, self.video[slot].height) != (w, h) {
+            self.video[slot] = Video::new(&gpu.device, w, h);
+            self.video_changed = true;
+        }
+        let tex = &self.video[slot].texture;
+        let y = (w * h) as usize;
+        let c = y / 4;
+        if frame.data.len() < y + 2 * c {
+            return;
+        }
+        upload_r8(&gpu.queue, tex, (0, 0), (w, h), &frame.data[..y]);
+        upload_r8(&gpu.queue, tex, (0, h), (w / 2, h / 2), &frame.data[y..y + c]);
+        upload_r8(&gpu.queue, tex, (w / 2, h), (w / 2, h / 2), &frame.data[y + c..y + 2 * c]);
     }
 
     fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32)) {
@@ -527,6 +626,7 @@ impl Renderer {
         let quad_scene = self.quad_group(device, &scenery, &lyrics_view);
         let quad_blur = self.quad_group(device, &levels[0].0, &lyrics_view);
         let quad_plain = self.quad_group(device, &scene, &lyrics_view);
+        self.video_changed = false;
         self.targets = Some(Targets {
             size,
             scenery,
@@ -565,6 +665,9 @@ impl Renderer {
         let queue = &gpu.queue;
         let size = gpu.size();
         self.ensure_targets(device, size);
+        if self.video_changed {
+            self.rebind_quads(device);
+        }
         if text.atlas.generation != self.atlas_generation {
             self.atlas_generation = text.atlas.generation;
         }

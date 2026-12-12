@@ -8,6 +8,10 @@ struct Globals {
 @group(0) @binding(2) var samp: sampler;
 @group(0) @binding(3) var picture: texture_2d<f32>;
 @group(0) @binding(4) var lyrics: texture_2d<f32>;
+@group(0) @binding(5) var video0: texture_2d<f32>;
+@group(0) @binding(6) var video1: texture_2d<f32>;
+@group(0) @binding(7) var video2: texture_2d<f32>;
+@group(0) @binding(8) var video3: texture_2d<f32>;
 
 struct Inst {
     @location(0) rect: vec4<f32>,
@@ -120,7 +124,39 @@ fn frosted(o: Out, half: vec2<f32>, n: vec2<f32>, d: f32) -> vec3<f32> {
     return c;
 }
 
+fn yuv_at(tex: texture_2d<f32>, uv_in: vec2<f32>) -> vec4<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(tex));
+    let uv = clamp(uv_in, vec2<f32>(0.0), vec2<f32>(1.0));
+    let luma_y = min(uv.y * (2.0 / 3.0), 2.0 / 3.0 - t.y);
+    let ly = textureSampleLevel(tex, samp, vec2<f32>(uv.x, luma_y), 0.0).r;
+    let cy = clamp(2.0 / 3.0 + uv.y / 3.0, 2.0 / 3.0 + t.y, 1.0 - t.y);
+    let cx = clamp(uv.x * 0.5, t.x, 0.5 - t.x);
+    let cu = textureSampleLevel(tex, samp, vec2<f32>(cx, cy), 0.0).r;
+    let cv = textureSampleLevel(tex, samp, vec2<f32>(cx + 0.5, cy), 0.0).r;
+    let y = (ly - 0.0627451) * 1.1643836;
+    let u = (cu - 0.5019608) * 1.1383929;
+    let v = (cv - 0.5019608) * 1.1383929;
+    let rgb = vec3<f32>(y + 1.5748 * v, y - 0.1873 * u - 0.4681 * v, y + 1.8556 * u);
+    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+fn video_at(slot: f32, uv: vec2<f32>) -> vec4<f32> {
+    if slot < 0.5 {
+        return yuv_at(video0, uv);
+    }
+    if slot < 1.5 {
+        return yuv_at(video1, uv);
+    }
+    if slot < 2.5 {
+        return yuv_at(video2, uv);
+    }
+    return yuv_at(video3, uv);
+}
+
 fn cover_at(slot: f32, uv: vec2<f32>) -> vec4<f32> {
+    if slot > 1.5 {
+        return video_at(slot - 2.0, uv);
+    }
     return textureSampleLevel(picture, samp, vec2<f32>(slot + clamp(uv.x, 0.001, 0.999) * 0.5, clamp(uv.y, 0.001, 0.999)), 0.0);
 }
 
@@ -186,8 +222,11 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     let d = select(select(rounded(rel, half, radius), tri, o.extra.w > 0.5 && o.extra.w < 2.5), arc, is_arc);
     let n = rounded_normal(rel, half, radius);
     let local = clamp((o.screen - o.rect.xy) / max(o.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
-    let pic = textureSample(picture, samp, vec2<f32>(o.extra.z + clamp(local.x, 0.001, 0.999) * 0.5, local.y));
+    var pic = textureSample(picture, samp, vec2<f32>(o.extra.z + clamp(local.x, 0.001, 0.999) * 0.5, local.y));
     let lyr = textureSample(lyrics, samp, (o.screen - o.rect.xy) / vec2<f32>(textureDimensions(lyrics)));
+    if o.extra.z > 1.5 && !is_immersive {
+        pic = video_at(o.extra.z - 2.0, o.fill.xy + local * o.fill.zw);
+    }
     var source = select(pic, lyr, o.extra.x > 1.5);
     if is_immersive {
         source = immersive(o, local);

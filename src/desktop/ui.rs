@@ -6,13 +6,13 @@ use super::icons::Icon;
 use super::logo::Variant;
 use super::lyrics::{self, LyricsView};
 use super::motion::{self, Motion};
-use super::paint::{Color, NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color, rgba, with_alpha};
+use super::paint::{Color, Cover, NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color, rgba, with_alpha};
 use super::renderer::Frame;
 use super::scroll::Scrolls;
 use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
-use crate::config::{ClickSeek, HoverHighlight, SongSide, ToastPosition, VisualStyle, WindowLayout};
+use crate::config::{ClickSeek, HoverHighlight, ImmersiveCover, SongSide, ToastPosition, VisualStyle, WindowLayout};
 use crate::render::effects::bloom;
 use crate::player::{Repeat, Status};
 use crate::ui::draw::{Target, fmt_time, source_line};
@@ -261,6 +261,36 @@ pub struct Art {
     previous: Option<u32>,
     generation: i64,
     used: u32,
+    clips: [Option<Clip>; 2],
+    fading: [Option<Clip>; 2],
+    clip_ids: i64,
+}
+
+struct ClipDraw {
+    tex: u32,
+    fade: f32,
+    aspect: f32,
+    under: Option<(u32, f32)>,
+}
+
+fn paint_clip(pen: &mut Pen, clip: Option<ClipDraw>, r: Rect, radius: f32, alpha: f32) {
+    let Some(d) = clip else { return };
+    if d.fade >= 1.0 || d.under.is_some() {
+        pen.shadow_only();
+    }
+    if let Some((tex, aspect)) = d.under {
+        pen.video(r, radius, alpha, tex, aspect);
+    }
+    pen.video(r, radius, alpha * d.fade, d.tex, d.aspect);
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Clip {
+    pub aspect: f32,
+    pub tex: u32,
+    id: i64,
+    instant: bool,
+    source: u64,
 }
 
 impl Art {
@@ -274,10 +304,50 @@ impl Art {
         if image {
             self.used = if self.current.is_some() { 1 - self.used } else { self.used };
             self.current = Some(self.used);
+            self.clips[self.used as usize] = None;
+            self.fading[self.used as usize] = None;
         } else {
             self.current = None;
         }
         self.used
+    }
+
+    pub fn clip(&self, slot: u32) -> Option<Clip> {
+        self.clips[slot.min(1) as usize]
+    }
+
+    pub fn show_clip(&mut self, aspect: f32, instant: bool, source: u64) -> Option<u32> {
+        let slot = self.current? as usize;
+        if let Some(c) = self.clips[slot].as_mut()
+            && c.source == source
+        {
+            c.aspect = aspect;
+            return Some(c.tex);
+        }
+        let old = self.clips[slot].take();
+        let tex = match old {
+            Some(o) => slot as u32 * 2 + (1 - o.tex % 2),
+            None => self.fading[slot].map(|f| slot as u32 * 2 + (1 - f.tex % 2)).unwrap_or(slot as u32 * 2),
+        };
+        if old.is_some() {
+            self.fading[slot] = old;
+        }
+        self.clip_ids += 1;
+        self.clips[slot] = Some(Clip {
+            aspect,
+            tex,
+            id: self.clip_ids,
+            instant: instant && old.is_none(),
+            source,
+        });
+        Some(tex)
+    }
+
+    pub fn hide_clip(&mut self) {
+        if let Some(slot) = self.current {
+            self.clips[slot as usize] = None;
+            self.fading[slot as usize] = None;
+        }
     }
 }
 
@@ -329,6 +399,9 @@ pub struct Ui {
     dock_moving: bool,
     lyric_marks: Vec<(Rect, f64)>,
     immersive: Option<Rect>,
+    immersive_k: f32,
+    pub wants_tall: bool,
+    pub cover_expected: bool,
 }
 
 impl Default for Ui {
@@ -381,6 +454,9 @@ impl Default for Ui {
             dock_moving: false,
             lyric_marks: Vec::new(),
             immersive: None,
+            immersive_k: 0.0,
+            wants_tall: false,
+            cover_expected: false,
         }
     }
 }
@@ -579,7 +655,16 @@ impl Ui {
         let header = app.cfg.appearance.show_header && app.track.is_some();
         let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, app, ctx);
-        self.immersive = app.cfg.desktop.immersive_cover.then(|| song_half(body_of(shrunk(0.0)), app, h));
+        let mode = app.cfg.desktop.immersive_cover;
+        let immersive_on = match mode {
+            ImmersiveCover::Off => false,
+            ImmersiveCover::On => true,
+            ImmersiveCover::Animated => self.art.current.and_then(|slot| self.art.clip(slot)).is_some() || (self.immersive_k > 0.0 && self.cover_expected),
+        };
+        self.wants_tall = side && mode != ImmersiveCover::Off;
+        self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+        animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
+        self.immersive = (self.immersive_k > 0.0).then(|| song_half(body_of(shrunk(0.0)), app, h));
         let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, app, ctx);
         let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, app, ctx);
         let open_lyrics = stack_lyrics.lerp(&side_lyrics, side_k);
@@ -833,11 +918,40 @@ impl Ui {
         let r = r.scale_about_center(1.0 + 0.012 * hot);
         let lift = 1.0 + 0.25 * hot;
         if k < 1.0 {
-            self.art_layer(pen, shown(self.art.previous), r, ink, 1.0 - k.powi(3), lift, floating);
+            let slot = shown(self.art.previous);
+            self.clip_layer(pen, slot, r, ink, 1.0 - k.powi(3), (lift, floating));
         }
         let mark = pen.layer.mark();
-        self.art_layer(pen, shown(self.art.current), r, ink, k, lift, floating);
+        let slot = shown(self.art.current);
+        self.clip_layer(pen, slot, r, ink, k, (lift, floating));
         pen.layer.transform(mark, (r.x + r.w / 2.0, r.y + r.h / 2.0), 0.96 + 0.04 * k, (0.0, 0.0));
+    }
+
+    fn clip_fade(&mut self, slot: Option<u32>) -> Option<ClipDraw> {
+        let slot = slot?;
+        let clip = self.art.clip(slot)?;
+        let fade = if clip.instant { 1.0 } else { self.motion.toward(motion::key("cover-video", clip.id as usize), true, motion::OPEN * 3.0, motion::CLOSE, motion::EASE) };
+        if fade >= 1.0 {
+            self.art.fading[slot as usize] = None;
+        }
+        Some(ClipDraw {
+            tex: clip.tex,
+            fade,
+            aspect: clip.aspect,
+            under: self.art.fading[slot as usize].map(|f| (f.tex, f.aspect)),
+        })
+    }
+
+    pub fn picture_with_clip(&mut self, pen: &mut Pen, slot: u32, r: Rect, radius: f32, alpha: f32, shadow: f32) {
+        let clip = self.clip_fade(Some(slot));
+        pen.picture(r, radius, alpha, shadow, slot);
+        paint_clip(pen, clip, r, radius, alpha);
+    }
+
+    fn clip_layer(&mut self, pen: &mut Pen, slot: Option<u32>, r: Rect, ink: &Ink, alpha: f32, (lift, floating): (f32, f32)) {
+        let clip = self.clip_fade(slot);
+        self.art_layer(pen, slot, r, ink, alpha, lift, floating);
+        paint_clip(pen, clip, r, r.w * 0.06, alpha);
     }
 
     fn track_in(&mut self, track: &crate::player::TrackMeta) -> f32 {
@@ -881,43 +995,56 @@ impl Ui {
             let a = pen.clamp_lines(&artists, 17.0, 500, w, 2).height + 3.0 * s;
             controls + t + a + if source.is_empty() { 0.0 } else { 22.0 * s }
         };
-        let immersive = self.immersive.filter(|_| app.cfg.appearance.album_art && self.art.current().is_some());
-        let (r, width, cover, anchor) = match immersive {
-            Some(full) => {
-                let below = below_for(pen, r.w);
-                let top = r.bottom() - below;
-                (r, r.w, full, Rect::new(r.x, top - r.w, r.w, r.w))
+        let full = self.immersive.filter(|_| app.cfg.appearance.album_art && self.art.current().is_some());
+        let normal = {
+            let mut below = below_for(pen, r.w.max(260.0 * s));
+            let mut art = r.w.min(r.h - below).max(120.0 * s);
+            if art < r.w {
+                below = below_for(pen, art.max(260.0 * s));
+                art = art.min(r.h - below).max(120.0 * s);
             }
-            None => {
-                let mut below = below_for(pen, r.w.max(260.0 * s));
-                let mut art = r.w.min(r.h - below).max(120.0 * s);
-                if art < r.w {
-                    below = below_for(pen, art.max(260.0 * s));
-                    art = art.min(r.h - below).max(120.0 * s);
-                }
-                let block_h = art + below;
-                let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
-                let width = art.max(260.0 * s);
-                let r = Rect::new(r.x + ((r.w - width) / 2.0).max(0.0), r.y, width, r.h);
-                let cover = Rect::new(r.x + (width - art) / 2.0, top, art, art);
-                (r, width, cover, cover)
-            }
+            let block_h = art + below;
+            let top = r.y + ((r.h - block_h) * 0.45).max(0.0);
+            let width = art.max(260.0 * s);
+            let r = Rect::new(r.x + ((r.w - width) / 2.0).max(0.0), r.y, width, r.h);
+            let cover = Rect::new(r.x + (width - art) / 2.0, top, art, art);
+            (r, width, cover, cover)
+        };
+        let immersive = full.map(|full| {
+            let below = below_for(pen, r.w);
+            let top = r.bottom() - below;
+            (r, r.w, full, Rect::new(r.x, top - r.w, r.w, r.w))
+        });
+        let k = if immersive.is_some() { self.immersive_k } else { 0.0 };
+        let (r, width, anchor) = match immersive {
+            Some(i) => (normal.0.lerp(&i.0, k), normal.1 + (i.1 - normal.1) * k, normal.3.lerp(&i.3, k)),
+            None => (normal.0, normal.1, normal.3),
         };
         let (stack, p) = morph.unwrap_or((r, 0.0));
         let small = stacked_cover(stack, s);
-        let shown = cover.lerp(&small, p);
         let carried = anchor.lerp(&small, p);
-        match immersive {
-            Some(full) => {
-                self.avoid.push(Rect::new(r.x, anchor.bottom(), width, r.bottom() - anchor.bottom()));
-                let inner = full.w * 0.5;
-                let bottom = full.bottom() - anchor.bottom() + full.h * 0.16;
-                let fades = if app.cfg.desktop.song_side == SongSide::Right { [inner, 0.0, 0.0, bottom] } else { [0.0, inner, 0.0, bottom] };
-                self.immersive_cover(pen, shown, fades, p);
+        if let Some((_, _, full, i_anchor)) = immersive.filter(|_| k > 0.0) {
+            let mark = pen.layer.mark();
+            if k >= 0.5 {
+                self.avoid.push(Rect::new(r.x, i_anchor.bottom(), width, r.bottom() - i_anchor.bottom()));
             }
-            None => {
+            let inner = full.w * 0.5;
+            let bottom = full.bottom() - i_anchor.bottom() + full.h * 0.16;
+            let fades = if app.cfg.desktop.song_side == SongSide::Right { [inner, 0.0, 0.0, bottom] } else { [0.0, inner, 0.0, bottom] };
+            self.immersive_cover(pen, full.lerp(&small, p), fades, p);
+            if k < 1.0 {
+                pen.layer.fade(mark, k);
+            }
+        }
+        if k < 1.0 {
+            let shown = normal.2.lerp(&small, p);
+            let mark = pen.layer.mark();
+            if k < 0.5 {
                 self.avoid.push(shown);
-                self.cover(pen, app, shown, ink, 1.0 - p);
+            }
+            self.cover(pen, app, shown, ink, 1.0 - p);
+            if k > 0.0 {
+                pen.layer.fade(mark, 1.0 - k);
             }
         }
         let cover = anchor;
@@ -985,10 +1112,24 @@ impl Ui {
         if k < 1.0
             && let Some(slot) = self.art.previous
         {
-            pen.immersive_picture(r, radius, 1.0 - k.powi(3), slot, fades, look);
+            self.immersive_layer(pen, r, radius, 1.0 - k.powi(3), slot, fades, look);
         }
         if let Some(slot) = self.art.current {
-            pen.immersive_picture(r, radius, k, slot, fades, look);
+            self.immersive_layer(pen, r, radius, k, slot, fades, look);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn immersive_layer(&mut self, pen: &mut Pen, r: Rect, radius: f32, alpha: f32, slot: u32, fades: [f32; 4], look: (f32, f32)) {
+        let clip = self.clip_fade(Some(slot));
+        if clip.as_ref().is_none_or(|d| d.fade < 1.0 && d.under.is_none()) {
+            pen.immersive_picture(r, radius, alpha, Cover::Picture(slot), fades, look);
+        }
+        if let Some(d) = clip {
+            if let Some((tex, aspect)) = d.under {
+                pen.immersive_picture(r, radius, alpha, Cover::Video(tex, aspect), fades, look);
+            }
+            pen.immersive_picture(r, radius, alpha * d.fade, Cover::Video(d.tex, d.aspect), fades, look);
         }
     }
 

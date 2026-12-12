@@ -231,7 +231,7 @@ fn now_playing(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, r: Rect
     pen.panel(r, &Panel { shadow: 10.0 * s, shadow_alpha: 0.12, ..ink.pane(20.0 * s, s, 0.0) }.faded(fade));
     let art = Rect::new(r.x + 16.0 * s, r.y + 16.0 * s, r.h - 32.0 * s, r.h - 32.0 * s);
     match ui.art.current().filter(|_| d.track.is_some() && app.cfg.appearance.album_art) {
-        Some(slot) => pen.picture(art, 12.0 * s, fade, 10.0 * s, slot),
+        Some(slot) => ui.picture_with_clip(pen, slot, art, 12.0 * s, fade, 10.0 * s),
         None => {
             pen.panel(art, &ink.lens(12.0 * s, s).faded(fade));
             pen.icon(Icon::MUSIC, art.x + art.w / 2.0, art.y + art.h / 2.0, 26.0, ink.t(0.55 * fade));

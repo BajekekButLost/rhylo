@@ -1,3 +1,4 @@
+mod animated;
 mod dialogs;
 mod field;
 pub(crate) mod gpu;
@@ -61,6 +62,7 @@ pub enum UserEvent {
     Ipc(Incoming),
     Paste(String),
     Notice(String),
+    Cover(animated::CoverEvent),
 }
 
 pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -134,6 +136,9 @@ struct Shell {
     occluded: bool,
     art_url: Option<String>,
     art_lightness: Option<f32>,
+    art_changed: bool,
+    animated: animated::Animated,
+    shown_key: Option<String>,
     icon: Option<logo::Variant>,
     cursor_hidden: bool,
     cursor_icon: CursorIcon,
@@ -148,6 +153,7 @@ struct Shell {
 impl Shell {
     fn new(core: Core, display: OwnedDisplayHandle, proxy: EventLoopProxy<UserEvent>, start_fullscreen: bool) -> Self {
         let now = Instant::now();
+        let animated = animated::Animated::new(proxy.clone(), core.app.client.clone());
         Self {
             core: Some(core),
             display,
@@ -174,6 +180,9 @@ impl Shell {
             occluded: false,
             art_url: None,
             art_lightness: None,
+            art_changed: false,
+            animated,
+            shown_key: None,
             icon: None,
             cursor_hidden: false,
             cursor_icon: CursorIcon::Default,
@@ -245,6 +254,11 @@ impl Shell {
         if url == self.art_url {
             return;
         }
+        if url.is_some() && self.animated.holding(Instant::now()) {
+            self.animating = true;
+            return;
+        }
+        self.art_changed = true;
         self.art_url = url.clone();
         self.art_lightness = image.as_deref().and_then(logo::lightness);
         let slot = self.ui.art.change(image.is_some());
@@ -256,6 +270,34 @@ impl Shell {
             None => scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
         };
         self.scenery.set_palette(url, colors);
+    }
+
+    fn sync_video(&mut self, now: Instant) {
+        let changed = std::mem::take(&mut self.art_changed);
+        let Some(core) = self.core.as_ref() else { return };
+        let app = &core.app;
+        let settled = app.art_loading.is_none() && app.artwork.as_ref().map(|a| &a.url) == self.art_url.as_ref();
+        let key = self.animated.key().map(str::to_string);
+        match self.animated.active() {
+            Some((aspect, source)) if settled && key.is_some() => {
+                let instant = changed || self.animated.within_grace(now) || self.shown_key == key;
+                let Some(slot) = self.ui.art.show_clip(aspect, instant, source) else { return };
+                self.shown_key = key;
+                if let Some(frame) = self.animated.frame() {
+                    if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
+                        r.set_video(gpu, slot, &frame);
+                    }
+                    self.animated.recycle(frame.data);
+                }
+            }
+            _ if key.is_none() || (settled && !self.animated.resolving()) => {
+                self.ui.art.hide_clip();
+                if key.is_none() {
+                    self.shown_key = None;
+                }
+            }
+            _ => {}
+        }
     }
 
     fn sync_logo(&mut self) {
@@ -274,6 +316,8 @@ impl Shell {
     fn redraw(&mut self) {
         let now = Instant::now();
         self.sync_artwork();
+        self.sync_video(now);
+        self.ui.cover_expected = self.animated.expecting();
         self.sync_logo();
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
@@ -799,6 +843,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 app.notify(text);
                 app.dirty = true;
             }
+            UserEvent::Cover(ev) => {
+                app.dirty = true;
+                self.animated.on_event(ev);
+            }
         }
     }
 
@@ -970,6 +1018,14 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         self.sync_title();
         let app = &mut self.core.as_mut().expect("core").app;
+        let paused = !app.clock.is_playing() || self.occluded;
+        self.animated.update(app, self.ui.wants_tall, paused, now);
+        if let Some(text) = self.animated.notice.take() {
+            app.notify(text);
+        }
+        if self.animated.holding(now) {
+            app.dirty = true;
+        }
         let hide_cursor = self.fullscreen
             && app.cfg.desktop.hide_cursor
             && now.saturating_duration_since(self.last_motion) > CHROME_IDLE

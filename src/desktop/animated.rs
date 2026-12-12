@@ -1,0 +1,389 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use winit::event_loop::EventLoopProxy;
+
+use super::UserEvent;
+use crate::app::App;
+use crate::config::CoverCache;
+use crate::covers::player::{self, Frame, Player, Spec};
+use crate::covers::store::{Found, Store};
+use crate::covers::{self, lookup_key};
+
+pub const GRACE: Duration = Duration::from_millis(500);
+
+pub enum CoverEvent {
+    Found { key: String, result: Result<Option<Found>, String> },
+    Prepared { ticket: u64, result: Result<Spec, String> },
+    Standby { ticket: u64, result: Result<Spec, String> },
+    Frame,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Want {
+    master: String,
+    height: u32,
+    cache: CoverCache,
+}
+
+struct Running {
+    player: Player,
+    want: Want,
+    aspect: f32,
+    id: u64,
+}
+
+pub struct Animated {
+    proxy: EventLoopProxy<UserEvent>,
+    client: reqwest::Client,
+    store: Store,
+    key: Option<String>,
+    album: Option<(Vec<String>, String)>,
+    since: Instant,
+    looking: bool,
+    found: Option<Found>,
+    ticket: u64,
+    preparing: Option<Want>,
+    failed: Option<Want>,
+    running: Option<Running>,
+    next: Option<Running>,
+    standby: Option<Running>,
+    standby_prep: Option<(u64, Want)>,
+    standby_failed: Option<Want>,
+    standby_ticket: u64,
+    carried: Vec<Running>,
+    ids: u64,
+    limit: Option<u32>,
+    wake_pending: Arc<AtomicBool>,
+    cleared: u64,
+    warned: bool,
+    pub notice: Option<String>,
+}
+
+impl Animated {
+    pub fn new(proxy: EventLoopProxy<UserEvent>, client: reqwest::Client) -> Self {
+        Self {
+            proxy,
+            client,
+            store: Store::default(),
+            key: None,
+            album: None,
+            since: Instant::now(),
+            looking: false,
+            found: None,
+            ticket: 0,
+            preparing: None,
+            failed: None,
+            running: None,
+            next: None,
+            standby: None,
+            standby_prep: None,
+            standby_failed: None,
+            standby_ticket: 0,
+            carried: Vec::new(),
+            ids: 0,
+            limit: None,
+            wake_pending: Arc::new(AtomicBool::new(false)),
+            cleared: 0,
+            warned: false,
+            notice: None,
+        }
+    }
+
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
+    fn reset(&mut self) {
+        self.key = None;
+        self.album = None;
+        self.looking = false;
+        self.found = None;
+        self.preparing = None;
+        self.failed = None;
+        self.running = None;
+        self.next = None;
+        self.standby = None;
+        self.standby_prep = None;
+        self.standby_failed = None;
+        self.carried.clear();
+        self.ticket += 1;
+    }
+
+    fn carry(&mut self) {
+        let players = [self.running.take(), self.next.take(), self.standby.take()];
+        self.reset();
+        self.carried = players.into_iter().flatten().collect();
+    }
+
+    fn reuse(&mut self, want: &Want) -> Option<Running> {
+        let at = self.carried.iter().position(|r| &r.want == want)?;
+        Some(self.carried.swap_remove(at))
+    }
+
+    pub fn resolving(&self) -> bool {
+        self.looking
+    }
+
+    pub fn update(&mut self, app: &App, tall: bool, paused: bool, now: Instant) {
+        if app.covers_cleared != self.cleared {
+            self.cleared = app.covers_cleared;
+            self.reset();
+        }
+        let cfg = &app.cfg.desktop.animated_covers;
+        let album = app
+            .track
+            .as_ref()
+            .filter(|_| cfg.enabled && app.cfg.appearance.album_art)
+            .and_then(|t| {
+                let album = t.album.clone().filter(|a| !a.trim().is_empty())?;
+                let mut artists: Vec<String> = t.album_artists.iter().chain(t.artists.iter()).filter(|a| !a.trim().is_empty()).cloned().collect();
+                artists.dedup();
+                (!artists.is_empty()).then_some((artists, album))
+            });
+        let Some((artists, album)) = album else {
+            if self.key.is_some() {
+                self.reset();
+            }
+            return;
+        };
+        let key = lookup_key(&artists[0], &album);
+        if self.key.as_deref() != Some(key.as_str()) {
+            self.carry();
+            self.key = Some(key.clone());
+            self.album = Some((artists.clone(), album.clone()));
+            self.since = now;
+            self.looking = true;
+            let title = app.track.as_ref().map(|t| t.title.clone()).unwrap_or_default();
+            self.spawn_lookup(key, artists, album, title, cfg.lookup_days);
+        }
+        if let Some(found) = self.found.clone() {
+            let pick = |tall: bool| {
+                let master = if tall { found.tall.clone().or(found.square.clone()) } else { found.square.clone().or(found.tall.clone()) };
+                let tall_stream = master.is_some() && master == found.tall;
+                master.map(|master| Want {
+                    master,
+                    height: if tall_stream { cfg.tall_quality } else { cfg.square_quality },
+                    cache: cfg.cache,
+                })
+            };
+            let want = pick(tall);
+            let alt = pick(!tall).filter(|a| Some(a) != want.as_ref());
+            match want {
+                Some(want) => self.ensure(want),
+                None => {
+                    self.running = None;
+                    self.next = None;
+                }
+            }
+            match alt {
+                Some(alt) => self.ensure_standby(alt),
+                None => self.standby = None,
+            }
+        }
+        if !self.looking {
+            self.carried.clear();
+        }
+        if self.next.as_ref().is_some_and(|n| n.player.started()) {
+            self.running = self.next.take();
+        }
+        for r in [self.running.as_ref(), self.next.as_ref()].into_iter().flatten() {
+            r.player.set_paused(paused);
+        }
+        if let Some(s) = self.standby.as_ref() {
+            s.player.set_paused(s.player.started());
+        }
+        self.watch_failures(app);
+        let limit_changed = self.limit.replace(cfg.cache_limit_mb).is_some_and(|old| old != cfg.cache_limit_mb);
+        let saved = self.running.as_ref().is_some_and(|r| r.player.take_saved());
+        if saved || limit_changed {
+            let store = self.store.clone();
+            let limit = cfg.cache_limit_mb;
+            let keep = self
+                .running
+                .as_ref()
+                .filter(|r| r.want.cache == CoverCache::Disk)
+                .map(|r| store.video_path(&format!("{}|{}", r.want.master, r.want.height)));
+            tokio::task::spawn_blocking(move || store.prune(limit, keep.as_deref()));
+        }
+    }
+
+    fn ensure_standby(&mut self, alt: Want) {
+        if !self.running.as_ref().is_some_and(|r| r.player.started())
+            || self.standby.as_ref().is_some_and(|s| s.want == alt)
+            || self.standby_prep.as_ref().is_some_and(|(_, w)| *w == alt)
+            || self.standby_failed.as_ref() == Some(&alt)
+        {
+            return;
+        }
+        if let Some(r) = self.reuse(&alt) {
+            self.standby = Some(r);
+            return;
+        }
+        self.standby = None;
+        self.standby_ticket += 1;
+        let ticket = self.standby_ticket;
+        self.standby_prep = Some((ticket, alt.clone()));
+        let client = self.client.clone();
+        let store = self.store.clone();
+        let proxy = self.proxy.clone();
+        tokio::spawn(async move {
+            let result = player::prepare(&client, &store, &alt.master, alt.height, alt.cache).await.map_err(|e| e.to_string());
+            let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Standby { ticket, result }));
+        });
+    }
+
+    fn launch(&mut self, spec: Spec, want: Want) -> Running {
+        let aspect = spec.meta.width as f32 / spec.meta.height.max(1) as f32;
+        let proxy = self.proxy.clone();
+        let pending = self.wake_pending.clone();
+        let player = Player::start(spec, move || {
+            if !pending.swap(true, Ordering::Relaxed) {
+                let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Frame));
+            }
+        });
+        self.ids += 1;
+        Running {
+            player,
+            want,
+            aspect,
+            id: self.ids,
+        }
+    }
+
+    fn ensure(&mut self, want: Want) {
+        if self.standby.as_ref().is_some_and(|s| s.want == want && s.player.started()) {
+            let promoted = self.standby.take();
+            self.next = None;
+            self.preparing = None;
+            self.standby = self.running.take();
+            self.running = promoted;
+            return;
+        }
+        let current = self.next.as_ref().or(self.running.as_ref()).map(|r| &r.want);
+        if current == Some(&want) || self.preparing.as_ref() == Some(&want) || self.failed.as_ref() == Some(&want) {
+            return;
+        }
+        if self.running.as_ref().is_some_and(|r| r.want == want) {
+            self.next = None;
+            return;
+        }
+        if let Some(r) = self.reuse(&want) {
+            self.next = Some(r);
+            return;
+        }
+        self.ticket += 1;
+        self.preparing = Some(want.clone());
+        let ticket = self.ticket;
+        let client = self.client.clone();
+        let store = self.store.clone();
+        let proxy = self.proxy.clone();
+        tokio::spawn(async move {
+            let result = player::prepare(&client, &store, &want.master, want.height, want.cache).await.map_err(|e| e.to_string());
+            let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Prepared { ticket, result }));
+        });
+    }
+
+    fn spawn_lookup(&self, key: String, artists: Vec<String>, album: String, title: String, days: u32) {
+        let client = self.client.clone();
+        let store = self.store.clone();
+        let proxy = self.proxy.clone();
+        tokio::spawn(async move {
+            let q = covers::apple::Query {
+                artists: &artists,
+                album: &album,
+                title: &title,
+            };
+            let result = covers::lookup(&client, &store, &q, days).await.map_err(|e| e.to_string());
+            let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Found { key, result }));
+        });
+    }
+
+    fn watch_failures(&mut self, _app: &App) {
+        let failed = |r: &Option<Running>| r.as_ref().and_then(|r| r.player.failed().map(|e| (e, r.want.clone())));
+        for (which, (err, want)) in [(0, failed(&self.running)), (1, failed(&self.next))].into_iter().filter_map(|(i, f)| f.map(|f| (i, f))) {
+            if which == 0 {
+                self.running = None;
+            } else {
+                self.next = None;
+            }
+            self.failed = Some(want);
+            if err.contains("need ffmpeg") && !self.warned {
+                self.warned = true;
+                self.notice = Some("Animated covers need ffmpeg".into());
+            }
+        }
+        if let Some(s) = self.standby.as_ref()
+            && s.player.failed().is_some()
+        {
+            self.standby_failed = self.standby.take().map(|s| s.want);
+        }
+    }
+
+    pub fn on_event(&mut self, ev: CoverEvent) {
+        match ev {
+            CoverEvent::Frame => self.wake_pending.store(false, Ordering::Relaxed),
+            CoverEvent::Found { key, result } => {
+                if self.key.as_deref() != Some(key.as_str()) {
+                    return;
+                }
+                self.looking = false;
+                self.found = result.ok().flatten();
+            }
+            CoverEvent::Prepared { ticket, result } => {
+                if ticket != self.ticket {
+                    return;
+                }
+                let Some(want) = self.preparing.take() else { return };
+                match result {
+                    Ok(spec) => self.next = Some(self.launch(spec, want)),
+                    Err(_) => {
+                        if let Some((artists, album)) = &self.album {
+                            covers::forget(&self.store, artists, album);
+                        }
+                        self.failed = Some(want);
+                    }
+                }
+            }
+            CoverEvent::Standby { ticket, result } => {
+                if self.standby_prep.as_ref().is_none_or(|(t, _)| *t != ticket) {
+                    return;
+                }
+                let Some((_, want)) = self.standby_prep.take() else { return };
+                match result {
+                    Ok(spec) => self.standby = Some(self.launch(spec, want)),
+                    Err(_) => self.standby_failed = Some(want),
+                }
+            }
+        }
+    }
+
+    pub fn holding(&self, now: Instant) -> bool {
+        self.key.is_some()
+            && now.saturating_duration_since(self.since) < GRACE
+            && (self.looking || self.preparing.is_some() || self.next.as_ref().is_some_and(|n| !n.player.started()))
+    }
+
+    pub fn expecting(&self) -> bool {
+        self.key.is_some() && (self.looking || self.preparing.is_some() || self.next.is_some() || self.running.is_some())
+    }
+
+    pub fn within_grace(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) < GRACE
+    }
+
+    pub fn active(&self) -> Option<(f32, u64)> {
+        self.running.as_ref().filter(|r| r.player.started()).map(|r| (r.aspect, r.id))
+    }
+
+    pub fn frame(&self) -> Option<Frame> {
+        self.running.as_ref()?.player.take()
+    }
+
+    pub fn recycle(&self, data: Vec<u8>) {
+        if let Some(r) = self.running.as_ref() {
+            r.player.recycle(data);
+        }
+    }
+}

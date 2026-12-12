@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, ClickSeek, Config, HoverHighlight, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEY_ENV, Scenery, ScrollAnimation,
-    SongSide, SyllableSpacing, ToastPosition, VisualStyle, WindowLayout,
+    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS,
+    SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
@@ -32,12 +32,15 @@ const PIXEL_ONLY: [&str; 7] = [
 pub enum SettingsAction {
     PickPlayer,
     ClearCache,
+    ClearCovers,
     ResetDefaults,
     Onboarding,
     Update,
 }
 
 pub const UPDATES_SECTION: &str = "Updates";
+pub const ANIMATED_COVERS_SECTION: &str = "Animated covers";
+pub const CLEAR_COVERS_LABEL: &str = "Clear cover cache";
 pub const PRESET_KEY: &str = "appearance.preset";
 pub const UPDATE_LABEL: &str = "Rhylo update";
 
@@ -493,6 +496,16 @@ fn desktop_sections() -> Vec<Section> {
                         set: |c, v| c.desktop.window_opacity = v as f32,
                     },
                 ),
+                setting(
+                    "desktop.immersiveCover",
+                    "Immersive album cover",
+                    "In the side-by-side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it. Animated only does this for albums with an animated cover.",
+                    Kind::Choice {
+                        options: &["Off", "Animated only", "On"],
+                        get: |c| ImmersiveCover::ALL.iter().position(|m| *m == c.desktop.immersive_cover).unwrap_or(1),
+                        set: |c, i| c.desktop.immersive_cover = ImmersiveCover::ALL[i.min(2)],
+                    },
+                ),
             ],
         },
         Section {
@@ -526,15 +539,6 @@ fn desktop_sections() -> Vec<Section> {
                         options: &["Left", "Right"],
                         get: |c| (c.desktop.song_side == SongSide::Right) as usize,
                         set: |c, i| c.desktop.song_side = if i == 1 { SongSide::Right } else { SongSide::Left },
-                    },
-                ),
-                setting(
-                    "desktop.immersiveCover",
-                    "Immersive album cover",
-                    "In the side-by-side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it.",
-                    Kind::Toggle {
-                        get: |c| c.desktop.immersive_cover,
-                        set: |c, v| c.desktop.immersive_cover = v,
                     },
                 ),
                 setting(
@@ -684,7 +688,81 @@ fn desktop_sections() -> Vec<Section> {
                 ),
             ],
         },
+        Section {
+            title: ANIMATED_COVERS_SECTION,
+            items: vec![
+                setting(
+                    "desktop.animatedCovers.enabled",
+                    "Animated covers",
+                    "Play the album's motion artwork from Apple Music in place of the still cover when it has one. Needs ffmpeg.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.animated_covers.enabled,
+                        set: |c, v| c.desktop.animated_covers.enabled = v,
+                    },
+                ),
+                setting(
+                    "desktop.animatedCovers.squareQuality",
+                    "Cover quality",
+                    "Resolution of the square cover. The two largest only come as HEVC, which takes more processing power to play.",
+                    Kind::Choice {
+                        options: &["486x486", "768x768", "960x960", "1080x1080", "1920x1920", "2160x2160"],
+                        get: |c| nearest(&SQUARE_QUALITIES, c.desktop.animated_covers.square_quality),
+                        set: |c, i| c.desktop.animated_covers.square_quality = SQUARE_QUALITIES[i.min(5)],
+                    },
+                ),
+                setting(
+                    "desktop.animatedCovers.tallQuality",
+                    "Immersive cover quality",
+                    "Resolution of the tall cover used by the immersive album cover. The two largest only come as HEVC, which takes more processing power to play.",
+                    Kind::Choice {
+                        options: &["486x648", "664x886", "830x1108", "1080x1440", "1662x2216", "2048x2732"],
+                        get: |c| nearest(&TALL_QUALITIES.map(|(_, h)| h), c.desktop.animated_covers.tall_quality),
+                        set: |c, i| c.desktop.animated_covers.tall_quality = TALL_QUALITIES[i.min(5)].1,
+                    },
+                ),
+                setting(
+                    "desktop.animatedCovers.cache",
+                    "Cover caching",
+                    "Save to disk streams a cover the first time it plays and keeps a copy, so it loops and replays from disk. Always stream fetches it from Apple every time and writes nothing.",
+                    Kind::Choice {
+                        options: &["Save to disk", "Always stream"],
+                        get: |c| (c.desktop.animated_covers.cache == CoverCache::Stream) as usize,
+                        set: |c, i| c.desktop.animated_covers.cache = if i == 1 { CoverCache::Stream } else { CoverCache::Disk },
+                    },
+                ),
+                setting(
+                    "desktop.animatedCovers.cacheLimitMb",
+                    "Cover cache size",
+                    "How much disk space saved covers may take. The ones played longest ago are removed first.",
+                    Kind::Choice {
+                        options: &["256 MB", "512 MB", "1 GB", "2 GB", "5 GB", "Unlimited"],
+                        get: |c| COVER_CACHE_LIMITS_MB.iter().position(|m| *m == c.desktop.animated_covers.cache_limit_mb).unwrap_or(2),
+                        set: |c, i| c.desktop.animated_covers.cache_limit_mb = COVER_CACHE_LIMITS_MB[i.min(5)],
+                    },
+                ),
+                setting(
+                    "desktop.animatedCovers.lookupDays",
+                    "Remember missing covers for",
+                    "How long Rhylo remembers that an album has no animated cover before asking Apple again.",
+                    Kind::Choice {
+                        options: &["1 day", "7 days", "30 days", "Forever"],
+                        get: |c| COVER_LOOKUP_DAYS.iter().position(|d| *d == c.desktop.animated_covers.lookup_days).unwrap_or(2),
+                        set: |c, i| c.desktop.animated_covers.lookup_days = COVER_LOOKUP_DAYS[i.min(3)],
+                    },
+                ),
+                item(CLEAR_COVERS_LABEL, "Delete every saved animated cover and lookup.", Kind::Action(SettingsAction::ClearCovers)),
+            ],
+        },
     ]
+}
+
+fn nearest(options: &[u32], value: u32) -> usize {
+    options
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, o)| o.abs_diff(value))
+        .map(|(i, _)| i)
+        .unwrap_or(0)
 }
 
 pub fn sections(cfg: &Config, pixel: bool) -> Vec<Section> {

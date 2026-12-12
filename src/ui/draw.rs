@@ -726,6 +726,7 @@ pub fn settings_desc(app: &App, state: &settings::SettingsState, items: &[settin
     if let Some(a) = state.confirm {
         let what = match a {
             settings::SettingsAction::ClearCache => "clear the lyrics cache",
+            settings::SettingsAction::ClearCovers => "clear the cover cache",
             settings::SettingsAction::ResetDefaults => "reset every setting and API key",
             settings::SettingsAction::PickPlayer => "pick a player",
             settings::SettingsAction::Onboarding => "start the welcome tour",

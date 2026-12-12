@@ -149,6 +149,8 @@ pub enum AppMsg {
     Fetched { generation: u64, candidate: Candidate, result: Result<Lyrics, String> },
     RateLimited(RateLimit),
     CacheCleared(Result<(), String>),
+    CoversCleared(Result<(), String>),
+    CoversUsage(u64),
     Fonts(Box<Fonts>),
     UpdateChecked { manual: bool, result: Result<Option<Release>, String> },
     UpdateProgress { done: u64, total: u64 },
@@ -180,7 +182,7 @@ pub struct App {
     fetch_due: Option<Instant>,
     bypass_cache: bool,
     pub artwork: Option<Artwork>,
-    art_loading: Option<String>,
+    pub art_loading: Option<String>,
     pub theme: Theme,
     pub cell: CellRenderer,
     pub pixel: Option<PixelRenderer>,
@@ -204,6 +206,8 @@ pub struct App {
     pub scrub: Option<f64>,
     pub ui: UiHits,
     pub update: UpdateStatus,
+    pub covers_usage: Option<u64>,
+    pub covers_cleared: u64,
     update_checks: bool,
     next_update_check: Option<Instant>,
     update_checked_once: bool,
@@ -287,6 +291,8 @@ impl App {
             scrub: None,
             ui: UiHits::default(),
             update: UpdateStatus::Idle,
+            covers_usage: None,
+            covers_cleared: 0,
             update_checks: false,
             next_update_check: None,
             update_checked_once: false,
@@ -747,6 +753,14 @@ impl App {
                 Ok(()) => self.notify("Cache cleared"),
                 Err(e) => self.notify(format!("Could not clear the cache: {e}")),
             },
+            AppMsg::CoversUsage(bytes) => self.covers_usage = Some(bytes),
+            AppMsg::CoversCleared(r) => {
+                self.covers_usage = Some(0);
+                match r {
+                    Ok(()) => self.notify("Cover cache cleared"),
+                    Err(e) => self.notify(format!("Could not clear the cover cache: {e}")),
+                }
+            }
             AppMsg::UpdateChecked { manual, result } => self.on_update_checked(manual, result),
             AppMsg::UpdateProgress { done, total } => {
                 if let UpdateStatus::Downloading { done: d, total: t, .. } = &mut self.update {
@@ -1122,6 +1136,18 @@ impl App {
     fn open_settings(&mut self) {
         let state = SettingsState::reopen(self.settings_left.take(), &self.cfg, self.pixel_supported(), Instant::now());
         self.set_overlay(Overlay::Settings(state));
+        if crate::front::desktop() {
+            self.measure_covers();
+        }
+    }
+
+    pub fn measure_covers(&self) {
+        let tx = self.msg_tx.clone();
+        tokio::spawn(async move {
+            if let Ok(bytes) = tokio::task::spawn_blocking(|| crate::covers::store::Store::default().usage()).await {
+                let _ = tx.send(AppMsg::CoversUsage(bytes));
+            }
+        });
     }
 
     fn on_overlay_mouse(&mut self, m: MouseEvent) {
@@ -1353,6 +1379,17 @@ impl App {
                         .map_err(|e| e.to_string())
                         .and_then(|r| r.map_err(|e| e.to_string()));
                     let _ = tx.send(AppMsg::CacheCleared(r));
+                });
+            }
+            SettingsAction::ClearCovers => {
+                self.covers_cleared += 1;
+                let tx = self.msg_tx.clone();
+                tokio::spawn(async move {
+                    let r = tokio::task::spawn_blocking(|| crate::covers::store::Store::default().clear())
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r.map_err(|e| e.to_string()));
+                    let _ = tx.send(AppMsg::CoversCleared(r));
                 });
             }
             SettingsAction::ResetDefaults => {
