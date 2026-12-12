@@ -14,6 +14,7 @@ use std::sync::Mutex;
 
 const WIDTH: c_int = 420;
 const HEIGHT: c_int = 220;
+const GDK_WINDOW_TYPE_HINT_DIALOG: c_int = 1;
 const TITLE: &std::ffi::CStr = c"Spicy Lyrics verification · Rhylo";
 
 static INBOX: Mutex<VecDeque<Option<String>>> = Mutex::new(VecDeque::new());
@@ -189,6 +190,9 @@ unsafe fn build_windows(api: &Api, view: Ptr) -> (Ptr, Ptr) {
         (api.gtk_window_set_title)(window, TITLE.as_ptr());
         (api.gtk_window_set_default_size)(window, WIDTH, HEIGHT);
         (api.gtk_window_set_position)(window, GTK_WIN_POS_CENTER);
+        (api.gtk_window_set_type_hint)(window, GDK_WINDOW_TYPE_HINT_DIALOG);
+        (api.gtk_window_set_resizable)(window, 0);
+        (api.gtk_window_set_keep_above)(window, 1);
         ffi::signal(
             api,
             window,
