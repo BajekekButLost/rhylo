@@ -148,7 +148,7 @@ impl Animated {
     }
 
     fn halted(&mut self, app: &App, occluded: bool, now: Instant) -> bool {
-        if app.clock.is_playing() {
+        if app.clock.is_playing() || app.cfg.desktop.animated_covers.play_when_paused {
             self.stopped_since = None;
         } else if self.stopped_since.is_none() {
             self.stopped_since = Some(now);

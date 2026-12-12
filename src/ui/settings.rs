@@ -740,6 +740,15 @@ fn desktop_sections() -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "desktop.animatedCovers.playWhenPaused",
+                    "Play while paused",
+                    "Keep the animated cover moving when the song is paused. When off, the cover stops with the music.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.animated_covers.play_when_paused,
+                        set: |c, v| c.desktop.animated_covers.play_when_paused = v,
+                    },
+                ),
+                setting(
                     "desktop.animatedCovers.squareQuality",
                     "Cover quality",
                     "Resolution of the square cover. The two largest only come as HEVC, which takes more processing power to play.",
