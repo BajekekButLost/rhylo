@@ -814,6 +814,9 @@ impl Ui {
             for (r, url) in out.links {
                 self.hits.push((r, Hit::Link(url)));
             }
+            for (r, name) in out.tips {
+                self.tip(r, &name);
+            }
         } else {
             self.last_item = None;
             let mut pen = Pen {

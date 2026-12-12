@@ -53,6 +53,7 @@ pub struct Output {
     pub hits: Vec<(Rect, f64)>,
     pub marks: Vec<(Rect, f64)>,
     pub links: Vec<(Rect, String)>,
+    pub tips: Vec<(Rect, String)>,
 }
 
 pub struct Image {
@@ -65,6 +66,23 @@ struct CreditLine {
     shaped: Shaped,
     links: Vec<(Range<usize>, String)>,
     emphasis: bool,
+    people: Option<People>,
+}
+
+struct People {
+    offset: f32,
+    gap: f32,
+    between: f32,
+    pad: f32,
+    size: f32,
+    faces: Vec<Face>,
+}
+
+struct Face {
+    name: String,
+    url: Option<String>,
+    avatar: Option<String>,
+    initial: Shaped,
 }
 
 #[derive(Default)]
@@ -199,6 +217,7 @@ impl LyricsView {
                 .map(|m| (Rect::new(placed.x + m.x0, placed.y + m.y0, m.x1 - m.x0, m.y1 - m.y0), m.time))
                 .collect(),
             links: Vec::new(),
+            tips: Vec::new(),
         };
         if let Some(cy) = out.credits_y {
             let center = input.cfg.appearance.alignment == Alignment::Center;
@@ -209,7 +228,7 @@ impl LyricsView {
             let lines = credit_lines(text, &input.prepared.lyrics.credits, input.credits_in_header, size * 0.4, width, &family, center);
             let all_sung = input.prepared.all_sung(input.t);
             let alpha = input.reveal * if all_sung { 1.0 } else { 0.75 };
-            draw_credits(layer, text, &lines, x, placed.y + cy, area, input.text, alpha, input.scale, &mut result.links);
+            draw_credits(layer, text, &lines, x, placed.y + cy, area, input.text, alpha, input.scale, &mut result);
         }
         result
     }
@@ -244,31 +263,34 @@ fn blend_fade(fade: &mut Fade, image: &mut Option<Image>, input: &Input) -> bool
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_credits(layer: &mut Layer, text: &mut Text, lines: &[CreditLine], x: f32, top: f32, area: Rect, ink: Rgb, alpha: f32, scale: f32, links: &mut Vec<(Rect, String)>) {
+fn draw_credits(layer: &mut Layer, text: &mut Text, lines: &[CreditLine], x: f32, top: f32, area: Rect, ink: Rgb, alpha: f32, scale: f32, out: &mut Output) {
     let clip = [area.x, area.y, area.right(), area.bottom()];
+    let links = &mut out.links;
     let mut cy = top;
     for c in lines {
-        if cy > area.bottom() || cy + c.shaped.height < area.y {
-            cy += c.shaped.height;
+        let height = c.people.as_ref().map_or(c.shaped.height, |p| p.size.max(c.shaped.line_height) + p.pad * 2.0);
+        if cy > area.bottom() || cy + height < area.y {
+            cy += height;
             continue;
         }
         let a = if c.emphasis { 0.7 } else { 0.5 } * alpha;
         let color: Color = [ink.r, ink.g, ink.b, a];
-        for g in &c.shaped.glyphs {
-            let (key, px, py) = g.place(x, cy);
-            let Some(tile) = text.tile(key, false) else { continue };
-            let gx = px + tile.left;
-            let gy = py - tile.top;
-            layer.glyphs.push(GlyphInst {
-                rect: [gx, gy, tile.width, tile.height],
-                uv: tile.uv,
-                lit: color,
-                dim: color,
-                params: [1.0e6, 1.0, 0.0, 0.0],
+        if let Some(p) = &c.people {
+            let mid = cy + height / 2.0;
+            let lx = x + p.offset;
+            glyphs(layer, text, &c.shaped, lx, c.shaped.top_for_middle(mid), color, clip);
+            let faces = Faces {
+                x: lx + c.shaped.width + p.gap,
+                mid,
+                ink,
+                alpha,
                 clip,
-                flags: [if tile.color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
-            });
+            };
+            draw_faces(layer, text, p, &faces, &mut out.tips, links);
+            cy += height;
+            continue;
         }
+        glyphs(layer, text, &c.shaped, x, cy, color, clip);
         for (range, url) in &c.links {
             let gl: Vec<&Glyph> = c.shaped.glyphs_in(range.clone()).collect();
             if let (Some(first), Some(last)) = (gl.first(), gl.last()) {
@@ -292,45 +314,128 @@ fn draw_credits(layer: &mut Layer, text: &mut Text, lines: &[CreditLine], x: f32
     }
 }
 
+fn glyphs(layer: &mut Layer, text: &mut Text, shaped: &Shaped, x: f32, y: f32, color: Color, clip: [f32; 4]) {
+    for g in &shaped.glyphs {
+        let (key, px, py) = g.place(x, y);
+        let Some(tile) = text.tile(key, false) else { continue };
+        layer.glyphs.push(GlyphInst {
+            rect: [px + tile.left, py - tile.top, tile.width, tile.height],
+            uv: tile.uv,
+            lit: color,
+            dim: color,
+            params: [1.0e6, 1.0, 0.0, 0.0],
+            clip,
+            flags: [if tile.color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+        });
+    }
+}
+
+struct Faces {
+    x: f32,
+    mid: f32,
+    ink: Rgb,
+    alpha: f32,
+    clip: [f32; 4],
+}
+
+fn draw_faces(layer: &mut Layer, text: &mut Text, p: &People, at: &Faces, tips: &mut Vec<(Rect, String)>, links: &mut Vec<(Rect, String)>) {
+    let d = p.size;
+    let y = (at.mid - d / 2.0).round();
+    let mut x = at.x.round();
+    let ink = at.ink;
+    for f in &p.faces {
+        let r = Rect::new(x, y, d, d);
+        let picture = f.avatar.as_deref().and_then(|url| {
+            let img = super::avatars::get(url)?;
+            text.picture(super::avatars::id(url), d as u32, &img)
+        });
+        match picture {
+            Some(tile) => layer.glyphs.push(GlyphInst {
+                rect: [x, y, tile.width, tile.height],
+                uv: tile.uv,
+                lit: [1.0, 1.0, 1.0, at.alpha],
+                dim: [1.0, 1.0, 1.0, at.alpha],
+                params: [1.0e6, 1.0, 0.0, 0.0],
+                clip: at.clip,
+                flags: [1.0, 0.0, 0.0, 0.0],
+            }),
+            None => {
+                layer.quads.push(Quad {
+                    rect: [x, y, d, d],
+                    shape: [d / 2.0, 0.0, 0.0, 0.0],
+                    fill: [ink.r, ink.g, ink.b, 0.18 * at.alpha],
+                    clip: at.clip,
+                    ..Default::default()
+                });
+                let top = f.initial.top_for_middle(y + d / 2.0);
+                glyphs(layer, text, &f.initial, x + (d - f.initial.width) / 2.0, top, [ink.r, ink.g, ink.b, 0.8 * at.alpha], at.clip);
+            }
+        }
+        if let Some(url) = &f.url {
+            links.push((r, url.clone()));
+        }
+        tips.push((r, f.name.clone()));
+        x += d + p.between;
+    }
+}
+
+fn initial(name: &str) -> String {
+    name.chars().find(|c| c.is_alphanumeric()).map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect())
+}
+
 fn credit_lines(text: &mut Text, credits: &Credits, header: bool, size: f32, width: f32, family: &str, center: bool) -> Vec<CreditLine> {
     let parts = crate::render::cell::layout::credit_parts(credits, header);
     let align = if center { Align::Center } else { Align::Left };
     let style = Style::new(size, 500, family).wrap(width).align(align);
     let mut out = Vec::new();
-    if let Some(w) = parts.written {
+    let mut line = |text: &mut Text, s: &str, url: Option<String>, emphasis: bool| {
         out.push(CreditLine {
-            shaped: text.shape(&w, &style),
-            links: Vec::new(),
-            emphasis: false,
-        });
+            shaped: text.shape(s, &style),
+            links: url.map(|u| vec![(0..s.len(), u)]).unwrap_or_default(),
+            emphasis,
+            people: None,
+        })
+    };
+    if let Some(w) = &parts.written {
+        line(text, w, None, false);
     }
-    if let Some((short, url)) = parts.provided {
-        let s = format!("Lyrics provided by {short}");
-        let links = url.map(|u| vec![(0..s.len(), u)]).unwrap_or_default();
-        out.push(CreditLine {
-            shaped: text.shape(&s, &style),
-            links,
-            emphasis: true,
-        });
+    if let Some((short, url)) = &parts.provided {
+        line(text, &format!("Lyrics provided by {short}"), url.clone(), true);
     }
-    if !parts.segments.is_empty() {
-        let mut s = String::new();
-        let mut links = Vec::new();
-        for (i, (seg, url)) in parts.segments.iter().enumerate() {
-            if i > 0 {
-                s.push_str(" · ");
-            }
-            let start = s.len();
-            s.push_str(seg);
-            if let Some(u) = url {
-                links.push((start..s.len(), u.clone()));
-            }
-        }
-        out.push(CreditLine {
-            shaped: text.shape(&s, &style),
-            links,
-            emphasis: true,
-        });
+    if let Some((credit, url)) = &parts.credit {
+        line(text, credit, url.clone(), true);
     }
+    let people = parts.distinct_people();
+    if people.is_empty() {
+        return out;
+    }
+    let d = (size * 1.7).round().max(8.0);
+    let face_style = Style::new(d * 0.42, 600, family);
+    let faces: Vec<Face> = people
+        .iter()
+        .map(|c| Face {
+            name: c.name.clone(),
+            url: c.url.clone(),
+            avatar: c.avatar.clone(),
+            initial: text.shape(&initial(&c.name), &face_style),
+        })
+        .collect();
+    let shaped = text.shape("Credit:", &Style::new(size, 500, family));
+    let (gap, between) = (size * 0.55, size * 0.35);
+    let total = shaped.width + gap + faces.len() as f32 * (d + between) - between;
+    let offset = if center { ((width - total) / 2.0).max(0.0) } else { 0.0 };
+    out.push(CreditLine {
+        shaped,
+        links: Vec::new(),
+        emphasis: false,
+        people: Some(People {
+            offset,
+            gap,
+            between,
+            pad: size * 0.2,
+            size: d,
+            faces,
+        }),
+    });
     out
 }

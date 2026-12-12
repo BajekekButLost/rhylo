@@ -1,4 +1,5 @@
 mod animated;
+mod avatars;
 mod check_view;
 mod dialogs;
 mod field;
@@ -66,6 +67,7 @@ pub enum UserEvent {
     Notice(String),
     Cover(animated::CoverEvent),
     Check,
+    Avatar,
 }
 
 pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -75,6 +77,7 @@ pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().context("opening a connection to the display")?;
     let proxy = event_loop.create_proxy();
     let check = proxy.clone();
+    avatars::set_waker(proxy.clone());
     spicy_sdk::on_challenge_change(move || {
         let _ = check.send_event(UserEvent::Check);
     });
@@ -940,7 +943,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 app.dirty = true;
                 self.animated.on_event(ev);
             }
-            UserEvent::Check => app.dirty = true,
+            UserEvent::Check | UserEvent::Avatar => app.dirty = true,
         }
     }
 
