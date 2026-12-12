@@ -15,6 +15,7 @@ pub const NAME: &str = "Spicy Lyrics";
 const BASE: &str = "https://api.spicylyrics.org";
 
 static SDK_ONLY: AtomicBool = AtomicBool::new(false);
+const FORCE_SDK_ENV: &str = "RHYLO_SPICY_SDK";
 
 pub struct SpicyLyrics {
     client: reqwest::Client,
@@ -49,7 +50,7 @@ impl SpicyLyrics {
 
     async fn dispatch(&self, req: Request<'_>) -> ProviderResult<serde_json::Value> {
         let secret = is_secret_key(&self.key);
-        if !secret && SDK_ONLY.load(Ordering::Relaxed) {
+        if !secret && (SDK_ONLY.load(Ordering::Relaxed) || std::env::var_os(FORCE_SDK_ENV).is_some_and(|v| v == "1")) {
             return self.via_sdk(req).await;
         }
         match self.via_v1(req).await? {
