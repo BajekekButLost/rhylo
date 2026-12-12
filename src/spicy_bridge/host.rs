@@ -1,0 +1,448 @@
+use super::ffi::{self, Api, Callback, GTK_WIN_POS_CENTER, GTK_WINDOW_TOPLEVEL, Ptr};
+use super::{Inbound, Method, Outbound, emit, server};
+use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::ffi::{CString, c_char, c_int};
+use std::io::BufRead;
+use std::path::Path;
+use std::ptr::null_mut;
+use std::sync::Mutex;
+
+const WIDTH: c_int = 420;
+const HEIGHT: c_int = 220;
+const TITLE: &std::ffi::CStr = c"Spicy Lyrics verification · Rhylo";
+
+static INBOX: Mutex<VecDeque<Option<String>>> = Mutex::new(VecDeque::new());
+
+struct State {
+    api: &'static Api,
+    view: Ptr,
+    offscreen: Ptr,
+    window: Ptr,
+    in_window: bool,
+    ready: bool,
+    pending: Vec<(u64, Method, Value)>,
+    exit: Option<i32>,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    STATE.with(|cell| cell.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+fn fatal(message: &str) -> i32 {
+    emit(&Outbound::Fatal {
+        message: message.into(),
+    });
+    1
+}
+
+pub fn run(key: String, data_dir: String) -> i32 {
+    let Some(api) = ffi::api() else {
+        return fatal("Spicy Lyrics needs WebKitGTK 4.1 (webkit2gtk-4.1)");
+    };
+    if unsafe { (api.gtk_init_check)(null_mut(), null_mut()) } == 0 {
+        return fatal("Spicy Lyrics verification needs a desktop session");
+    }
+    let base = Path::new(&data_dir);
+    let data = base.join("data");
+    let cache = base.join("cache");
+    if !base.is_absolute()
+        || std::fs::create_dir_all(&data).is_err()
+        || std::fs::create_dir_all(&cache).is_err()
+    {
+        return fatal("Couldn't create the Spicy Lyrics data folder");
+    }
+    let (Some(data), Some(cache)) = (cstring(&data), cstring(&cache)) else {
+        return fatal("The Spicy Lyrics data folder path isn't usable");
+    };
+    let Some(listener) = server::bind() else {
+        return fatal("Every Spicy Lyrics bridge port (47815-47824) is busy");
+    };
+    let Ok(addr) = listener.local_addr() else {
+        return fatal("Couldn't start the Spicy Lyrics page server");
+    };
+    server::serve(listener, server::page(&key));
+    let Ok(uri) = CString::new(format!("http://127.0.0.1:{}/", addr.port())) else {
+        return fatal("Couldn't start the Spicy Lyrics page server");
+    };
+
+    let view = unsafe { build_view(api, &data, &cache) };
+    if view.is_null() {
+        return fatal("Couldn't create the Spicy Lyrics web view");
+    }
+    let (offscreen, window) = unsafe { build_windows(api, view) };
+
+    STATE.with(|cell| {
+        *cell.borrow_mut() = Some(State {
+            api,
+            view,
+            offscreen,
+            window,
+            in_window: false,
+            ready: false,
+            pending: Vec::new(),
+            exit: None,
+        })
+    });
+
+    unsafe { (api.webkit_web_view_load_uri)(view, uri.as_ptr()) };
+    spawn_stdin(api);
+    unsafe { (api.gtk_main)() };
+    with(|s| s.exit.unwrap_or(0)).unwrap_or(0)
+}
+
+fn cstring(path: &Path) -> Option<CString> {
+    CString::new(path.to_str()?).ok()
+}
+
+unsafe fn build_view(api: &Api, data: &CString, cache: &CString) -> Ptr {
+    unsafe {
+        let manager = (api.g_object_new)(
+            (api.webkit_website_data_manager_get_type)(),
+            c"base-data-directory".as_ptr(),
+            data.as_ptr(),
+            c"base-cache-directory".as_ptr(),
+            cache.as_ptr(),
+            std::ptr::null::<c_char>(),
+        );
+        if manager.is_null() {
+            return null_mut();
+        }
+        let context = (api.webkit_web_context_new_with_website_data_manager)(manager);
+        let content = (api.webkit_user_content_manager_new)();
+        if context.is_null() || content.is_null() {
+            return null_mut();
+        }
+        ffi::signal(
+            api,
+            content,
+            c"script-message-received::rhylo",
+            std::mem::transmute::<unsafe extern "C" fn(Ptr, Ptr, Ptr), Callback>(on_message),
+        );
+        if (api.webkit_user_content_manager_register_script_message_handler)(
+            content,
+            c"rhylo".as_ptr(),
+        ) == 0
+        {
+            return null_mut();
+        }
+        let view = (api.g_object_new)(
+            (api.webkit_web_view_get_type)(),
+            c"web-context".as_ptr(),
+            context,
+            c"user-content-manager".as_ptr(),
+            content,
+            std::ptr::null::<c_char>(),
+        );
+        (api.g_object_unref)(content);
+        (api.g_object_unref)(context);
+        (api.g_object_unref)(manager);
+        if view.is_null() {
+            return null_mut();
+        }
+        if std::env::var_os("RHYLO_SPICY_DEBUG").is_some() {
+            let settings = (api.webkit_web_view_get_settings)(view);
+            if !settings.is_null() {
+                (api.webkit_settings_set_enable_write_console_messages_to_stdout)(settings, 1);
+            }
+        }
+        ffi::signal(
+            api,
+            view,
+            c"load-failed",
+            std::mem::transmute::<
+                unsafe extern "C" fn(Ptr, c_int, *const c_char, Ptr, Ptr) -> c_int,
+                Callback,
+            >(on_load_failed),
+        );
+        ffi::signal(
+            api,
+            view,
+            c"web-process-terminated",
+            std::mem::transmute::<unsafe extern "C" fn(Ptr, c_int, Ptr), Callback>(
+                on_terminated,
+            ),
+        );
+        (api.gtk_widget_set_size_request)(view, WIDTH, HEIGHT);
+        view
+    }
+}
+
+unsafe fn build_windows(api: &Api, view: Ptr) -> (Ptr, Ptr) {
+    unsafe {
+        let offscreen = (api.gtk_offscreen_window_new)();
+        (api.gtk_container_add)(offscreen, view);
+        (api.gtk_widget_show_all)(offscreen);
+        let window = (api.gtk_window_new)(GTK_WINDOW_TOPLEVEL);
+        (api.gtk_window_set_title)(window, TITLE.as_ptr());
+        (api.gtk_window_set_default_size)(window, WIDTH, HEIGHT);
+        (api.gtk_window_set_position)(window, GTK_WIN_POS_CENTER);
+        ffi::signal(
+            api,
+            window,
+            c"delete-event",
+            std::mem::transmute::<unsafe extern "C" fn(Ptr, Ptr, Ptr) -> c_int, Callback>(
+                on_delete,
+            ),
+        );
+        (offscreen, window)
+    }
+}
+
+fn spawn_stdin(api: &'static Api) {
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut lines = stdin.lock().lines();
+        loop {
+            let line = match lines.next() {
+                Some(Ok(line)) => Some(line),
+                _ => None,
+            };
+            let end = line.is_none();
+            INBOX
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_back(line);
+            unsafe { (api.g_idle_add)(drain, null_mut()) };
+            if end {
+                break;
+            }
+        }
+    });
+}
+
+unsafe extern "C" fn drain(_: Ptr) -> c_int {
+    loop {
+        let next = INBOX.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+        match next {
+            None => break,
+            Some(None) => quit(0),
+            Some(Some(line)) => handle_line(&line),
+        }
+    }
+    0
+}
+
+fn handle_line(line: &str) {
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
+    match serde_json::from_str::<Inbound>(line) {
+        Ok(Inbound::Call { id, method, arg }) => call(id, method, arg),
+        Ok(Inbound::Init { .. }) => eprintln!("spicy-bridge: ignoring a second init"),
+        Err(e) => {
+            let id = serde_json::from_str::<Value>(line)
+                .ok()
+                .and_then(|v| v.get("id").and_then(Value::as_u64));
+            match id {
+                Some(id) => emit(&Outbound::Err {
+                    id,
+                    code: "invalid_argument".into(),
+                    message: format!("Rhylo sent a call the bridge couldn't read: {e}"),
+                    status: 0,
+                    retryable: false,
+                }),
+                None => eprintln!("spicy-bridge: unreadable line: {e}"),
+            }
+        }
+    }
+}
+
+fn call(id: u64, method: Method, arg: Value) {
+    let target = with(|s| {
+        if s.exit.is_some() {
+            return None;
+        }
+        if s.ready {
+            Some((s.api, s.view, arg))
+        } else {
+            s.pending.push((id, method, arg));
+            None
+        }
+    })
+    .flatten();
+    if let Some((api, view, arg)) = target {
+        evaluate(api, view, id, method, &arg);
+    }
+}
+
+fn evaluate(api: &Api, view: Ptr, id: u64, method: Method, arg: &Value) {
+    let method = serde_json::to_string(&method).unwrap_or_default();
+    let arg = serde_json::to_string(arg).unwrap_or_else(|_| "null".into());
+    let Ok(script) = CString::new(format!("rhyloCall({id},{method},{arg});undefined")) else {
+        emit(&Outbound::Err {
+            id,
+            code: "invalid_argument".into(),
+            message: "The call argument isn't usable".into(),
+            status: 0,
+            retryable: false,
+        });
+        return;
+    };
+    unsafe {
+        (api.webkit_web_view_evaluate_javascript)(
+            view,
+            script.as_ptr(),
+            -1,
+            std::ptr::null(),
+            std::ptr::null(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        );
+    }
+}
+
+fn quit(code: i32) {
+    let api = with(|s| {
+        if s.exit.is_none() {
+            s.exit = Some(code);
+        }
+        s.api
+    });
+    if let Some(api) = api {
+        unsafe { (api.gtk_main_quit)() };
+    }
+}
+
+fn finished() -> bool {
+    with(|s| s.exit.is_some()).unwrap_or(true)
+}
+
+unsafe extern "C" fn on_message(_: Ptr, result: Ptr, _: Ptr) {
+    let Some(api) = with(|s| s.api) else { return };
+    if result.is_null() || finished() {
+        return;
+    }
+    let text = unsafe {
+        let value = (api.webkit_javascript_result_get_js_value)(result);
+        if value.is_null() {
+            return;
+        }
+        ffi::take_string(api, (api.jsc_value_to_string)(value))
+    };
+    let Some(message) = text.and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        return;
+    };
+    page_message(&message);
+}
+
+fn page_message(message: &Value) {
+    let id = message.get("id").and_then(Value::as_u64);
+    match (message.get("t").and_then(Value::as_str), id) {
+        (Some("ready"), _) => ready(),
+        (Some("challenge"), _) => {
+            let active = message.get("active").and_then(Value::as_bool).unwrap_or(false);
+            challenge(active, false);
+        }
+        (Some("ok"), Some(id)) => emit(&Outbound::Ok {
+            id,
+            body: message.get("body").cloned().unwrap_or(Value::Null),
+        }),
+        (Some("err"), Some(id)) => {
+            let text = |name: &str| message.get(name).and_then(Value::as_str);
+            emit(&Outbound::Err {
+                id,
+                code: text("code")
+                    .filter(|c| !c.is_empty())
+                    .unwrap_or("internal_error")
+                    .into(),
+                message: text("message").unwrap_or_default().into(),
+                status: message
+                    .get("status")
+                    .and_then(Value::as_u64)
+                    .and_then(|s| u16::try_from(s).ok())
+                    .unwrap_or(0),
+                retryable: message
+                    .get("retryable")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            });
+        }
+        (Some("fatal"), _) => {
+            let text = message
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("The Spicy Lyrics page failed");
+            fatal(text);
+            quit(1);
+        }
+        _ => eprintln!("spicy-bridge: unexpected page message"),
+    }
+}
+
+fn ready() {
+    let Some((api, view, pending)) = with(|s| {
+        if s.ready {
+            return None;
+        }
+        s.ready = true;
+        Some((s.api, s.view, std::mem::take(&mut s.pending)))
+    })
+    .flatten() else {
+        return;
+    };
+    emit(&Outbound::Ready);
+    for (id, method, arg) in pending {
+        evaluate(api, view, id, method, &arg);
+    }
+}
+
+fn challenge(active: bool, dismissed: bool) {
+    let Some((api, view, offscreen, window, in_window)) =
+        with(|s| (s.api, s.view, s.offscreen, s.window, s.in_window))
+    else {
+        return;
+    };
+    unsafe {
+        if active {
+            if !in_window {
+                reparent(api, view, offscreen, window);
+                (api.gtk_widget_show_all)(window);
+            }
+            (api.gtk_window_present)(window);
+        } else if in_window {
+            (api.gtk_widget_hide)(window);
+            reparent(api, view, window, offscreen);
+        }
+    }
+    with(|s| s.in_window = active);
+    emit(&Outbound::Challenge { active, dismissed });
+}
+
+unsafe fn reparent(api: &Api, view: Ptr, from: Ptr, to: Ptr) {
+    unsafe {
+        (api.g_object_ref)(view);
+        (api.gtk_container_remove)(from, view);
+        (api.gtk_container_add)(to, view);
+        (api.g_object_unref)(view);
+    }
+}
+
+unsafe extern "C" fn on_delete(_: Ptr, _: Ptr, _: Ptr) -> c_int {
+    if with(|s| s.in_window).unwrap_or(false) {
+        challenge(false, true);
+    }
+    1
+}
+
+unsafe extern "C" fn on_load_failed(_: Ptr, _: c_int, _: *const c_char, _: Ptr, _: Ptr) -> c_int {
+    if !with(|s| s.ready).unwrap_or(true) && !finished() {
+        fatal("Couldn't open the Spicy Lyrics page");
+        quit(1);
+    }
+    0
+}
+
+unsafe extern "C" fn on_terminated(_: Ptr, _: c_int, _: Ptr) {
+    if !finished() {
+        fatal("The Spicy Lyrics page stopped unexpectedly");
+        quit(1);
+    }
+}

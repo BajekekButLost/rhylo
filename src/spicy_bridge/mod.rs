@@ -1,4 +1,12 @@
+mod ffi;
+mod host;
+mod server;
+
 use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::io::{BufRead, Write};
+use std::os::fd::FromRawFd;
+use std::sync::Mutex;
 
 pub const PORTS: std::ops::RangeInclusive<u16> = 47815..=47824;
 
@@ -53,11 +61,56 @@ pub enum Outbound {
     },
 }
 
+static OUT: Mutex<Option<File>> = Mutex::new(None);
+
+fn claim_stdout() {
+    let fd = unsafe { libc::fcntl(1, libc::F_DUPFD_CLOEXEC, 3) };
+    if fd < 0 {
+        return;
+    }
+    if unsafe { libc::dup2(2, 1) } < 0 {
+        unsafe { libc::close(fd) };
+        return;
+    }
+    *OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(unsafe { File::from_raw_fd(fd) });
+}
+
+fn emit(message: &Outbound) {
+    let Ok(line) = serde_json::to_string(message) else {
+        return;
+    };
+    let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
+    match out.as_mut() {
+        Some(file) => {
+            let _ = writeln!(file, "{line}");
+            let _ = file.flush();
+        }
+        None => {
+            let mut stdout = std::io::stdout().lock();
+            let _ = writeln!(stdout, "{line}");
+            let _ = stdout.flush();
+        }
+    }
+}
+
 pub fn run() -> i32 {
-    let line = serde_json::to_string(&Outbound::Fatal {
-        message: "the Spicy Lyrics bridge isn't built yet".into(),
-    })
-    .unwrap_or_default();
-    println!("{line}");
-    1
+    claim_stdout();
+    let mut first = String::new();
+    loop {
+        first.clear();
+        match std::io::stdin().lock().read_line(&mut first) {
+            Ok(0) | Err(_) => return 0,
+            Ok(_) if first.trim().is_empty() => continue,
+            Ok(_) => break,
+        }
+    }
+    match serde_json::from_str::<Inbound>(first.trim()) {
+        Ok(Inbound::Init { key, data_dir }) => host::run(key, data_dir),
+        _ => {
+            emit(&Outbound::Fatal {
+                message: "The Spicy Lyrics bridge expected an init line first".into(),
+            });
+            2
+        }
+    }
 }
