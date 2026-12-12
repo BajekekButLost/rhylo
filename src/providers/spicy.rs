@@ -395,6 +395,8 @@ struct Attribution {
 struct Person {
     username: String,
     url: Option<String>,
+    #[serde(default)]
+    avatar: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -517,6 +519,7 @@ fn convert(body: Body) -> ProviderResult<Lyrics> {
                 role: "Synced by".into(),
                 name: m.username,
                 url: m.url,
+                avatar: m.avatar.filter(|a| !a.trim().is_empty()),
             });
         }
         if let Some(u) = attr.uploader {
@@ -524,6 +527,7 @@ fn convert(body: Body) -> ProviderResult<Lyrics> {
                 role: "Uploaded by".into(),
                 name: u.username,
                 url: u.url,
+                avatar: u.avatar.filter(|a| !a.trim().is_empty()),
             });
         }
     }

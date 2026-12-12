@@ -759,6 +759,7 @@ pub fn parse(doc: &str, credits: Credits) -> Option<Lyrics> {
         credits.contributors.push(Contributor {
             role: "Synced by".into(),
             url: Some(format!("https://github.com/{login}")),
+            avatar: None,
             name: login,
         });
     }

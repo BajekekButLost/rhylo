@@ -617,11 +617,13 @@ mod tests {
                     role: "Synced by".into(),
                     name: "ana".into(),
                     url: Some("https://x/ana".into()),
+                    avatar: None,
                 },
                 crate::lyrics::Contributor {
                     role: "Uploaded by".into(),
                     name: "bo".into(),
                     url: Some("https://x/bo".into()),
+                    avatar: None,
                 },
             ],
             ..Default::default()
@@ -691,6 +693,7 @@ mod tests {
                 role: "submitted by".into(),
                 name: "boidu".into(),
                 url: Some("https://unison.betterlyrics.org/curator/k1".into()),
+                avatar: None,
             }],
             ..Default::default()
         };
