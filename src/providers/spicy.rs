@@ -2,16 +2,19 @@ use futures::future::{BoxFuture, join_all};
 use serde::Deserialize;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::{Candidate, LyricsProvider, ProviderError, ProviderResult, RateGate, TrackQuery, gate_for, retry_after};
+use super::{Candidate, LyricsProvider, ProviderError, ProviderResult, RateGate, TrackQuery, gate_for, retry_after, spicy_sdk};
 use crate::config::MatchTier;
 use crate::lyrics::{Contributor, Credits, LyricLine, Lyrics, Syllable, SyncKind, VocalGroup};
 
 pub const ID: &str = "spicy-lyrics";
 pub const NAME: &str = "Spicy Lyrics";
 const BASE: &str = "https://api.spicylyrics.org";
+
+static SDK_ONLY: AtomicBool = AtomicBool::new(false);
 
 pub struct SpicyLyrics {
     client: reqwest::Client,
@@ -38,61 +41,74 @@ impl SpicyLyrics {
         self.checked.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    async fn get_json(&self, url: &str, query: &[(&str, String)]) -> ProviderResult<serde_json::Value> {
+    async fn request(&self, req: Request<'_>) -> ProviderResult<serde_json::Value> {
         self.gate.acquire().await?;
-        let result = self.send(&self.key, url, query).await;
+        let result = self.dispatch(req).await;
         self.gate.observe(result).await
     }
 
-    async fn send(&self, key: &str, url: &str, query: &[(&str, String)]) -> ProviderResult<serde_json::Value> {
+    async fn dispatch(&self, req: Request<'_>) -> ProviderResult<serde_json::Value> {
+        let secret = is_secret_key(&self.key);
+        if !secret && SDK_ONLY.load(Ordering::Relaxed) {
+            return self.via_sdk(req).await;
+        }
+        match self.via_v1(req).await? {
+            V1::Body(body) => Ok(body),
+            V1::SdkOnly(_) if !secret => {
+                SDK_ONLY.store(true, Ordering::Relaxed);
+                self.via_sdk(req).await
+            }
+            V1::SdkOnly(message) => Err(ProviderError::NotConfigured(message)),
+        }
+    }
+
+    async fn via_sdk(&self, req: Request<'_>) -> ProviderResult<serde_json::Value> {
+        let bridge = spicy_sdk::for_key(&self.key)?;
+        match req {
+            Request::Lyrics(id) => bridge.get_lyrics(id).await,
+            Request::Search(q) => bridge.search(search_arg(q)).await,
+        }
+    }
+
+    async fn via_v1(&self, req: Request<'_>) -> ProviderResult<V1> {
+        let (url, query) = match req {
+            Request::Lyrics(id) => (format!("{BASE}/v1/lyrics/{}", urlencode_path(id)), Vec::new()),
+            Request::Search(q) => (format!("{BASE}/v1/tracks/search"), search_query(q)),
+        };
         let resp = self
             .client
-            .get(url)
-            .bearer_auth(key)
-            .query(query)
+            .get(&url)
+            .bearer_auth(&self.key)
+            .query(&query)
             .send()
             .await?;
         let status = resp.status().as_u16();
         if status == 200 {
-            return resp.json::<serde_json::Value>().await.map_err(Into::into);
+            let mut json = resp.json::<serde_json::Value>().await?;
+            return match json.get_mut("Body").map(serde_json::Value::take) {
+                Some(body) => Ok(V1::Body(body)),
+                None => Err(ProviderError::Parse("missing Body".into())),
+            };
         }
         let retry = retry_after(&resp);
         let body: serde_json::Value = resp.json().await.unwrap_or_default();
-        let code = body["Body"]["error"].as_str().unwrap_or("").to_string();
-        let message = body["Body"]["message"].as_str().unwrap_or("").to_string();
-        Err(match status {
-            404 => ProviderError::NotFound,
-            429 => ProviderError::RateLimited(retry),
-            503 => ProviderError::Unavailable(if message.is_empty() { code } else { message }, retry),
-            401 | 403 => ProviderError::NotConfigured(if message.is_empty() { code } else { message }),
-            _ => ProviderError::Http(status, if message.is_empty() { code } else { message }),
-        })
+        v1_error(
+            status,
+            body["Body"]["error"].as_str().unwrap_or(""),
+            body["Body"]["message"].as_str().unwrap_or(""),
+            retry,
+        )
     }
 
     async fn lyrics_by_id(&self, id: &str) -> ProviderResult<Lyrics> {
-        let url = format!("{BASE}/v1/lyrics/{}", urlencode_path(id));
-        let json = self.get_json(&url, &[]).await?;
-        let body = json
-            .get("Body")
-            .ok_or_else(|| ProviderError::Parse("missing Body".into()))?;
-        let parsed: Body =
-            serde_json::from_value(body.clone()).map_err(|e| ProviderError::Parse(e.to_string()))?;
+        let body = self.request(Request::Lyrics(id)).await?;
+        let parsed: Body = serde_json::from_value(body).map_err(|e| ProviderError::Parse(e.to_string()))?;
         convert(parsed)
     }
 
     async fn search_results(&self, q: &TrackQuery) -> ProviderResult<Vec<SearchResult>> {
-        let mut query: Vec<(&str, String)> = vec![("title", q.title.clone()), ("limit", "10".into())];
-        if !q.artists.is_empty() {
-            query.push(("artist", q.artist_line()));
-        }
-        if let Some(album) = q.album.as_ref().filter(|a| !a.is_empty()) {
-            query.push(("album", album.clone()));
-        }
-        if let Some(d) = q.duration {
-            query.push(("duration", format!("{d:.3}")));
-        }
-        let json = self.get_json(&format!("{BASE}/v1/tracks/search"), &query).await?;
-        let results = json["Body"]["results"].clone();
+        let mut body = self.request(Request::Search(q)).await?;
+        let results = body["results"].take();
         serde_json::from_value(results).map_err(|e| ProviderError::Parse(e.to_string()))
     }
 
@@ -134,6 +150,69 @@ impl SpicyLyrics {
             note,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum Request<'a> {
+    Lyrics(&'a str),
+    Search(&'a TrackQuery),
+}
+
+#[derive(Debug)]
+enum V1 {
+    Body(serde_json::Value),
+    SdkOnly(String),
+}
+
+fn is_secret_key(key: &str) -> bool {
+    key.starts_with("sl_sk_")
+}
+
+fn v1_error(status: u16, code: &str, message: &str, retry: Option<u64>) -> ProviderResult<V1> {
+    let text = if message.is_empty() { code.to_string() } else { message.to_string() };
+    Err(match (status, code) {
+        (403, "sdk_only") => return Ok(V1::SdkOnly(text)),
+        (_, "approved_only") => ProviderError::NotConfigured(if message.is_empty() {
+            "Spicy Lyrics only accepts approved apps' keys now".into()
+        } else {
+            text
+        }),
+        (404, _) => ProviderError::NotFound,
+        (429, _) => ProviderError::RateLimited(retry),
+        (503, _) => ProviderError::Unavailable(text, retry),
+        (401 | 403, _) => ProviderError::NotConfigured(text),
+        _ => ProviderError::Http(status, text),
+    })
+}
+
+fn search_query(q: &TrackQuery) -> Vec<(&'static str, String)> {
+    let mut query: Vec<(&str, String)> = vec![("title", q.title.clone()), ("limit", "10".into())];
+    if !q.artists.is_empty() {
+        query.push(("artist", q.artist_line()));
+    }
+    if let Some(album) = q.album.as_ref().filter(|a| !a.is_empty()) {
+        query.push(("album", album.clone()));
+    }
+    if let Some(d) = q.duration {
+        query.push(("duration", format!("{d:.3}")));
+    }
+    query
+}
+
+fn search_arg(q: &TrackQuery) -> serde_json::Value {
+    let mut arg = serde_json::Map::new();
+    arg.insert("title".into(), q.title.clone().into());
+    if !q.artists.is_empty() {
+        arg.insert("artist".into(), q.artist_line().into());
+    }
+    if let Some(album) = q.album.as_ref().filter(|a| !a.is_empty()) {
+        arg.insert("album".into(), album.clone().into());
+    }
+    if let Some(d) = q.duration.filter(|d| d.is_finite()) {
+        arg.insert("duration".into(), ((d * 1000.0).round() / 1000.0).into());
+    }
+    arg.insert("limit".into(), 10.into());
+    serde_json::Value::Object(arg)
 }
 
 fn urlencode_path(s: &str) -> String {
@@ -561,6 +640,43 @@ mod tests {
         let l = p.fetch(&c).await.unwrap();
         assert_eq!(l.lines[0].lead.text(), "a");
         assert!(p.checked().is_empty());
+    }
+
+    #[test]
+    fn classifies_v1_refusals() {
+        assert!(matches!(v1_error(403, "sdk_only", "", None), Ok(V1::SdkOnly(m)) if m == "sdk_only"));
+        assert!(matches!(v1_error(403, "approved_only", "", None), Err(ProviderError::NotConfigured(m)) if m.contains("approved")));
+        assert!(matches!(v1_error(403, "key_revoked", "revoked", None), Err(ProviderError::NotConfigured(m)) if m == "revoked"));
+        assert!(matches!(v1_error(401, "sdk_only", "", None), Err(ProviderError::NotConfigured(_))));
+        assert!(matches!(v1_error(404, "lyrics_not_found", "", None), Err(ProviderError::NotFound)));
+        assert!(matches!(v1_error(429, "rate_limited", "", Some(4)), Err(ProviderError::RateLimited(Some(4)))));
+        assert!(matches!(v1_error(503, "server_busy", "", Some(2)), Err(ProviderError::Unavailable(m, Some(2))) if m == "server_busy"));
+        assert!(matches!(v1_error(500, "x", "boom", None), Err(ProviderError::Http(500, m)) if m == "boom"));
+    }
+
+    #[test]
+    fn routes_keys_by_kind() {
+        assert!(is_secret_key("sl_sk_abc"));
+        assert!(!is_secret_key("sl_pk_abc"));
+        assert!(!is_secret_key(crate::config::SPICY_PUBLIC_KEY));
+    }
+
+    #[test]
+    fn builds_search_arguments_like_v1() {
+        let q = TrackQuery {
+            title: "Call Back".into(),
+            artists: vec!["Don Toliver".into(), "Someone".into()],
+            album: Some(String::new()),
+            duration: Some(123.84049),
+            ..Default::default()
+        };
+        let arg = search_arg(&q);
+        assert_eq!(arg, serde_json::json!({"title": "Call Back", "artist": "Don Toliver, Someone", "duration": 123.84, "limit": 10}));
+        let query = search_query(&q);
+        assert!(query.contains(&("duration", "123.840".into())));
+        assert!(!query.iter().any(|(k, _)| *k == "album"));
+        let bare = search_arg(&TrackQuery { title: "x".into(), album: Some("A".into()), ..Default::default() });
+        assert_eq!(bare, serde_json::json!({"title": "x", "album": "A", "limit": 10}));
     }
 
     #[test]
