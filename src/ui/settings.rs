@@ -36,6 +36,7 @@ pub enum SettingsAction {
     ResetDefaults,
     Onboarding,
     Update,
+    ClearSpicyCheck,
 }
 
 pub const UPDATES_SECTION: &str = "Updates";
@@ -287,6 +288,11 @@ pub fn provider_page(id: &str) -> Vec<Item> {
                     get: |c| c.providers.spicy_lyrics.keep_check_hours,
                     set: |c, v| c.providers.spicy_lyrics.keep_check_hours = v,
                 },
+            ),
+            item(
+                "Clear check",
+                "Forget Spicy Lyrics' passed check: stops its helper and deletes the helper's saved data and cookies. The next Spicy Lyrics request asks for a new check.",
+                Kind::Action(SettingsAction::ClearSpicyCheck),
             ),
             item(
                 "Lookups",

@@ -111,6 +111,22 @@ pub fn set_enabled(enabled: bool) {
     }
 }
 
+fn webview_dir() -> PathBuf {
+    crate::config::data_dir().join("spicy-webview")
+}
+
+pub async fn clear_check() -> std::io::Result<()> {
+    let old = lock(&BRIDGE).take();
+    if let Some(old) = old {
+        old.stop_now().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    match tokio::fs::remove_dir_all(webview_dir()).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 pub fn for_key(key: &str) -> ProviderResult<Arc<Bridge>> {
     if !ENABLED.load(Ordering::SeqCst) {
         return Err(ProviderError::NotConfigured("Spicy Lyrics is turned off".into()));
@@ -127,7 +143,7 @@ pub fn for_key(key: &str) -> ProviderResult<Arc<Bridge>> {
     }
     command.extend([exe.into_os_string(), "spicy-bridge".into()]);
     let bridge = Arc::new(
-        Bridge::new(command, key.to_string(), crate::config::data_dir().join("spicy-webview"), Timeouts::default()).embedded(embedded()),
+        Bridge::new(command, key.to_string(), webview_dir(), Timeouts::default()).embedded(embedded()),
     );
     if let Some(old) = slot.replace(bridge.clone()) {
         old.shutdown();
@@ -336,6 +352,15 @@ impl Bridge {
             conn.close(self.timeouts.exit_grace);
         }
         lock(&self.shared.frame).take();
+    }
+
+    async fn stop_now(&self) {
+        let conn = lock(&self.slot).take();
+        lock(&self.shared.frame).take();
+        if let Some(conn) = conn {
+            conn.fail_all(CLOSED);
+            conn.reap(Duration::ZERO).await;
+        }
     }
 
     pub fn frame(&self) -> Option<Arc<ChallengeFrame>> {

@@ -150,6 +150,7 @@ pub enum AppMsg {
     Fetched { generation: u64, candidate: Candidate, result: Result<Lyrics, String> },
     RateLimited(RateLimit),
     CacheCleared(Result<(), String>),
+    SpicyCheckCleared(Result<(), String>),
     CoversCleared(Result<(), String>),
     CoversUsage(u64),
     Fonts(Box<Fonts>),
@@ -774,6 +775,10 @@ impl App {
             AppMsg::CacheCleared(r) => match r {
                 Ok(()) => self.notify("Cache cleared"),
                 Err(e) => self.notify(format!("Could not clear the cache: {e}")),
+            },
+            AppMsg::SpicyCheckCleared(r) => match r {
+                Ok(()) => self.notify("Spicy Lyrics check cleared"),
+                Err(e) => self.notify(format!("Could not clear the Spicy Lyrics check: {e}")),
             },
             AppMsg::CoversUsage(bytes) => self.covers_usage = Some(bytes),
             AppMsg::CoversCleared(r) => {
@@ -1421,6 +1426,13 @@ impl App {
                 self.notify("Settings and API keys reset to defaults");
             }
             SettingsAction::Update => self.update_action(),
+            SettingsAction::ClearSpicyCheck => {
+                let tx = self.msg_tx.clone();
+                tokio::spawn(async move {
+                    let r = crate::providers::spicy_sdk::clear_check().await.map_err(|e| e.to_string());
+                    let _ = tx.send(AppMsg::SpicyCheckCleared(r));
+                });
+            }
         }
     }
 
