@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 pub const SPICY_KEY_ENV: &str = "SPICY_LYRICS_SECRET_KEY";
-pub const SPICY_PUBLIC_KEY: &str = "sl_pk_iF27rDC-HY7M9PLACMz25TWbHKEn1qG8bUNBD8Pw_hE";
+pub const SPICY_PUBLIC_KEY: &str = "sl_pk_4O-kSt6IdtyWAAmTxk1cg1kC0xYj2JPWqZNsmNrhUxA";
 pub const SPICY_CHECKED_RESULTS: std::ops::RangeInclusive<u32> = 1..=20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
