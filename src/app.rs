@@ -347,6 +347,10 @@ impl App {
         let checks = crate::providers::spicy_sdk::challenge_events();
         if checks != self.spicy_checks {
             self.spicy_checks = checks;
+            if crate::providers::spicy_sdk::embedded() {
+                self.dirty = true;
+                return;
+            }
             self.notify(SPICY_CHECK);
         }
         if crate::providers::spicy_sdk::challenge_active()

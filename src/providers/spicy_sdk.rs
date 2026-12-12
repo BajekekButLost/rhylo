@@ -12,12 +12,26 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{ProviderError, ProviderResult};
+pub use crate::spicy_bridge::PointerKind;
 use crate::spicy_bridge::{Inbound, Method, Outbound};
+
+type Waker = Box<dyn Fn() + Send + Sync>;
 
 static BRIDGE: Mutex<Option<Arc<Bridge>>> = Mutex::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(true);
+static EMBEDDED: AtomicBool = AtomicBool::new(false);
 static CHALLENGE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static CHALLENGE_EVENTS: AtomicU64 = AtomicU64::new(0);
+static FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
+static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+
+#[derive(Debug)]
+pub struct ChallengeFrame {
+    pub seq: u64,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
 
 const STOPPED: &str = "the Spicy Lyrics helper stopped";
 const CLOSED: &str = "the Spicy Lyrics helper was closed";
@@ -34,6 +48,59 @@ pub fn challenge_active() -> bool {
 
 pub fn challenge_events() -> u64 {
     CHALLENGE_EVENTS.load(Ordering::Relaxed)
+}
+
+pub fn set_embedded(on: bool) {
+    EMBEDDED.store(on, Ordering::Relaxed);
+}
+
+pub fn embedded() -> bool {
+    EMBEDDED.load(Ordering::Relaxed)
+}
+
+pub fn on_challenge_change(wake: impl Fn() + Send + Sync + 'static) {
+    *lock(&WAKER) = Some(Box::new(wake));
+}
+
+fn wake() {
+    if let Some(w) = lock(&WAKER).as_ref() {
+        w();
+    }
+}
+
+fn current() -> Option<Arc<Bridge>> {
+    lock(&BRIDGE).clone()
+}
+
+pub fn challenge_frame() -> Option<Arc<ChallengeFrame>> {
+    current()?.frame()
+}
+
+pub fn pointer(kind: PointerKind, x: f64, y: f64) {
+    if let Some(b) = current() {
+        b.pointer(kind, x, y);
+    }
+}
+
+pub fn dismiss() {
+    if let Some(b) = current() {
+        b.dismiss();
+    }
+}
+
+fn decode_frame(png: &str) -> Option<ChallengeFrame> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(png.trim()).ok()?;
+    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.into_rgba8();
+    if img.width() == 0 || img.height() == 0 {
+        return None;
+    }
+    Some(ChallengeFrame {
+        seq: FRAME_SEQ.fetch_add(1, Ordering::Relaxed) + 1,
+        width: img.width(),
+        height: img.height(),
+        rgba: img.into_raw(),
+    })
 }
 
 pub fn set_enabled(enabled: bool) {
@@ -58,12 +125,9 @@ pub fn for_key(key: &str) -> ProviderResult<Arc<Bridge>> {
         command.extend([run.into_os_string(), "--user".into(), "--scope".into(), "--quiet".into(), "--collect".into(), "--".into()]);
     }
     command.extend([exe.into_os_string(), "spicy-bridge".into()]);
-    let bridge = Arc::new(Bridge::new(
-        command,
-        key.to_string(),
-        crate::config::data_dir().join("spicy-webview"),
-        Timeouts::default(),
-    ));
+    let bridge = Arc::new(
+        Bridge::new(command, key.to_string(), crate::config::data_dir().join("spicy-webview"), Timeouts::default()).embedded(embedded()),
+    );
     if let Some(old) = slot.replace(bridge.clone()) {
         old.shutdown();
     }
@@ -108,6 +172,7 @@ pub struct Bridge {
     key: String,
     data_dir: PathBuf,
     timeouts: Timeouts,
+    embed: bool,
     slot: Mutex<Option<Arc<Conn>>>,
     next_id: AtomicU64,
     shared: Arc<Shared>,
@@ -116,6 +181,8 @@ pub struct Bridge {
 struct Shared {
     failure: Mutex<Option<(String, Instant)>>,
     challenge: watch::Sender<bool>,
+    frame: Mutex<Option<Arc<ChallengeFrame>>>,
+    dismissed: AtomicBool,
 }
 
 impl Shared {
@@ -132,7 +199,24 @@ impl Shared {
             CHALLENGE_EVENTS.fetch_add(1, Ordering::Relaxed);
         }
         if active != was {
+            self.dismissed.store(false, Ordering::Relaxed);
             CHALLENGE_ACTIVE.store(active, Ordering::Relaxed);
+        }
+        if !active {
+            lock(&self.frame).take();
+        }
+        if active != was {
+            wake();
+        }
+    }
+
+    fn set_frame(&self, png: &str) {
+        if self.dismissed.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(frame) = decode_frame(png) {
+            *lock(&self.frame) = Some(Arc::new(frame));
+            wake();
         }
     }
 }
@@ -221,19 +305,50 @@ impl Bridge {
             key,
             data_dir,
             timeouts,
+            embed: false,
             slot: Mutex::new(None),
             next_id: AtomicU64::new(1),
             shared: Arc::new(Shared {
                 failure: Mutex::new(None),
                 challenge,
+                frame: Mutex::new(None),
+                dismissed: AtomicBool::new(false),
             }),
         }
+    }
+
+    pub fn embedded(mut self, on: bool) -> Self {
+        self.embed = on;
+        self
     }
 
     pub fn shutdown(&self) {
         if let Some(conn) = lock(&self.slot).take() {
             conn.close(self.timeouts.exit_grace);
         }
+        lock(&self.shared.frame).take();
+    }
+
+    pub fn frame(&self) -> Option<Arc<ChallengeFrame>> {
+        lock(&self.shared.frame).clone()
+    }
+
+    pub fn pointer(&self, kind: PointerKind, x: f64, y: f64) -> bool {
+        self.send_live(&Inbound::Pointer { kind, x, y })
+    }
+
+    pub fn dismiss(&self) -> bool {
+        self.shared.dismissed.store(true, Ordering::Relaxed);
+        let had = lock(&self.shared.frame).take().is_some();
+        if had {
+            wake();
+        }
+        self.send_live(&Inbound::Dismiss)
+    }
+
+    fn send_live(&self, message: &Inbound) -> bool {
+        let Some(conn) = lock(&self.slot).as_ref().filter(|c| c.alive()).cloned() else { return false };
+        serde_json::to_string(message).is_ok_and(|line| conn.send(line))
     }
 
     pub async fn get_lyrics(&self, id: &str) -> ProviderResult<Value> {
@@ -332,7 +447,7 @@ impl Bridge {
         let init = serde_json::to_string(&Inbound::Init {
             key: self.key.clone(),
             data_dir: self.data_dir.to_string_lossy().into_owned(),
-            embed: false,
+            embed: self.embed,
         })
         .map_err(|e| ProviderError::Parse(e.to_string()))?;
         let (tx, rx) = mpsc::unbounded_channel();
@@ -374,7 +489,8 @@ async fn read_loop(conn: Arc<Conn>, shared: Arc<Shared>, stdout: ChildStdout, gr
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(msg) = serde_json::from_str::<Outbound>(&line) else { continue };
         match msg {
-            Outbound::Ready | Outbound::Frame { .. } => {}
+            Outbound::Ready => {}
+            Outbound::Frame { png, .. } => shared.set_frame(&png),
             Outbound::Challenge { active, .. } => shared.set_challenge(active),
             Outbound::Ok { id, body } => conn.finish(id, Ok(body)),
             Outbound::Err { id, code, message, status, .. } => conn.finish(id, Err(map_error(&code, &message, status))),
@@ -499,8 +615,106 @@ mod tests {
         assert_eq!(body["init"]["t"], "init");
         assert_eq!(body["init"]["key"], "sl_pk_test");
         assert_eq!(body["init"]["dataDir"], "/nonexistent/spicy-webview");
+        assert_eq!(body["init"]["embed"], false);
         assert_eq!(body["call"]["method"], "getLyrics");
         assert_eq!(body["call"]["arg"], "4PTG3Z6ehGkBFwjybzWkR8");
+    }
+
+    #[tokio::test]
+    async fn embedded_bridge_asks_for_frames() {
+        let b = fake(r#"read init; read call; printf '{"t":"ok","id":1,"body":{"init":%s}}\n' "$init"; cat >/dev/null"#, quick()).embedded(true);
+        let body = b.get_lyrics("a").await.unwrap();
+        assert_eq!(body["init"]["embed"], true);
+    }
+
+    fn png_frame(w: u32, h: u32) -> String {
+        use base64::Engine;
+        let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([x as u8 * 10, y as u8 * 20, 200, 255]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        base64::engine::general_purpose::STANDARD.encode(out.into_inner())
+    }
+
+    async fn first_frame(b: &Bridge) -> Arc<ChallengeFrame> {
+        for _ in 0..200 {
+            if let Some(f) = b.frame() {
+                return f;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("no frame arrived");
+    }
+
+    #[test]
+    fn decodes_frames_and_rejects_garbage() {
+        let f = decode_frame(&png_frame(4, 2)).unwrap();
+        assert_eq!((f.width, f.height), (4, 2));
+        assert_eq!(f.rgba.len(), 4 * 2 * 4);
+        assert_eq!(&f.rgba[4 * 4 + 4..4 * 4 + 8], &[10, 20, 200, 255]);
+        let g = decode_frame(&png_frame(4, 2)).unwrap();
+        assert!(g.seq > f.seq);
+        assert!(decode_frame("not base64!").is_none());
+        assert!(decode_frame("aGVsbG8=").is_none());
+    }
+
+    #[tokio::test]
+    async fn frames_are_kept_while_the_check_runs_and_pointer_lines_are_written() {
+        let script = format!(
+            r#"read init; read call; printf '{{"t":"challenge","active":true}}\n{{"t":"frame","width":3,"height":2,"png":"{}"}}\n'; read p; printf '{{"t":"challenge","active":false}}\n{{"t":"ok","id":1,"body":{{"pointer":%s}}}}\n' "$p"; cat >/dev/null"#,
+            png_frame(3, 2)
+        );
+        let b = Arc::new(fake(&script, quick()).embedded(true));
+        assert!(!b.pointer(PointerKind::Move, 1.0, 1.0));
+        let call = tokio::spawn({
+            let b = b.clone();
+            async move { b.get_lyrics("a").await }
+        });
+        let frame = first_frame(&b).await;
+        assert_eq!((frame.width, frame.height), (3, 2));
+        assert!(b.pointer(PointerKind::Down, 12.5, 30.0));
+        let body = call.await.unwrap().unwrap();
+        assert_eq!(body["pointer"]["t"], "pointer");
+        assert_eq!(body["pointer"]["kind"], "down");
+        assert_eq!(body["pointer"]["x"], 12.5);
+        assert_eq!(body["pointer"]["y"], 30.0);
+        assert!(b.frame().is_none());
+    }
+
+    #[tokio::test]
+    async fn dismiss_hides_the_frame_and_tells_the_helper() {
+        let script = format!(
+            r#"read init; read call; printf '{{"t":"challenge","active":true}}\n{{"t":"frame","width":3,"height":2,"png":"{0}"}}\n'; read d; printf '{{"t":"frame","width":3,"height":2,"png":"{0}"}}\n{{"t":"challenge","active":false,"dismissed":true}}\n{{"t":"ok","id":1,"body":{{"dismiss":%s}}}}\n' "$d"; cat >/dev/null"#,
+            png_frame(3, 2)
+        );
+        let b = Arc::new(fake(&script, quick()).embedded(true));
+        assert!(!b.dismiss());
+        let call = tokio::spawn({
+            let b = b.clone();
+            async move { b.get_lyrics("a").await }
+        });
+        first_frame(&b).await;
+        assert!(b.dismiss());
+        assert!(b.frame().is_none());
+        let body = call.await.unwrap().unwrap();
+        assert_eq!(body["dismiss"]["t"], "dismiss");
+        assert!(b.frame().is_none());
+    }
+
+    #[tokio::test]
+    async fn helper_exit_clears_the_frame() {
+        let script = format!(
+            r#"read init; read call; printf '{{"t":"challenge","active":true}}\n{{"t":"frame","width":3,"height":2,"png":"{}"}}\n'; read x; exit 3"#,
+            png_frame(3, 2)
+        );
+        let b = Arc::new(fake(&script, quick()).embedded(true));
+        let call = tokio::spawn({
+            let b = b.clone();
+            async move { b.get_lyrics("a").await }
+        });
+        first_frame(&b).await;
+        assert!(b.pointer(PointerKind::Leave, 0.0, 0.0));
+        assert!(matches!(call.await.unwrap(), Err(ProviderError::Unavailable(m, None)) if m == CRASHED));
+        assert!(b.frame().is_none());
     }
 
     #[tokio::test]
