@@ -12,6 +12,7 @@ use crate::covers::store::{Found, Store};
 use crate::covers::{self, lookup_key};
 
 pub const GRACE: Duration = Duration::from_millis(500);
+const PAUSE_DELAY: Duration = Duration::from_millis(800);
 
 pub enum CoverEvent {
     Found { key: String, result: Result<Option<Found>, String> },
@@ -59,6 +60,7 @@ pub struct Animated {
     cleared: u64,
     warned: bool,
     gated: bool,
+    stopped_since: Option<Instant>,
     pub notice: Option<String>,
 }
 
@@ -89,6 +91,7 @@ impl Animated {
             cleared: 0,
             warned: false,
             gated: false,
+            stopped_since: None,
             notice: None,
         }
     }
@@ -144,7 +147,17 @@ impl Animated {
         self.next = None;
     }
 
-    pub fn update(&mut self, app: &App, tall: bool, paused: bool, now: Instant) {
+    fn halted(&mut self, app: &App, occluded: bool, now: Instant) -> bool {
+        if app.clock.is_playing() || app.cfg.desktop.animated_covers.play_when_paused {
+            self.stopped_since = None;
+        } else if self.stopped_since.is_none() {
+            self.stopped_since = Some(now);
+        }
+        occluded || self.stopped_since.is_some_and(|t| now.saturating_duration_since(t) >= PAUSE_DELAY)
+    }
+
+    pub fn update(&mut self, app: &App, tall: bool, occluded: bool, now: Instant) {
+        let paused = self.halted(app, occluded, now);
         if app.covers_cleared != self.cleared {
             self.cleared = app.covers_cleared;
             self.reset();

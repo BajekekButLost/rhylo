@@ -1123,8 +1123,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         self.sync_title();
         let app = &mut self.core.as_mut().expect("core").app;
-        let paused = !app.clock.is_playing() || self.occluded;
-        self.animated.update(app, self.ui.wants_tall, paused, now);
+        self.animated.update(app, self.ui.wants_tall, self.occluded, now);
         if let Some(text) = self.animated.notice.take() {
             app.notify(text);
         }

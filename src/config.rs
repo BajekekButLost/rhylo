@@ -155,6 +155,7 @@ pub const COVER_LOOKUP_DAYS: [u32; 4] = [1, 7, 30, 0];
 pub struct AnimatedCoversConfig {
     pub enabled: bool,
     pub immersive_only: bool,
+    pub play_when_paused: bool,
     pub square_quality: u32,
     pub tall_quality: u32,
     pub cache: CoverCache,
@@ -167,6 +168,7 @@ impl Default for AnimatedCoversConfig {
         Self {
             enabled: true,
             immersive_only: false,
+            play_when_paused: false,
             square_quality: 1080,
             tall_quality: 1440,
             cache: CoverCache::Disk,
