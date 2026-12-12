@@ -266,7 +266,9 @@ fn blend_fade(fade: &mut Fade, image: &mut Option<Image>, input: &Input) -> bool
 fn draw_credits(layer: &mut Layer, text: &mut Text, lines: &[CreditLine], x: f32, top: f32, area: Rect, ink: Rgb, alpha: f32, scale: f32, out: &mut Output) {
     let clip = [area.x, area.y, area.right(), area.bottom()];
     let links = &mut out.links;
-    let mut cy = top;
+    let whole = top.floor();
+    let mark = layer.mark();
+    let mut cy = whole;
     for c in lines {
         let height = c.people.as_ref().map_or(c.shaped.height, |p| p.size.max(c.shaped.line_height) + p.pad * 2.0);
         if cy > area.bottom() || cy + height < area.y {
@@ -312,6 +314,7 @@ fn draw_credits(layer: &mut Layer, text: &mut Text, lines: &[CreditLine], x: f32
         }
         cy += c.shaped.height;
     }
+    layer.slide(mark, (0.0, top - whole));
 }
 
 fn glyphs(layer: &mut Layer, text: &mut Text, shaped: &Shaped, x: f32, y: f32, color: Color, clip: [f32; 4]) {
