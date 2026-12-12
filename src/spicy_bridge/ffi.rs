@@ -34,9 +34,13 @@ pub struct Api {
     pub g_signal_connect_data:
         unsafe extern "C" fn(Ptr, *const c_char, Callback, Ptr, Ptr, c_int) -> c_ulong,
     pub g_idle_add: unsafe extern "C" fn(SourceFunc, Ptr) -> c_uint,
+    pub g_timeout_add: unsafe extern "C" fn(c_uint, SourceFunc, Ptr) -> c_uint,
     pub g_free: unsafe extern "C" fn(Ptr),
     pub webkit_website_data_manager_get_type: unsafe extern "C" fn() -> GType,
     pub webkit_web_context_new_with_website_data_manager: unsafe extern "C" fn(Ptr) -> Ptr,
+    pub webkit_website_data_manager_get_cookie_manager: unsafe extern "C" fn(Ptr) -> Ptr,
+    pub webkit_cookie_manager_set_persistent_storage: unsafe extern "C" fn(Ptr, *const c_char, c_int),
+    pub webkit_cookie_manager_set_accept_policy: unsafe extern "C" fn(Ptr, c_int),
     pub webkit_user_content_manager_new: unsafe extern "C" fn() -> Ptr,
     pub webkit_user_content_manager_register_script_message_handler:
         unsafe extern "C" fn(Ptr, *const c_char) -> c_int,
@@ -131,8 +135,12 @@ fn load() -> Option<Api> {
         g_object_unref: bind!(l, g_object_unref),
         g_signal_connect_data: bind!(l, g_signal_connect_data),
         g_idle_add: bind!(l, g_idle_add),
+        g_timeout_add: bind!(l, g_timeout_add),
         g_free: bind!(l, g_free),
         webkit_website_data_manager_get_type: bind!(l, webkit_website_data_manager_get_type),
+        webkit_website_data_manager_get_cookie_manager: bind!(l, webkit_website_data_manager_get_cookie_manager),
+        webkit_cookie_manager_set_persistent_storage: bind!(l, webkit_cookie_manager_set_persistent_storage),
+        webkit_cookie_manager_set_accept_policy: bind!(l, webkit_cookie_manager_set_accept_policy),
         webkit_web_context_new_with_website_data_manager: bind!(
             l,
             webkit_web_context_new_with_website_data_manager

@@ -15,6 +15,9 @@ use std::sync::Mutex;
 const WIDTH: c_int = 420;
 const HEIGHT: c_int = 220;
 const GDK_WINDOW_TYPE_HINT_DIALOG: c_int = 1;
+const FLUSH_MS: std::ffi::c_uint = 1500;
+const WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE: c_int = 1;
+const WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS: c_int = 0;
 const TITLE: &std::ffi::CStr = c"Spicy Lyrics verification · Rhylo";
 
 static INBOX: Mutex<VecDeque<Option<String>>> = Mutex::new(VecDeque::new());
@@ -61,7 +64,8 @@ pub fn run(key: String, data_dir: String) -> i32 {
     {
         return fatal("Couldn't create the Spicy Lyrics data folder");
     }
-    let (Some(data), Some(cache)) = (cstring(&data), cstring(&cache)) else {
+    let cookies = data.join("cookies.sqlite");
+    let (Some(data), Some(cache), Some(cookies)) = (cstring(&data), cstring(&cache), cstring(&cookies)) else {
         return fatal("The Spicy Lyrics data folder path isn't usable");
     };
     let Some(listener) = server::bind() else {
@@ -75,7 +79,7 @@ pub fn run(key: String, data_dir: String) -> i32 {
         return fatal("Couldn't start the Spicy Lyrics page server");
     };
 
-    let view = unsafe { build_view(api, &data, &cache) };
+    let view = unsafe { build_view(api, &data, &cache, &cookies) };
     if view.is_null() {
         return fatal("Couldn't create the Spicy Lyrics web view");
     }
@@ -104,7 +108,7 @@ fn cstring(path: &Path) -> Option<CString> {
     CString::new(path.to_str()?).ok()
 }
 
-unsafe fn build_view(api: &Api, data: &CString, cache: &CString) -> Ptr {
+unsafe fn build_view(api: &Api, data: &CString, cache: &CString, cookies: &CString) -> Ptr {
     unsafe {
         let manager = (api.g_object_new)(
             (api.webkit_website_data_manager_get_type)(),
@@ -116,6 +120,11 @@ unsafe fn build_view(api: &Api, data: &CString, cache: &CString) -> Ptr {
         );
         if manager.is_null() {
             return null_mut();
+        }
+        let jar = (api.webkit_website_data_manager_get_cookie_manager)(manager);
+        if !jar.is_null() {
+            (api.webkit_cookie_manager_set_persistent_storage)(jar, cookies.as_ptr(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+            (api.webkit_cookie_manager_set_accept_policy)(jar, WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
         }
         let context = (api.webkit_web_context_new_with_website_data_manager)(manager);
         let content = (api.webkit_user_content_manager_new)();
@@ -232,7 +241,7 @@ unsafe extern "C" fn drain(_: Ptr) -> c_int {
         let next = INBOX.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
         match next {
             None => break,
-            Some(None) => quit(0),
+            Some(None) => wind_down(),
             Some(Some(line)) => handle_line(&line),
         }
     }
@@ -308,6 +317,27 @@ fn evaluate(api: &Api, view: Ptr, id: u64, method: Method, arg: &Value) {
             null_mut(),
         );
     }
+}
+
+fn wind_down() {
+    let target = with(|s| {
+        if s.exit.is_some() {
+            return None;
+        }
+        s.exit = Some(0);
+        Some((s.api, s.view))
+    })
+    .flatten();
+    let Some((api, view)) = target else { return };
+    unsafe {
+        (api.webkit_web_view_load_uri)(view, c"about:blank".as_ptr());
+        (api.g_timeout_add)(FLUSH_MS, finish, null_mut());
+    }
+}
+
+unsafe extern "C" fn finish(_: Ptr) -> c_int {
+    quit(0);
+    0
 }
 
 fn quit(code: i32) {
