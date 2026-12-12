@@ -29,6 +29,7 @@ use crate::update::{self, Release, Status as UpdateStatus};
 
 const FETCH_DEBOUNCE: Duration = Duration::from_millis(350);
 const TOAST_FOR: Duration = Duration::from_secs(3);
+const SPICY_CHECK: &str = "Spicy Lyrics needs a quick check: click the box in its verification window";
 const SYNC_CACHE_FOR: Duration = Duration::from_secs(300);
 
 type SyncCache = (String, Instant, Vec<(String, Vec<Candidate>)>);
@@ -195,6 +196,7 @@ pub struct App {
     settings_left: Option<(SettingsState, Instant)>,
     pub guide: Option<Onboarding>,
     pub toast: Option<(String, Instant)>,
+    spicy_checks: u64,
     pub clipboard_out: Option<String>,
     pub quit: bool,
     start: Instant,
@@ -280,6 +282,7 @@ impl App {
             settings_left: None,
             guide: None,
             toast: None,
+            spicy_checks: crate::providers::spicy_sdk::challenge_events(),
             clipboard_out: None,
             quit: false,
             start: now,
@@ -338,6 +341,20 @@ impl App {
     pub fn notify(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now()));
         self.dirty = true;
+    }
+
+    fn spicy_check_tick(&mut self, now: Instant) {
+        let checks = crate::providers::spicy_sdk::challenge_events();
+        if checks != self.spicy_checks {
+            self.spicy_checks = checks;
+            self.notify(SPICY_CHECK);
+        }
+        if crate::providers::spicy_sdk::challenge_active()
+            && let Some((msg, at)) = &mut self.toast
+            && msg == SPICY_CHECK
+        {
+            *at = now;
+        }
     }
 
     fn notify_rate_limits(&mut self, limits: &[RateLimit]) {
@@ -457,6 +474,7 @@ impl App {
             self.fetch_due = None;
             self.start_fetch();
         }
+        self.spicy_check_tick(now);
         if let Some((_, at)) = &self.toast
             && at.elapsed() > TOAST_FOR
         {
