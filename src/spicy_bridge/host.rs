@@ -2,18 +2,27 @@ use super::ffi::{
     self, Api, Callback, GTK_WIN_POS_CENTER, GTK_WINDOW_TOPLEVEL, Ptr,
     WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
 };
-use super::{Inbound, Method, Outbound, emit, server};
+use super::{Inbound, Method, Outbound, PointerKind, emit, server};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use image::ImageEncoder;
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{CString, c_char, c_int};
+use std::hash::{Hash, Hasher};
 use std::io::BufRead;
 use std::path::Path;
 use std::ptr::null_mut;
 use std::sync::Mutex;
+use std::time::Instant;
 
 const WIDTH: c_int = 420;
 const HEIGHT: c_int = 220;
+const EMBED_WIDTH: c_int = 320;
+const EMBED_HEIGHT: c_int = 86;
+const FRAME_MS: std::ffi::c_uint = 50;
 const GDK_WINDOW_TYPE_HINT_DIALOG: c_int = 1;
 const FLUSH_MS: std::ffi::c_uint = 1500;
 const WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE: c_int = 1;
@@ -33,7 +42,13 @@ struct State {
     view: Ptr,
     offscreen: Ptr,
     window: Ptr,
-    in_window: bool,
+    embed: bool,
+    challenged: bool,
+    frame_gen: usize,
+    last_frame: Option<u64>,
+    inside: bool,
+    pressed: bool,
+    clock: Instant,
     ready: bool,
     announced: bool,
     pending: Vec<(u64, Method, Value)>,
@@ -57,7 +72,7 @@ fn fatal(message: &str) -> i32 {
     1
 }
 
-pub fn run(key: String, data_dir: String, _embed: bool) -> i32 {
+pub fn run(key: String, data_dir: String, embed: bool) -> i32 {
     let Some(api) = ffi::api() else {
         return fatal("Spicy Lyrics needs WebKitGTK 4.1 (webkit2gtk-4.1)");
     };
@@ -84,7 +99,8 @@ pub fn run(key: String, data_dir: String, _embed: bool) -> i32 {
         return fatal("Couldn't start the Spicy Lyrics page server");
     };
     server::serve(listener, server::page(&key));
-    let Ok(uri) = CString::new(format!("http://127.0.0.1:{}/", addr.port())) else {
+    let query = if embed { "?embed=1" } else { "" };
+    let Ok(uri) = CString::new(format!("http://127.0.0.1:{}/{query}", addr.port())) else {
         return fatal("Couldn't start the Spicy Lyrics page server");
     };
 
@@ -102,7 +118,13 @@ pub fn run(key: String, data_dir: String, _embed: bool) -> i32 {
             view: null_mut(),
             offscreen,
             window,
-            in_window: false,
+            embed,
+            challenged: false,
+            frame_gen: 0,
+            last_frame: None,
+            inside: false,
+            pressed: false,
+            clock: Instant::now(),
             ready: false,
             announced: false,
             pending: Vec::new(),
@@ -167,10 +189,13 @@ unsafe fn build_context(api: &Api, data: &CString, cache: &CString, cookies: &CS
 }
 
 fn open_view() -> bool {
-    let Some((api, context, content, offscreen)) = with(|s| (s.api, s.context, s.content, s.offscreen)) else {
+    let Some((api, context, content, offscreen, embed)) =
+        with(|s| (s.api, s.context, s.content, s.offscreen, s.embed))
+    else {
         return false;
     };
-    let view = unsafe { new_view(api, context, content) };
+    let size = if embed { (EMBED_WIDTH, EMBED_HEIGHT) } else { (WIDTH, HEIGHT) };
+    let view = unsafe { new_view(api, context, content, size) };
     if view.is_null() {
         return false;
     }
@@ -189,7 +214,7 @@ fn open_view() -> bool {
     true
 }
 
-unsafe fn new_view(api: &Api, context: Ptr, content: Ptr) -> Ptr {
+unsafe fn new_view(api: &Api, context: Ptr, content: Ptr, (width, height): (c_int, c_int)) -> Ptr {
     unsafe {
         let view = (api.g_object_new)(
             (api.webkit_web_view_get_type)(),
@@ -229,7 +254,7 @@ unsafe fn new_view(api: &Api, context: Ptr, content: Ptr) -> Ptr {
                 on_terminated,
             ),
         );
-        (api.gtk_widget_set_size_request)(view, WIDTH, HEIGHT);
+        (api.gtk_widget_set_size_request)(view, width, height);
         view
     }
 }
@@ -299,7 +324,12 @@ fn handle_line(line: &str) {
     match serde_json::from_str::<Inbound>(line) {
         Ok(Inbound::Call { id, method, arg }) => call(id, method, arg),
         Ok(Inbound::Init { .. }) => eprintln!("spicy-bridge: ignoring a second init"),
-        Ok(Inbound::Pointer { .. } | Inbound::Dismiss) => {}
+        Ok(Inbound::Pointer { kind, x, y }) => pointer(kind, x, y),
+        Ok(Inbound::Dismiss) => {
+            if with(|s| s.challenged).unwrap_or(false) {
+                challenge(false, true);
+            }
+        }
         Err(e) => {
             let id = serde_json::from_str::<Value>(line)
                 .ok()
@@ -363,7 +393,7 @@ fn schedule_park(api: &Api, stamp: usize) {
 unsafe extern "C" fn park(data: Ptr) -> c_int {
     let stamp = data as usize;
     let target = with(|s| {
-        if s.park_gen != stamp || s.inflight > 0 || s.in_window || s.view.is_null() || s.exit.is_some() {
+        if s.park_gen != stamp || s.inflight > 0 || s.challenged || s.view.is_null() || s.exit.is_some() {
             return None;
         }
         let view = std::mem::replace(&mut s.view, null_mut());
@@ -544,35 +574,310 @@ fn ready() {
 }
 
 fn challenge(active: bool, dismissed: bool) {
-    let Some((api, view, offscreen, window, in_window)) =
-        with(|s| (s.api, s.view, s.offscreen, s.window, s.in_window))
+    let Some((api, view, offscreen, window, was, embed)) =
+        with(|s| (s.api, s.view, s.offscreen, s.window, s.challenged, s.embed))
     else {
         return;
     };
     if view.is_null() {
         return;
     }
-    unsafe {
-        if active {
-            if !in_window {
-                reparent(api, view, offscreen, window);
-                (api.gtk_widget_show_all)(window);
+    if !embed {
+        unsafe {
+            if active {
+                if !was {
+                    reparent(api, view, offscreen, window);
+                    (api.gtk_widget_show_all)(window);
+                }
+                (api.gtk_window_present)(window);
+            } else if was {
+                (api.gtk_widget_hide)(window);
+                reparent(api, view, window, offscreen);
             }
-            (api.gtk_window_present)(window);
-        } else if in_window {
-            (api.gtk_widget_hide)(window);
-            reparent(api, view, window, offscreen);
         }
     }
-    let idle = with(|s| {
-        s.in_window = active;
+    let (idle, stream) = with(|s| {
+        s.challenged = active;
         s.park_gen += 1;
-        (!active && s.inflight == 0).then_some(s.park_gen)
+        let stream = (embed && active && !was).then(|| {
+            s.frame_gen += 1;
+            s.last_frame = None;
+            s.frame_gen
+        });
+        if !active {
+            s.frame_gen += 1;
+            s.last_frame = None;
+            s.inside = false;
+            s.pressed = false;
+        }
+        ((!active && s.inflight == 0).then_some(s.park_gen), stream)
     })
-    .flatten();
+    .unwrap_or((None, None));
     emit(&Outbound::Challenge { active, dismissed });
+    if let Some(stamp) = stream {
+        unsafe {
+            focus(api, view, offscreen);
+            (api.g_timeout_add)(FRAME_MS, frame_tick, stamp as Ptr);
+        }
+    }
     if let Some(stamp) = idle {
         schedule_park(api, stamp);
+    }
+}
+
+unsafe fn focus(api: &Api, view: Ptr, offscreen: Ptr) {
+    unsafe {
+        (api.gtk_widget_grab_focus)(view);
+        let window = (api.gtk_widget_get_window)(offscreen);
+        if window.is_null() {
+            return;
+        }
+        let event = (api.gdk_event_new)(ffi::GDK_FOCUS_CHANGE);
+        if event.is_null() {
+            return;
+        }
+        (api.g_object_ref)(window);
+        let e = &mut *event.cast::<ffi::EventFocus>();
+        e.window = window;
+        e.send_event = 0;
+        e.focus_in = 1;
+        let keyboard = seat_device(api, api.gdk_seat_get_keyboard);
+        if !keyboard.is_null() {
+            (api.gdk_event_set_device)(event, keyboard);
+            (api.gdk_event_set_source_device)(event, keyboard);
+        }
+        (api.gtk_main_do_event)(event);
+        (api.gdk_event_free)(event);
+    }
+}
+
+unsafe extern "C" fn frame_tick(data: Ptr) -> c_int {
+    let stamp = data as usize;
+    let Some((api, offscreen, last)) = with(|s| {
+        (s.frame_gen == stamp && s.challenged && !s.view.is_null() && s.exit.is_none())
+            .then_some((s.api, s.offscreen, s.last_frame))
+    })
+    .flatten() else {
+        return 0;
+    };
+    let Some((width, height, pixels, alpha)) = (unsafe { capture(api, offscreen) }) else {
+        return 1;
+    };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (width, height, alpha).hash(&mut hasher);
+    pixels.hash(&mut hasher);
+    let hash = hasher.finish();
+    if last == Some(hash) {
+        return 1;
+    }
+    let color = if alpha {
+        image::ExtendedColorType::Rgba8
+    } else {
+        image::ExtendedColorType::Rgb8
+    };
+    let mut png = Vec::new();
+    let encoder = PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive);
+    if encoder.write_image(&pixels, width, height, color).is_err() {
+        return 1;
+    }
+    with(|s| s.last_frame = Some(hash));
+    emit(&Outbound::Frame {
+        width,
+        height,
+        png: STANDARD.encode(&png),
+    });
+    1
+}
+
+unsafe fn capture(api: &Api, offscreen: Ptr) -> Option<(u32, u32, Vec<u8>, bool)> {
+    unsafe {
+        let pixbuf = (api.gtk_offscreen_window_get_pixbuf)(offscreen);
+        if pixbuf.is_null() {
+            return None;
+        }
+        let width = (api.gdk_pixbuf_get_width)(pixbuf);
+        let height = (api.gdk_pixbuf_get_height)(pixbuf);
+        let stride = (api.gdk_pixbuf_get_rowstride)(pixbuf);
+        let channels = (api.gdk_pixbuf_get_n_channels)(pixbuf);
+        let alpha = (api.gdk_pixbuf_get_has_alpha)(pixbuf) != 0;
+        let base = (api.gdk_pixbuf_get_pixels)(pixbuf);
+        let expected = if alpha { 4 } else { 3 };
+        let result = (width > 0 && height > 0 && channels == expected && !base.is_null())
+            .then(|| {
+                let (width, height, stride, channels) =
+                    (width as usize, height as usize, stride as usize, channels as usize);
+                let row = width * channels;
+                (stride >= row).then(|| {
+                    let source = std::slice::from_raw_parts(base, stride * (height - 1) + row);
+                    let mut pixels = Vec::with_capacity(row * height);
+                    for y in 0..height {
+                        pixels.extend_from_slice(&source[y * stride..y * stride + row]);
+                    }
+                    (width as u32, height as u32, pixels, alpha)
+                })
+            })
+            .flatten();
+        (api.g_object_unref)(pixbuf);
+        result
+    }
+}
+
+fn pointer(kind: PointerKind, x: f64, y: f64) {
+    if !x.is_finite() || !y.is_finite() {
+        return;
+    }
+    let Some((api, view, inside, pressed, time)) = with(|s| {
+        if !s.embed || !s.challenged || s.view.is_null() || s.exit.is_some() {
+            return None;
+        }
+        let time = u32::try_from(s.clock.elapsed().as_millis()).unwrap_or(u32::MAX).saturating_add(1);
+        Some((s.api, s.view, s.inside, s.pressed, time))
+    })
+    .flatten() else {
+        return;
+    };
+    let window = unsafe { (api.gtk_widget_get_window)(view) };
+    if window.is_null() {
+        return;
+    }
+    let held = if pressed { ffi::GDK_BUTTON1_MASK } else { 0 };
+    let target = Target { api, window, x, y, time };
+    let (inside, pressed) = unsafe {
+        match kind {
+            PointerKind::Move | PointerKind::Down => {
+                if !inside {
+                    target.crossing(ffi::GDK_ENTER_NOTIFY, held);
+                }
+                if kind == PointerKind::Move {
+                    target.motion(held);
+                    (true, pressed)
+                } else {
+                    if !pressed {
+                        target.button(ffi::GDK_BUTTON_PRESS, 0);
+                    }
+                    (true, true)
+                }
+            }
+            PointerKind::Up => {
+                if pressed {
+                    target.button(ffi::GDK_BUTTON_RELEASE, held);
+                }
+                (inside, false)
+            }
+            PointerKind::Leave => {
+                if inside {
+                    target.crossing(ffi::GDK_LEAVE_NOTIFY, held);
+                }
+                (false, pressed)
+            }
+        }
+    };
+    with(|s| {
+        if s.view == view {
+            s.inside = inside;
+            s.pressed = pressed;
+        }
+    });
+}
+
+struct Target {
+    api: &'static Api,
+    window: Ptr,
+    x: f64,
+    y: f64,
+    time: u32,
+}
+
+impl Target {
+    unsafe fn event(&self, kind: c_int, fill: impl FnOnce(Ptr, Ptr)) {
+        unsafe {
+            let api = self.api;
+            let event = (api.gdk_event_new)(kind);
+            if event.is_null() {
+                return;
+            }
+            (api.g_object_ref)(self.window);
+            let device = seat_device(api, api.gdk_seat_get_pointer);
+            fill(event, device);
+            if !device.is_null() {
+                (api.gdk_event_set_device)(event, device);
+                (api.gdk_event_set_source_device)(event, device);
+            }
+            (api.gtk_main_do_event)(event);
+            (api.gdk_event_free)(event);
+        }
+    }
+
+    unsafe fn motion(&self, state: std::ffi::c_uint) {
+        unsafe {
+            self.event(ffi::GDK_MOTION_NOTIFY, |event, device| {
+                let e = &mut *event.cast::<ffi::EventMotion>();
+                e.window = self.window;
+                e.send_event = 0;
+                e.time = self.time;
+                e.x = self.x;
+                e.y = self.y;
+                e.axes = null_mut();
+                e.state = state;
+                e.is_hint = 0;
+                e.device = device;
+                e.x_root = self.x;
+                e.y_root = self.y;
+            });
+        }
+    }
+
+    unsafe fn button(&self, kind: c_int, state: std::ffi::c_uint) {
+        unsafe {
+            self.event(kind, |event, device| {
+                let e = &mut *event.cast::<ffi::EventButton>();
+                e.window = self.window;
+                e.send_event = 0;
+                e.time = self.time;
+                e.x = self.x;
+                e.y = self.y;
+                e.axes = null_mut();
+                e.state = state;
+                e.button = 1;
+                e.device = device;
+                e.x_root = self.x;
+                e.y_root = self.y;
+            });
+        }
+    }
+
+    unsafe fn crossing(&self, kind: c_int, state: std::ffi::c_uint) {
+        unsafe {
+            self.event(kind, |event, _| {
+                let e = &mut *event.cast::<ffi::EventCrossing>();
+                e.window = self.window;
+                e.send_event = 0;
+                e.subwindow = null_mut();
+                e.time = self.time;
+                e.x = self.x;
+                e.y = self.y;
+                e.x_root = self.x;
+                e.y_root = self.y;
+                e.mode = ffi::GDK_CROSSING_NORMAL;
+                e.detail = ffi::GDK_NOTIFY_NONLINEAR;
+                e.focus = 0;
+                e.state = state;
+            });
+        }
+    }
+}
+
+unsafe fn seat_device(api: &Api, get: unsafe extern "C" fn(Ptr) -> Ptr) -> Ptr {
+    unsafe {
+        let display = (api.gdk_display_get_default)();
+        if display.is_null() {
+            return null_mut();
+        }
+        let seat = (api.gdk_display_get_default_seat)(display);
+        if seat.is_null() {
+            return null_mut();
+        }
+        get(seat)
     }
 }
 
@@ -586,7 +891,7 @@ unsafe fn reparent(api: &Api, view: Ptr, from: Ptr, to: Ptr) {
 }
 
 unsafe extern "C" fn on_delete(_: Ptr, _: Ptr, _: Ptr) -> c_int {
-    if with(|s| s.in_window).unwrap_or(false) {
+    if with(|s| s.challenged && !s.embed).unwrap_or(false) {
         challenge(false, true);
     }
     1
