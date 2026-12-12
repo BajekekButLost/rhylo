@@ -8,6 +8,7 @@ pub type SourceFunc = unsafe extern "C" fn(Ptr) -> c_int;
 
 pub const GTK_WINDOW_TOPLEVEL: c_int = 0;
 pub const GTK_WIN_POS_CENTER: c_int = 1;
+pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER: c_int = 2;
 
 pub struct Api {
     pub gtk_init_check: unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char) -> c_int,
@@ -41,6 +42,7 @@ pub struct Api {
     pub webkit_web_view_get_settings: unsafe extern "C" fn(Ptr) -> Ptr,
     pub webkit_settings_set_enable_write_console_messages_to_stdout:
         unsafe extern "C" fn(Ptr, c_int),
+    pub webkit_settings_set_hardware_acceleration_policy: unsafe extern "C" fn(Ptr, c_int),
     pub webkit_web_view_evaluate_javascript: unsafe extern "C" fn(
         Ptr,
         *const c_char,
@@ -140,6 +142,10 @@ fn load() -> Option<Api> {
         webkit_settings_set_enable_write_console_messages_to_stdout: bind!(
             l,
             webkit_settings_set_enable_write_console_messages_to_stdout
+        ),
+        webkit_settings_set_hardware_acceleration_policy: bind!(
+            l,
+            webkit_settings_set_hardware_acceleration_policy
         ),
         webkit_web_view_evaluate_javascript: bind!(l, webkit_web_view_evaluate_javascript),
         webkit_javascript_result_get_js_value: bind!(l, webkit_javascript_result_get_js_value),

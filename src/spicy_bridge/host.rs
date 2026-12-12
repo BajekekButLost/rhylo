@@ -1,4 +1,7 @@
-use super::ffi::{self, Api, Callback, GTK_WIN_POS_CENTER, GTK_WINDOW_TOPLEVEL, Ptr};
+use super::ffi::{
+    self, Api, Callback, GTK_WIN_POS_CENTER, GTK_WINDOW_TOPLEVEL, Ptr,
+    WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
+};
 use super::{Inbound, Method, Outbound, emit, server};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -145,9 +148,13 @@ unsafe fn build_view(api: &Api, data: &CString, cache: &CString) -> Ptr {
         if view.is_null() {
             return null_mut();
         }
-        if std::env::var_os("RHYLO_SPICY_DEBUG").is_some() {
-            let settings = (api.webkit_web_view_get_settings)(view);
-            if !settings.is_null() {
+        let settings = (api.webkit_web_view_get_settings)(view);
+        if !settings.is_null() {
+            (api.webkit_settings_set_hardware_acceleration_policy)(
+                settings,
+                WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
+            );
+            if std::env::var_os("RHYLO_SPICY_DEBUG").is_some_and(|v| !v.is_empty()) {
                 (api.webkit_settings_set_enable_write_console_messages_to_stdout)(settings, 1);
             }
         }
