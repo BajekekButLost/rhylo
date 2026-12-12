@@ -44,6 +44,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - [Command line](#command-line)
 - [Key bindings](#key-bindings)
 - [How lyrics are picked](#how-lyrics-are-picked)
+- [How animated covers are found](#how-animated-covers-are-found)
 - [Lyrics providers](#lyrics-providers)
 - [Local library](#local-library)
 - [Appearance](#appearance)
@@ -218,6 +219,20 @@ When a song starts, every enabled provider is asked at the same time. The result
 Rhylo stops waiting as soon as the winner is certain, so a slow provider doesn't hold up the lyrics.
 
 Not happy with the pick? Press `s` to see every result from every provider and choose another. Your choice is remembered for that song. The results are kept for 5 minutes, so opening the picker again is instant; "Search again" (`r`) asks every provider anew. Press `R` to fetch everything again without the cache.
+
+## How animated covers are found
+
+The window (not `rhylo tui`) looks for an animated cover whenever the album changes. It goes through these steps and stops at the first one that finds a cover:
+
+1. **Saved lookups**: an album found before plays without asking Apple Music again. An album known to have no animated cover is skipped until "Remember missing covers for" runs out.
+2. **Album search**: Rhylo searches Apple Music for the artist and the album, leaving out edition notes such as "(Deluxe Edition)" or "- EP". An album counts when its name matches and its album artist is one of the song's artists. Another edition of the same album counts too, so a deluxe edition can borrow the standard edition's cover, but a live album never stands in for a studio one. Exact names win over other editions.
+3. **Compilations**: soundtracks and other albums credited to "Various Artists" don't list the song's artist, so Rhylo looks for the playing song itself (same title and artist) on an album of that name. It then takes an animated edition of that album credited to the same album artist. A compilation that doesn't contain the song never matches.
+4. **Singles and EPs**: a single usually has no animated cover of its own. When the album is a single (named after the song, marked "Single" or "EP", or listed as a single on Apple Music), Rhylo finds the album the song also appears on and uses its animated cover, or that of another edition of it. Full albums never borrow a cover this way, so a hits compilation can't take over a song's original album.
+5. **The stream**: the album gives a square and a tall video. Rhylo picks the one the layout needs, in the quality from Settings → Animated covers (the closest one at or below it, H.264 when there is one), and plays it with `ffmpeg`. With "Save to disk" it keeps a copy, so loops and later plays come from disk.
+
+Titles are compared without notes such as "(feat. …)" or "- Remastered". The search uses Apple Music's US catalog.
+
+Songs from the same album share a lookup, and a song that leads to the cover already playing keeps it running instead of starting over. When the cover is ready within half a second of the song change it shows right away; otherwise the still cover shows first and fades into the animated one. In the side by side layout the immersive cover uses the tall video and the stacked layout the square one; the other one waits paused in the background, so switching layouts crossfades between them during the layout animation.
 
 ## Lyrics providers
 
@@ -429,7 +444,7 @@ Press `p` to pick from the players that are running right now.
 | --- | --- |
 | `~/.config/rhylo/config.json` | Settings, including your Spicy Lyrics API key if you set one |
 | `~/.local/state/rhylo/state.json` | Per-track offsets, chosen syncs and the welcome tour status |
-| `~/.cache/rhylo/` | Cached lyrics and lookups |
+| `~/.cache/rhylo/` | Cached lyrics and lookups. `covers/` holds the saved animated covers and their lookups |
 | `~/.local/share/rhylo/library/` | Your saved syncs: an `index.json` plus a copy of each file in its original format |
 | `$XDG_RUNTIME_DIR/rhylo.sock` | The socket the running app answers `rhylo` commands on |
 
