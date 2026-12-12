@@ -20,6 +20,7 @@ type Waker = Box<dyn Fn() + Send + Sync>;
 static BRIDGE: Mutex<Option<Arc<Bridge>>> = Mutex::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static EMBEDDED: AtomicBool = AtomicBool::new(false);
+static KEEP_SECS: AtomicU64 = AtomicU64::new(6 * 60 * 60);
 static CHALLENGE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static CHALLENGE_EVENTS: AtomicU64 = AtomicU64::new(0);
 static FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -149,9 +150,17 @@ pub struct Timeouts {
     pub call: Duration,
     pub challenge: Duration,
     pub after_challenge: Duration,
-    pub idle: Duration,
+    pub idle: Option<Duration>,
     pub fail_fast: Duration,
     pub exit_grace: Duration,
+}
+
+pub fn set_keep(keep: Duration) {
+    KEEP_SECS.store(keep.as_secs().max(1), Ordering::Relaxed);
+}
+
+fn keep() -> Duration {
+    Duration::from_secs(KEEP_SECS.load(Ordering::Relaxed))
 }
 
 impl Default for Timeouts {
@@ -160,7 +169,7 @@ impl Default for Timeouts {
             call: Duration::from_secs(75),
             challenge: Duration::from_secs(300),
             after_challenge: Duration::from_secs(20),
-            idle: Duration::from_secs(6 * 60 * 60),
+            idle: None,
             fail_fast: Duration::from_secs(30),
             exit_grace: Duration::from_secs(5),
         }
@@ -509,9 +518,10 @@ async fn read_loop(conn: Arc<Conn>, shared: Arc<Shared>, stdout: ChildStdout, gr
     conn.reap(grace).await;
 }
 
-async fn idle_loop(conn: Arc<Conn>, idle: Duration, grace: Duration) {
-    let tick = (idle / 4).clamp(Duration::from_millis(10), Duration::from_secs(30));
+async fn idle_loop(conn: Arc<Conn>, fixed: Option<Duration>, grace: Duration) {
     loop {
+        let idle = fixed.unwrap_or_else(keep);
+        let tick = (idle / 4).clamp(Duration::from_millis(10), Duration::from_secs(30));
         tokio::time::sleep(tick).await;
         let expired = {
             let st = lock(&conn.state);
@@ -591,7 +601,7 @@ mod tests {
             call: Duration::from_secs(5),
             challenge: Duration::from_secs(10),
             after_challenge: Duration::from_secs(5),
-            idle: Duration::from_secs(60),
+            idle: Some(Duration::from_secs(60)),
             fail_fast: Duration::from_secs(30),
             exit_grace: Duration::from_millis(200),
         }
@@ -788,7 +798,7 @@ mod tests {
     #[tokio::test]
     async fn idle_shutdown_respawns_on_next_call() {
         let mut t = quick();
-        t.idle = Duration::from_millis(150);
+        t.idle = Some(Duration::from_millis(150));
         let b = fake(ECHO_OK, t);
         assert_eq!(b.get_lyrics("a").await.unwrap()["echo"], 1);
         let first = lock(&b.slot).clone().unwrap();

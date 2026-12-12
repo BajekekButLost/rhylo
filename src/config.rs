@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub const SPICY_KEY_ENV: &str = "SPICY_LYRICS_SECRET_KEY";
 pub const SPICY_PUBLIC_KEY: &str = "sl_pk_4O-kSt6IdtyWAAmTxk1cg1kC0xYj2JPWqZNsmNrhUxA";
 pub const SPICY_CHECKED_RESULTS: std::ops::RangeInclusive<u32> = 1..=20;
+pub const SPICY_KEEP_CHECK_HOURS: std::ops::RangeInclusive<f64> = 0.25..=6.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -424,6 +425,7 @@ pub struct SpicyConfig {
     pub min_tier: MatchTier,
     pub check_results: bool,
     pub checked_results: u32,
+    pub keep_check_hours: f64,
 }
 
 impl Default for SpicyConfig {
@@ -434,6 +436,7 @@ impl Default for SpicyConfig {
             min_tier: MatchTier::Exact,
             check_results: true,
             checked_results: 5,
+            keep_check_hours: 6.0,
         }
     }
 }
@@ -879,6 +882,8 @@ impl Config {
         }
         let checked = &mut cfg.providers.spicy_lyrics.checked_results;
         *checked = (*checked).clamp(*SPICY_CHECKED_RESULTS.start(), *SPICY_CHECKED_RESULTS.end());
+        let keep = &mut cfg.providers.spicy_lyrics.keep_check_hours;
+        *keep = if keep.is_finite() { keep.clamp(*SPICY_KEEP_CHECK_HOURS.start(), *SPICY_KEEP_CHECK_HOURS.end()) } else { 6.0 };
         Ok(cfg)
     }
 
