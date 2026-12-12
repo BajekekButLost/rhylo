@@ -19,7 +19,8 @@ const FLUSH_MS: std::ffi::c_uint = 1500;
 const WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE: c_int = 1;
 const WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS: c_int = 0;
 const WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER: c_int = 0;
-const PARK_MS: std::ffi::c_uint = 15_000;
+const PARK_MS: std::ffi::c_uint = 5_000;
+const RECLAIM_MS: std::ffi::c_uint = 2_000;
 const TITLE: &std::ffi::CStr = c"Spicy Lyrics verification · Rhylo";
 
 static INBOX: Mutex<VecDeque<Option<String>>> = Mutex::new(VecDeque::new());
@@ -370,7 +371,18 @@ unsafe extern "C" fn park(data: Ptr) -> c_int {
     })
     .flatten();
     if let Some((api, view, offscreen)) = target {
-        unsafe { (api.gtk_container_remove)(offscreen, view) };
+        unsafe {
+            (api.gtk_container_remove)(offscreen, view);
+            (api.g_timeout_add)(RECLAIM_MS, shrink, stamp as Ptr);
+        }
+    }
+    0
+}
+
+unsafe extern "C" fn shrink(data: Ptr) -> c_int {
+    let stamp = data as usize;
+    if with(|s| s.park_gen == stamp && s.view.is_null() && s.exit.is_none()).unwrap_or(false) {
+        super::reclaim::spawn();
     }
     0
 }

@@ -53,8 +53,13 @@ pub fn for_key(key: &str) -> ProviderResult<Arc<Bridge>> {
     }
     let exe = std::env::current_exe()
         .map_err(|e| ProviderError::Unavailable(format!("couldn't find the Rhylo executable: {e}"), None))?;
+    let mut command: Vec<OsString> = Vec::new();
+    if let Some(run) = systemd_run() {
+        command.extend([run.into_os_string(), "--user".into(), "--scope".into(), "--quiet".into(), "--collect".into(), "--".into()]);
+    }
+    command.extend([exe.into_os_string(), "spicy-bridge".into()]);
     let bridge = Arc::new(Bridge::new(
-        vec![exe.into_os_string(), "spicy-bridge".into()],
+        command,
         key.to_string(),
         crate::config::data_dir().join("spicy-webview"),
         Timeouts::default(),
@@ -63,6 +68,16 @@ pub fn for_key(key: &str) -> ProviderResult<Arc<Bridge>> {
         old.shutdown();
     }
     Ok(bridge)
+}
+
+fn systemd_run() -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    if !PathBuf::from(runtime).join("systemd/private").exists() {
+        return None;
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join("systemd-run"))
+        .find(|p| p.is_file())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -81,7 +96,7 @@ impl Default for Timeouts {
             call: Duration::from_secs(75),
             challenge: Duration::from_secs(300),
             after_challenge: Duration::from_secs(20),
-            idle: Duration::from_secs(600),
+            idle: Duration::from_secs(6 * 60 * 60),
             fail_fast: Duration::from_secs(30),
             exit_grace: Duration::from_secs(5),
         }

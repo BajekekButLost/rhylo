@@ -1,5 +1,6 @@
 mod ffi;
 mod host;
+mod reclaim;
 mod server;
 
 use serde::{Deserialize, Serialize};
