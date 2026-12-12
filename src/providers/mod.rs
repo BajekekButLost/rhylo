@@ -5,6 +5,7 @@ pub mod lrcmux;
 pub mod lrcred;
 pub mod resolve;
 pub mod spicy;
+pub mod spicy_sdk;
 pub mod unison;
 
 use std::fmt;
@@ -365,6 +366,7 @@ pub struct Registry {
 
 impl Registry {
     pub fn from_config(config: &Config, client: &reqwest::Client) -> Self {
+        spicy_sdk::set_enabled(config.providers.is_enabled(spicy::ID));
         let mut providers: Vec<Arc<dyn LyricsProvider>> = Vec::new();
         for id in ordered_ids(config) {
             if !config.providers.is_enabled(&id) {
