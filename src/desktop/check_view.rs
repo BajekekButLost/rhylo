@@ -10,7 +10,7 @@ const MESSAGE: &str = "Spicy Lyrics wants to make sure you're a person before it
 const DISMISS: &str = "Not now";
 const WIDTH: f32 = 440.0;
 const PAD: f32 = 28.0;
-const WELL: f32 = 12.0;
+const WELL: f32 = 6.0;
 const FOOT: f32 = 40.0;
 
 pub fn key() -> u64 {
@@ -58,7 +58,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, live: Option<Arc<ChallengeFrame>>, full:
 
     let well_w = fw + WELL * 2.0 * s;
     let well = Rect::new((r.x + (r.w - well_w) / 2.0).round(), (r.y + 58.0 * s + message_h + 20.0 * s).round(), well_w, well_h);
-    pen.panel(well, &ink.well(16.0 * s, s).faded(fade));
+    pen.panel(well, &ink.well(14.0 * s, s).faded(fade));
     let spot = Rect::new((well.x + WELL * s).round(), (well.y + WELL * s).round(), fw, fh);
     pen.live_image(key(), frame.seq, (frame.width, frame.height), &frame.rgba, spot, fade);
     if on {
