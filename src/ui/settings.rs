@@ -542,7 +542,7 @@ fn desktop_sections() -> Vec<Section> {
                     "While the immersive album cover shows, the window splits evenly between the cover and the lyrics instead of 40/60, giving the cover more room. Animated only does this for albums with an animated cover.",
                     Kind::Choice {
                         options: &["Off", "Animated only", "On"],
-                        get: |c| ImmersiveCover::ALL.iter().position(|m| *m == c.desktop.expand_immersive_cover).unwrap_or(2),
+                        get: |c| ImmersiveCover::ALL.iter().position(|m| *m == c.desktop.expand_immersive_cover).unwrap_or(0),
                         set: |c, i| c.desktop.expand_immersive_cover = ImmersiveCover::ALL[i.min(2)],
                     },
                 ),
