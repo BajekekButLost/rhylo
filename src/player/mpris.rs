@@ -66,6 +66,7 @@ trait MediaPlayer2 {
 
 const BURST_INTERVAL: Duration = Duration::from_millis(100);
 const BURST_LENGTH: Duration = Duration::from_millis(3500);
+const POLL_SPREAD: f64 = 0.618_033_988_749_895;
 const STOP_SETTLE: Duration = Duration::from_millis(1200);
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 const DESCRIBE_TIMEOUT: Duration = Duration::from_millis(300);
@@ -343,9 +344,8 @@ async fn run_conn(
     let _ = ev_tx.send(PlayerEvent::Players(players.clone()));
     let mut selected: Option<Selected> = None;
     let mut sel_stream: SelStream = Box::pin(stream::pending());
-    let mut poll = tokio::time::interval(BURST_INTERVAL);
-    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut next_poll = Instant::now();
+    let mut poll_phase = 0.0;
     let mut burst_until = Instant::now() + BURST_LENGTH;
     let mut rescan = tokio::time::interval(Duration::from_secs(2));
     rescan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -439,17 +439,15 @@ async fn run_conn(
                     need_reselect = true;
                 }
             }
-            _ = poll.tick() => {
+            _ = tokio::time::sleep_until(next_poll.into()) => {
                 let now = Instant::now();
-                if now < next_poll {
-                    continue;
-                }
                 let interval = if now < burst_until {
                     BURST_INTERVAL
                 } else {
                     Duration::from_millis(cfg.poll_interval_ms.clamp(100, 5000))
                 };
-                next_poll = now + interval - Duration::from_millis(5);
+                poll_phase = (poll_phase + POLL_SPREAD) % 1.0;
+                next_poll = now + interval.mul_f64(0.5 + poll_phase);
                 if let Some(sel) = selected.as_ref() {
                     let before = Instant::now();
                     if let Ok(us) = sel.player.position().await {
