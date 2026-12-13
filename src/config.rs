@@ -96,6 +96,7 @@ pub struct DesktopConfig {
     pub song_side: SongSide,
     pub immersive_cover: ImmersiveCover,
     pub expand_immersive_cover: ImmersiveCover,
+    pub edge_glow: bool,
     pub toast_position: ToastPosition,
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
@@ -198,6 +199,7 @@ impl Default for DesktopConfig {
             song_side: SongSide::Left,
             immersive_cover: ImmersiveCover::Animated,
             expand_immersive_cover: ImmersiveCover::On,
+            edge_glow: true,
             toast_position: ToastPosition::Bottom,
             start_fullscreen: false,
             hide_cursor: true,
@@ -954,6 +956,7 @@ mod tests {
         assert_eq!(expand("false"), ImmersiveCover::Off);
         assert_eq!(expand(r#""animated""#), ImmersiveCover::Animated);
         assert_eq!(Config::parse("{}").unwrap().desktop.expand_immersive_cover, ImmersiveCover::On);
+        assert!(Config::parse("{}").unwrap().desktop.edge_glow);
     }
 
     #[test]
