@@ -652,7 +652,8 @@ impl App {
                 let identity = s.track.as_ref().map(|t| t.identity_key());
                 let changed_player = self.snapshot.as_ref().map(|o| o.player.bus.as_str()) != Some(s.player.bus.as_str());
                 let playing = s.status == Status::Playing;
-                if identity != self.track_identity || changed_player {
+                let same_song = changed_player && self.track.is_some() && s.track.as_ref().map(|t| t.query().key()) == self.track_key();
+                if !same_song && (identity != self.track_identity || changed_player) {
                     self.clock.duration = s.track.as_ref().and_then(|t| t.length);
                     self.clock.reset(s.position, s.sampled_at, playing, s.rate);
                     self.on_track_change(s.track.clone());
@@ -660,7 +661,17 @@ impl App {
                     let status_changed = self.snapshot.as_ref().map(|o| o.status) != Some(s.status);
                     self.clock.duration = s.track.as_ref().and_then(|t| t.length);
                     self.clock.set_playing(playing, s.rate, s.sampled_at);
-                    self.clock.sample(s.position, s.sampled_at, status_changed);
+                    self.clock.sample(s.position, s.sampled_at, status_changed || same_song);
+                    if same_song && identity != self.track_identity {
+                        if let Some((id, _)) = self.temporary.as_mut()
+                            && self.track_identity.as_ref() == Some(id)
+                            && let Some(new) = &identity
+                        {
+                            *id = new.clone();
+                        }
+                        self.track_identity = identity.clone();
+                        self.track = s.track.clone();
+                    }
                     if let Some(t) = &s.track {
                         let art_changed = self.track.as_ref().map(|o| &o.art_url) != Some(&t.art_url);
                         let length_changed = self.track.as_ref().map(|o| o.length) != Some(t.length);
