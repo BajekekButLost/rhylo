@@ -263,6 +263,26 @@ async fn snapshot(player: &PlayerProxy<'_>, info: &PlayerInfo) -> Snapshot {
     }
 }
 
+fn status_change(msg: &zbus::Message) -> Option<(String, Status)> {
+    let sender = msg.header().sender()?.to_string();
+    let signal = zbus::fdo::PropertiesChanged::from_message(msg.clone())?;
+    let args = signal.args().ok()?;
+    let status = args.changed_properties().get("PlaybackStatus").and_then(str_of)?;
+    Some((sender, Status::parse(&status)))
+}
+
+async fn owners_of(dbus: &DBusProxy<'_>, players: &[PlayerInfo]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for p in players {
+        if let Ok(name) = BusName::try_from(p.bus.as_str())
+            && let Ok(owner) = dbus.get_name_owner(name).await
+        {
+            out.insert(owner.to_string(), p.bus.clone());
+        }
+    }
+    out
+}
+
 async fn watch(conn: &Connection, bus: &str) -> zbus::Result<(PlayerProxy<'static>, SelStream)> {
     let player = player_proxy(conn, bus).await?;
     let props = PropertiesProxy::builder(conn)
@@ -309,6 +329,15 @@ async fn run_conn(
 ) -> zbus::Result<()> {
     let dbus = DBusProxy::new(conn).await?;
     let mut owners = dbus.receive_name_owner_changed().await?;
+    let status_rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.freedesktop.DBus.Properties")
+        .member("PropertiesChanged")
+        .path("/org/mpris/MediaPlayer2")
+        .arg(0, "org.mpris.MediaPlayer2.Player")
+        .build()?;
+    let mut statuses = zbus::MessageStream::for_match_rule(status_rule, conn, None).await?;
+    let mut bus_of: HashMap<String, String> = HashMap::new();
     let mut slow = HashMap::new();
     let mut players = scan(conn, &dbus, &[], &mut slow).await;
     let _ = ev_tx.send(PlayerEvent::Players(players.clone()));
@@ -366,12 +395,29 @@ async fn run_conn(
                 if let Ok(args) = sig.args()
                     && args.name().as_str().starts_with(BUS_PREFIX)
                 {
+                    bus_of.clear();
                     players = scan(conn, &dbus, &players, &mut slow).await;
                     let _ = ev_tx.send(PlayerEvent::Players(players.clone()));
                     if selected.as_ref().is_some_and(|s| !players.iter().any(|p| p.bus == s.bus)) {
                         selected = None;
                         sel_stream = Box::pin(stream::pending());
                     }
+                    need_reselect = true;
+                }
+            }
+            msg = statuses.next() => {
+                let Some(msg) = msg else { return Ok(()) };
+                let Some((sender, status)) = msg.ok().as_ref().and_then(status_change) else { continue };
+                if !bus_of.contains_key(&sender) {
+                    bus_of = owners_of(&dbus, &players).await;
+                }
+                if let Some(bus) = bus_of.get(&sender)
+                    && selected.as_ref().is_none_or(|s| &s.bus != bus)
+                    && let Some(p) = players.iter_mut().find(|p| &p.bus == bus)
+                    && p.status != status
+                {
+                    p.status = status;
+                    let _ = ev_tx.send(PlayerEvent::Players(players.clone()));
                     need_reselect = true;
                 }
             }
