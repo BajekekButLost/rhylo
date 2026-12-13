@@ -1097,7 +1097,7 @@ impl Ui {
             let inner_glow = full.w * 0.14 * glow;
             let inner_at = (lyric - inner_glow).min(full.w);
             let spread = |k: f32, a: f32, b: f32| a + (b - a) * k;
-            let outer_at = spread(self.split_k, full.w * 0.065, inner_at - full.w * 0.92) * glow;
+            let outer_at = spread(self.split_k, full.w * 0.03, inner_at - full.w * 0.92) * glow;
             let inner_at = spread(glow, full.w, inner_at);
             let margin = outer_at.max(0.0);
             let lit_w = (inner_at - outer_at).max(1.0);
