@@ -207,7 +207,7 @@ impl Default for DesktopConfig {
             layout: WindowLayout::Auto,
             song_side: SongSide::Left,
             immersive_cover: ImmersiveCover::Animated,
-            expand_immersive_cover: ImmersiveCover::On,
+            expand_immersive_cover: ImmersiveCover::Off,
             edge_glow: true,
             toast_position: ToastPosition::Bottom,
             start_fullscreen: false,
@@ -964,7 +964,7 @@ mod tests {
         assert_eq!(expand("true"), ImmersiveCover::On);
         assert_eq!(expand("false"), ImmersiveCover::Off);
         assert_eq!(expand(r#""animated""#), ImmersiveCover::Animated);
-        assert_eq!(Config::parse("{}").unwrap().desktop.expand_immersive_cover, ImmersiveCover::On);
+        assert_eq!(Config::parse("{}").unwrap().desktop.expand_immersive_cover, ImmersiveCover::Off);
         assert!(Config::parse("{}").unwrap().desktop.edge_glow);
         assert_eq!(Config::parse("{}").unwrap().desktop.animated_covers.expanded_shape, CoverShape::Square);
         let shape = Config::parse(r#"{"desktop": {"animatedCovers": {"expandedShape": "tall"}}}"#).unwrap();
