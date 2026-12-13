@@ -349,6 +349,7 @@ In Settings → Scenery:
 | Glass blur | How strongly the frosted glass (settings, dialogs, menus, tooltips, the tour) blurs what is behind it |
 | Window opacity | Below 1 the window turns see-through, and compositors such as Hyprland blur whatever is behind it |
 | Immersive album cover | In the side by side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it. `off`, `animated only` (the default, only for albums with an animated cover) or `on` |
+| Expand immersive cover | While the immersive album cover shows, the window splits evenly between the cover and the lyrics instead of 40/60, giving the cover more room. `off`, `animated only` (only for albums with an animated cover) or `on` (the default) |
 
 In Settings → Animated covers:
 
