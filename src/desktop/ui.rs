@@ -420,6 +420,7 @@ pub struct Ui {
     immersive_k: f32,
     split_k: f32,
     glow_k: f32,
+    lyrics_edge: f32,
     pub wants_immersive: bool,
     pub cover_expected: bool,
     pub check: Option<std::sync::Arc<crate::providers::spicy_sdk::ChallengeFrame>>,
@@ -479,6 +480,7 @@ impl Default for Ui {
             immersive_k: 0.0,
             split_k: 0.0,
             glow_k: 0.0,
+            lyrics_edge: 0.0,
             wants_immersive: false,
             cover_expected: false,
             check: None,
@@ -705,6 +707,7 @@ impl Ui {
         animating |= self.glow_k > 0.0 && self.glow_k < 1.0;
         let split_at = |k: f32| SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * k;
         let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, split_at(split_k), app, ctx);
+        self.lyrics_edge = if app.cfg.desktop.song_side == SongSide::Right { side_lyrics.right() } else { side_lyrics.x };
         let side_goal = if split_moving { areas(body_of(shrunk(0.0)), true, header, split_at(if expanded { 1.0 } else { 0.0 }), app, ctx).0 } else { side_lyrics };
         self.immersive = (self.immersive_k > 0.0).then(|| song_half(body_of(shrunk(0.0)), split_at(split_k), app, h));
         let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, SONG_SPLIT, app, ctx);
@@ -1089,13 +1092,17 @@ impl Ui {
                 self.avoid.push(Rect::new(r.x, i_anchor.bottom(), width, r.bottom() - i_anchor.bottom()));
             }
             let glow = self.glow_k;
-            let inset = glow * (1.0 - self.split_k);
-            let margin = full.w * 0.065 * inset;
-            let lit_w = full.w * (1.0 - 0.13 * inset);
             let right = app.cfg.desktop.song_side == SongSide::Right;
-            let lit = Rect::new(if right { full.right() - margin - lit_w } else { full.x + margin }, full.y, lit_w, full.h);
+            let lyric = if right { full.right() - self.lyrics_edge } else { self.lyrics_edge - full.x };
+            let inner_glow = full.w * 0.14 * glow;
+            let inner_at = (lyric - inner_glow).min(full.w);
+            let spread = |k: f32, a: f32, b: f32| a + (b - a) * k;
+            let outer_at = spread(self.split_k, full.w * 0.065, inner_at - full.w * 0.92) * glow;
+            let inner_at = spread(glow, full.w, inner_at);
+            let margin = outer_at.max(0.0);
+            let lit_w = (inner_at - outer_at).max(1.0);
+            let lit = Rect::new(if right { full.right() - inner_at } else { full.x + outer_at }, full.y, lit_w, full.h);
             let inner = full.w * 0.5 * (1.0 - glow);
-            let inner_glow = full.w * 0.32 * glow;
             let outer = (margin, margin * 4.0);
             let toward = (inner_glow, inner_glow);
             let bottom = full.bottom() - i_anchor.bottom() + full.h * 0.16;
