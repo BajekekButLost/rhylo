@@ -420,7 +420,7 @@ pub struct Ui {
     immersive_k: f32,
     split_k: f32,
     glow_k: f32,
-    pub wants_tall: bool,
+    pub wants_immersive: bool,
     pub cover_expected: bool,
     pub check: Option<std::sync::Arc<crate::providers::spicy_sdk::ChallengeFrame>>,
     pub check_frame: Option<(Rect, (u32, u32))>,
@@ -479,7 +479,7 @@ impl Default for Ui {
             immersive_k: 0.0,
             split_k: 0.0,
             glow_k: 0.0,
-            wants_tall: false,
+            wants_immersive: false,
             cover_expected: false,
             check: None,
             check_frame: None,
@@ -692,7 +692,7 @@ impl Ui {
             ImmersiveCover::On => true,
             ImmersiveCover::Animated => animated_shown || (self.split_k > 0.0 && self.cover_expected),
         };
-        self.wants_tall = side && mode != ImmersiveCover::Off;
+        self.wants_immersive = side && mode != ImmersiveCover::Off;
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
         let expanded = immersive_on && expand && app.cfg.appearance.album_art && self.art.current().is_some();
