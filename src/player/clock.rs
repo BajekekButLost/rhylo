@@ -297,6 +297,28 @@ mod tests {
     }
 
     #[test]
+    fn coarse_player_converges_with_spread_polls() {
+        let t0 = Instant::now();
+        let reported = |t: f64| {
+            let step = (t - 0.037).floor() + 0.037;
+            50.0 + step.max(0.0)
+        };
+        let mut c = PlaybackClock::default();
+        c.reset(49.91, t0, true, 1.0);
+        let mut t = 0.0;
+        let mut phase = 0.0;
+        while t < 12.0 {
+            let base = if t < 3.5 { 0.1 } else { 1.0 };
+            phase = (phase + 0.618_033_988_749_895) % 1.0;
+            t += base * (0.5 + phase);
+            let at = t0 + Duration::from_secs_f64(t);
+            c.sample(reported(t), at, false);
+        }
+        let at = t0 + Duration::from_secs_f64(t);
+        assert!((c.raw(at) - (50.0 + t)).abs() < 0.025, "{} vs {}", c.raw(at), 50.0 + t);
+    }
+
+    #[test]
     fn switching_from_a_fresh_player_does_not_drag_a_coarse_one_back() {
         let t0 = Instant::now();
         let mut c = PlaybackClock::default();
