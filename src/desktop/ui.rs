@@ -419,6 +419,7 @@ pub struct Ui {
     immersive: Option<Rect>,
     immersive_k: f32,
     split_k: f32,
+    glow_k: f32,
     pub wants_tall: bool,
     pub cover_expected: bool,
     pub check: Option<std::sync::Arc<crate::providers::spicy_sdk::ChallengeFrame>>,
@@ -477,6 +478,7 @@ impl Default for Ui {
             immersive: None,
             immersive_k: 0.0,
             split_k: 0.0,
+            glow_k: 0.0,
             wants_tall: false,
             cover_expected: false,
             check: None,
@@ -698,6 +700,9 @@ impl Ui {
         self.split_k = split_k;
         let split_moving = split_k > 0.0 && split_k < 1.0;
         animating |= split_moving;
+        let glow_on = app.cfg.desktop.edge_glow && (animated_shown || (self.glow_k > 0.0 && self.cover_expected));
+        self.glow_k = self.motion.latch(motion::key("edge-glow", 0), glow_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+        animating |= self.glow_k > 0.0 && self.glow_k < 1.0;
         let split_at = |k: f32| SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * k;
         let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, split_at(split_k), app, ctx);
         let side_goal = if split_moving { areas(body_of(shrunk(0.0)), true, header, split_at(if expanded { 1.0 } else { 0.0 }), app, ctx).0 } else { side_lyrics };
@@ -1083,10 +1088,19 @@ impl Ui {
             if k >= 0.5 {
                 self.avoid.push(Rect::new(r.x, i_anchor.bottom(), width, r.bottom() - i_anchor.bottom()));
             }
-            let inner = full.w * 0.5;
+            let glow = self.glow_k;
+            let inset = glow * (1.0 - self.split_k);
+            let margin = full.w * 0.065 * inset;
+            let lit_w = full.w * (1.0 - 0.13 * inset);
+            let right = app.cfg.desktop.song_side == SongSide::Right;
+            let lit = Rect::new(if right { full.right() - margin - lit_w } else { full.x + margin }, full.y, lit_w, full.h);
+            let inner = full.w * 0.5 * (1.0 - glow);
+            let inner_glow = full.w * 0.32 * glow;
+            let outer = (margin, margin * 4.0);
+            let toward = (inner_glow, inner_glow);
             let bottom = full.bottom() - i_anchor.bottom() + full.h * 0.16;
-            let fades = if app.cfg.desktop.song_side == SongSide::Right { [inner, 0.0, 0.0, bottom] } else { [0.0, inner, 0.0, bottom] };
-            self.immersive_cover(pen, full.lerp(&small, p), fades, p);
+            let (fades, glows) = if right { ([inner, 0.0, 0.0, bottom], [toward, outer]) } else { ([0.0, inner, 0.0, bottom], [outer, toward]) };
+            self.immersive_cover(pen, lit.lerp(&small, p), fades, glows, p);
             if k < 1.0 {
                 pen.layer.fade(mark, k);
             }
@@ -1150,13 +1164,14 @@ impl Ui {
         }
     }
 
-    fn immersive_cover(&mut self, pen: &mut Pen, r: Rect, fades: [f32; 4], p: f32) {
+    fn immersive_cover(&mut self, pen: &mut Pen, r: Rect, fades: [f32; 4], glows: [(f32, f32); 2], p: f32) {
         let s = pen.scale;
         let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
         let calm = 1.0 - p;
         let radius = r.w.min(r.h) * 0.06 * p;
         let fades = fades.map(|f| f * calm);
-        let look = (0.5 * calm, 0.03 * calm);
+        let glows = glows.map(|(w, reach)| (w * calm, reach * calm));
+        let look = (0.5 * calm, 0.03 * calm, glows);
         if p > 0.0 {
             pen.panel(r, &Panel {
                 shadow: 34.0 * s,
@@ -1175,16 +1190,16 @@ impl Ui {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn immersive_layer(&mut self, pen: &mut Pen, r: Rect, radius: f32, alpha: f32, slot: u32, fades: [f32; 4], look: (f32, f32)) {
+    fn immersive_layer(&mut self, pen: &mut Pen, r: Rect, radius: f32, alpha: f32, slot: u32, fades: [f32; 4], (vignette, blur, glows): (f32, f32, [(f32, f32); 2])) {
         let clip = self.clip_fade(Some(slot));
         if clip.as_ref().is_none_or(|d| d.fade < 1.0 && d.under.is_none()) {
-            pen.immersive_picture(r, radius, alpha, Cover::Picture(slot), fades, look);
+            pen.immersive_picture(r, radius, alpha, Cover::Picture(slot), fades, (vignette, blur), glows);
         }
         if let Some(d) = clip {
             if let Some((tex, aspect)) = d.under {
-                pen.immersive_picture(r, radius, alpha, Cover::Video(tex, aspect), fades, look);
+                pen.immersive_picture(r, radius, alpha, Cover::Video(tex, aspect), fades, (vignette, blur), glows);
             }
-            pen.immersive_picture(r, radius, alpha * d.fade, Cover::Video(d.tex, d.aspect), fades, look);
+            pen.immersive_picture(r, radius, alpha * d.fade, Cover::Video(d.tex, d.aspect), fades, (vignette, blur), glows);
         }
     }
 

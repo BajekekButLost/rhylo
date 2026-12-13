@@ -546,6 +546,15 @@ fn desktop_sections() -> Vec<Section> {
                         set: |c, i| c.desktop.expand_immersive_cover = ImmersiveCover::ALL[i.min(2)],
                     },
                 ),
+                setting(
+                    "desktop.edgeGlow",
+                    "Edge glow",
+                    "An animated immersive cover lights up the background beside it with the colours of its edges, like LEDs behind a TV. The cover moves in from the window edge to make room, unless it is expanded.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.edge_glow,
+                        set: |c, v| c.desktop.edge_glow = v,
+                    },
+                ),
             ],
         },
         Section {
