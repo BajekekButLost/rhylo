@@ -1123,7 +1123,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         self.sync_title();
         let app = &mut self.core.as_mut().expect("core").app;
-        self.animated.update(app, self.ui.wants_tall, self.occluded, now);
+        self.animated.update(app, self.ui.wants_immersive, self.occluded, now);
         if let Some(text) = self.animated.notice.take() {
             app.notify(text);
         }
