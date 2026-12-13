@@ -429,7 +429,7 @@ const TERMINAL_ONLY: [&str; 12] = [
     "Mouse",
 ];
 
-const DESKTOP_ONLY: [&str; 1] = ["Hover highlight"];
+const DESKTOP_ONLY: [&str; 5] = ["Hover highlight", "Cover caching", "Cover cache size", "Remember missing covers for", CLEAR_COVERS_LABEL];
 
 fn desktop_sections() -> Vec<Section> {
     vec![
@@ -797,37 +797,6 @@ fn desktop_sections() -> Vec<Section> {
                         set: |c, i| c.desktop.animated_covers.expanded_shape = if i == 1 { CoverShape::Tall } else { CoverShape::Square },
                     },
                 ),
-                setting(
-                    "desktop.animatedCovers.cache",
-                    "Cover caching",
-                    "Save to disk streams a cover the first time it plays and keeps a copy, so it loops and replays from disk. Always stream fetches it from Apple every time and writes nothing.",
-                    Kind::Choice {
-                        options: &["Save to disk", "Always stream"],
-                        get: |c| (c.desktop.animated_covers.cache == CoverCache::Stream) as usize,
-                        set: |c, i| c.desktop.animated_covers.cache = if i == 1 { CoverCache::Stream } else { CoverCache::Disk },
-                    },
-                ),
-                setting(
-                    "desktop.animatedCovers.cacheLimitMb",
-                    "Cover cache size",
-                    "How much disk space saved covers may take. The ones played longest ago are removed first.",
-                    Kind::Choice {
-                        options: &["256 MB", "512 MB", "1 GB", "2 GB", "5 GB", "Unlimited"],
-                        get: |c| COVER_CACHE_LIMITS_MB.iter().position(|m| *m == c.desktop.animated_covers.cache_limit_mb).unwrap_or(2),
-                        set: |c, i| c.desktop.animated_covers.cache_limit_mb = COVER_CACHE_LIMITS_MB[i.min(5)],
-                    },
-                ),
-                setting(
-                    "desktop.animatedCovers.lookupDays",
-                    "Remember missing covers for",
-                    "How long Rhylo remembers that an album has no animated cover before asking Apple again.",
-                    Kind::Choice {
-                        options: &["1 day", "7 days", "30 days", "Forever"],
-                        get: |c| COVER_LOOKUP_DAYS.iter().position(|d| *d == c.desktop.animated_covers.lookup_days).unwrap_or(2),
-                        set: |c, i| c.desktop.animated_covers.lookup_days = COVER_LOOKUP_DAYS[i.min(3)],
-                    },
-                ),
-                item(CLEAR_COVERS_LABEL, "Delete every saved animated cover and lookup.", Kind::Action(SettingsAction::ClearCovers)),
             ],
         },
     ]
@@ -1565,6 +1534,37 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     },
                 ),
                 item("Clear cache", "Delete every cached lyric and lookup.", Kind::Action(SettingsAction::ClearCache)),
+                setting(
+                    "desktop.animatedCovers.cache",
+                    "Cover caching",
+                    "Save to disk streams a cover the first time it plays and keeps a copy, so it loops and replays from disk. Always stream fetches it from Apple every time and writes nothing.",
+                    Kind::Choice {
+                        options: &["Save to disk", "Always stream"],
+                        get: |c| (c.desktop.animated_covers.cache == CoverCache::Stream) as usize,
+                        set: |c, i| c.desktop.animated_covers.cache = if i == 1 { CoverCache::Stream } else { CoverCache::Disk },
+                    },
+                ),
+                setting(
+                    "desktop.animatedCovers.cacheLimitMb",
+                    "Cover cache size",
+                    "How much disk space saved covers may take. The ones played longest ago are removed first.",
+                    Kind::Choice {
+                        options: &["256 MB", "512 MB", "1 GB", "2 GB", "5 GB", "Unlimited"],
+                        get: |c| COVER_CACHE_LIMITS_MB.iter().position(|m| *m == c.desktop.animated_covers.cache_limit_mb).unwrap_or(2),
+                        set: |c, i| c.desktop.animated_covers.cache_limit_mb = COVER_CACHE_LIMITS_MB[i.min(5)],
+                    },
+                ),
+                setting(
+                    "desktop.animatedCovers.lookupDays",
+                    "Remember missing covers for",
+                    "How long Rhylo remembers that an album has no animated cover before asking Apple again.",
+                    Kind::Choice {
+                        options: &["1 day", "7 days", "30 days", "Forever"],
+                        get: |c| COVER_LOOKUP_DAYS.iter().position(|d| *d == c.desktop.animated_covers.lookup_days).unwrap_or(2),
+                        set: |c, i| c.desktop.animated_covers.lookup_days = COVER_LOOKUP_DAYS[i.min(3)],
+                    },
+                ),
+                item(CLEAR_COVERS_LABEL, "Delete every saved animated cover and lookup.", Kind::Action(SettingsAction::ClearCovers)),
             ],
         },
         Section {
@@ -2253,6 +2253,21 @@ mod tests {
             assert!(!labels(true, false).iter().any(|l| l == label), "{label} shown in the terminal");
             assert!(!labels(false, false).iter().any(|l| l == label), "{label} shown in the terminal");
         }
+    }
+
+    #[test]
+    fn keeps_cover_caching_in_the_cache_section() {
+        let cfg = Config::default();
+        let secs = sections_for(&cfg, true, true);
+        let labels = |title: &str| -> Vec<String> { secs.iter().find(|s| s.title == title).unwrap().items.iter().map(|i| i.label.clone()).collect() };
+        let cache = labels("Cache");
+        let covers = labels(ANIMATED_COVERS_SECTION);
+        for label in ["Cover caching", "Cover cache size", "Remember missing covers for", CLEAR_COVERS_LABEL] {
+            assert!(cache.iter().any(|l| l == label), "{label} missing from Cache");
+            assert!(!covers.iter().any(|l| l == label), "{label} still in {ANIMATED_COVERS_SECTION}");
+        }
+        assert_eq!(cache[..3], ["Cache lyrics", "Keep cached lyrics for", "Clear cache"]);
+        assert!(covers.iter().any(|l| l == "Cover quality"));
     }
 
     #[test]
