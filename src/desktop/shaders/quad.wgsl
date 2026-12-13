@@ -168,13 +168,43 @@ fn fade_in(width: f32, dist: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
+fn edge_glow(o: Out, edge_u: f32, inward: f32, v: f32, dist: f32, size: vec2<f32>) -> vec4<f32> {
+    let spread = (6.0 + dist * 0.8) / max(size.y, 1.0) * o.shade.w;
+    let band = (0.015 + 0.05 * clamp(dist / max(size.x, 1.0), 0.0, 1.0)) * o.shade.z;
+    var acc = vec4<f32>(0.0);
+    for (var i = 0; i < 16; i = i + 1) {
+        let f = (f32(i) + 0.5) / 16.0;
+        let along = (f - 0.5) * 2.0 * spread;
+        let into = fract(f * 7.0) * band * inward;
+        acc = acc + cover_at(o.extra.z, vec2<f32>(edge_u + into, v + along));
+    }
+    return acc / 16.0;
+}
+
 fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
-    let px = local * o.rect.zw;
-    let far = o.rect.zw - px;
-    let uv = o.shade.xy + local * o.shade.zw;
+    let glow_l = o.fill.x;
+    let glow_r = o.fill.y;
+    let size = vec2<f32>(max(o.rect.z - glow_l - glow_r, 1.0), o.rect.w);
+    let raw = local * o.rect.zw - vec2<f32>(glow_l, 0.0);
+    let px = clamp(raw, vec2<f32>(0.0), size);
+    let far = size - px;
+    let inner = px / size;
+    let uv = o.shade.xy + inner * o.shade.zw;
+    let out_l = -raw.x;
+    let out_r = raw.x - size.x;
     let blur = o.edge.w * (1.0 - smoothstep(o.mat.w * 0.5, o.mat.w * 0.88, far.y));
     var c = cover_at(o.extra.z, uv);
-    if blur > 0.0005 {
+    var shine = 1.0;
+    if out_l > 0.0 || out_r > 0.0 {
+        let left = out_l > 0.0;
+        let dist = select(out_r, out_l, left);
+        let width = select(glow_r, glow_l, left);
+        let t = clamp(dist / max(width, 1.0), 0.0, 1.0);
+        let edge_u = select(o.shade.x + o.shade.z, o.shade.x, left);
+        c = edge_glow(o, edge_u, select(-1.0, 1.0, left), uv.y, dist, size);
+        let faded = select(o.mat.y, o.mat.x, left);
+        shine = pow(1.0 - t, 1.6) * (1.0 - 0.15 * t) * (1.0 - clamp(faded / (0.5 * size.x), 0.0, 1.0));
+    } else if blur > 0.0005 {
         var acc = c;
         for (var i = 0; i < 24; i = i + 1) {
             let a = f32(i) * 2.39996;
@@ -183,14 +213,26 @@ fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
         }
         c = acc / 25.0;
     }
-    let mask = fade_in(o.mat.x, px.x) * fade_in(o.mat.y, far.x) * fade_in(o.mat.z, px.y) * fade_in(o.mat.w, far.y);
-    let reach = 0.3 * min(o.rect.z, o.rect.w);
+    if out_l <= 0.0 && out_r <= 0.0 {
+        let soft_l = min(glow_l, size.x * 0.05);
+        let soft_r = min(glow_r, size.x * 0.05);
+        if soft_l > 0.5 && px.x < soft_l {
+            let melt = 1.0 - smoothstep(0.0, soft_l, px.x);
+            c = mix(c, edge_glow(o, o.shade.x, 1.0, uv.y, 0.0, size), melt * 0.8);
+        } else if soft_r > 0.5 && far.x < soft_r {
+            let melt = 1.0 - smoothstep(0.0, soft_r, far.x);
+            c = mix(c, edge_glow(o, o.shade.x + o.shade.z, -1.0, uv.y, 0.0, size), melt * 0.8);
+        }
+    }
+    let across = select(fade_in(o.mat.x, px.x) * fade_in(o.mat.y, far.x), 1.0, out_l > 0.0 || out_r > 0.0);
+    let mask = across * fade_in(o.mat.z, px.y) * fade_in(o.mat.w, far.y);
+    let reach = 0.3 * min(size.x, size.y);
     var dark = 0.0;
     if o.mat.x <= 0.0 {
-        dark = max(dark, 1.0 - fade_in(reach, px.x));
+        dark = max(dark, (1.0 - fade_in(reach, px.x)) * (1.0 - smoothstep(0.0, 24.0, glow_l)));
     }
     if o.mat.y <= 0.0 {
-        dark = max(dark, 1.0 - fade_in(reach, far.x));
+        dark = max(dark, (1.0 - fade_in(reach, far.x)) * (1.0 - smoothstep(0.0, 24.0, glow_r)));
     }
     if o.mat.z <= 0.0 {
         dark = max(dark, 1.0 - fade_in(reach, px.y));
@@ -203,7 +245,7 @@ fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
     let l = luma(c.rgb);
     let tamed = l / pow(1.0 + pow(l / 0.34, 3.0), 1.0 / 3.0);
     let calm = mix(1.0, tamed / max(l, 0.0001), zone) * (1.0 - 0.18 * zone);
-    return vec4<f32>(c.rgb * lit * calm, 1.0) * mask;
+    return vec4<f32>(c.rgb * lit * calm, 1.0) * mask * shine;
 }
 
 @fragment
