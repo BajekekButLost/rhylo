@@ -6,7 +6,7 @@ use winit::event_loop::EventLoopProxy;
 
 use super::UserEvent;
 use crate::app::App;
-use crate::config::{CoverCache, ImmersiveCover, WindowLayout};
+use crate::config::{CoverCache, CoverShape, ImmersiveCover, WindowLayout};
 use crate::covers::player::{self, Frame, Player, Spec};
 use crate::covers::store::{Found, Store};
 use crate::covers::{self, lookup_key};
@@ -156,14 +156,16 @@ impl Animated {
         occluded || self.stopped_since.is_some_and(|t| now.saturating_duration_since(t) >= PAUSE_DELAY)
     }
 
-    pub fn update(&mut self, app: &App, tall: bool, occluded: bool, now: Instant) {
+    pub fn update(&mut self, app: &App, immersive: bool, occluded: bool, now: Instant) {
         let paused = self.halted(app, occluded, now);
         if app.covers_cleared != self.cleared {
             self.cleared = app.covers_cleared;
             self.reset();
         }
         let cfg = &app.cfg.desktop.animated_covers;
-        self.gated = cfg.immersive_only && !tall;
+        let immersive_tall = app.cfg.desktop.expand_immersive_cover == ImmersiveCover::Off || cfg.expanded_shape == CoverShape::Tall;
+        let tall = immersive && immersive_tall;
+        self.gated = cfg.immersive_only && !immersive;
         let album = app
             .track
             .as_ref()
@@ -203,7 +205,7 @@ impl Animated {
             let desktop = &app.cfg.desktop;
             let may_immerse = desktop.immersive_cover != ImmersiveCover::Off && desktop.layout != WindowLayout::Stacked;
             let (want, alt) = if self.gated {
-                (None, pick(true).filter(|_| may_immerse))
+                (None, pick(immersive_tall).filter(|_| may_immerse))
             } else if cfg.immersive_only {
                 (pick(tall), None)
             } else {
