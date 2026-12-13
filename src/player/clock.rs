@@ -64,6 +64,7 @@ impl PlaybackClock {
         self.rate = if rate > 0.0 { rate } else { 1.0 };
         self.observation = None;
         self.last_sample_at = None;
+        self.freshness = 0;
         self.guard_until = None;
         self.stale_values.clear();
         self.recent_values.clear();
@@ -292,6 +293,24 @@ mod tests {
             let truth = 100.0 + (3000 + step * 1000) as f64 / 1000.0 * speed;
             c.sample(truth, at, false);
             assert!((c.raw(at) - truth).abs() <= SLACK + 1e-9, "{} vs {truth}", c.raw(at));
+        }
+    }
+
+    #[test]
+    fn switching_from_a_fresh_player_does_not_drag_a_coarse_one_back() {
+        let t0 = Instant::now();
+        let mut c = PlaybackClock::default();
+        c.reset(100.0, t0, true, 1.0);
+        for step in 1..=10u64 {
+            c.sample(100.0 + step as f64 * 0.1, t0 + ms(step * 100), false);
+        }
+        let switch = t0 + ms(1050);
+        c.reset(15.0, switch, true, 1.0);
+        for step in 1..=5u64 {
+            let at = switch + ms(step * 100);
+            c.sample(15.0, at, false);
+            let truth = 15.0 + step as f64 * 0.1;
+            assert!((c.raw(at) - truth).abs() < 0.03, "step {step}: {} vs {truth}", c.raw(at));
         }
     }
 
