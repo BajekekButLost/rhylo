@@ -25,7 +25,7 @@ const MASK_TTL_FRAMES: u64 = 120;
 pub const BLEED_CELLS: u16 = 1;
 const MARK_ASCENT: f32 = 0.86;
 const MARK_DESCENT: f32 = 0.14;
-const HOVER_TONE: f32 = 0.7;
+const HOVER_SHARE: f64 = 0.4;
 
 pub struct Fonts {
     pub system: FontSystem,
@@ -1226,7 +1226,7 @@ impl PixelRenderer {
         let hover_of = |gi: usize| {
             times.get(gi).map_or(0.0, |t| input.hover.iter().filter(|(h, _)| h == t).map(|(_, k)| *k).fold(0.0, f32::max))
         };
-        let tone = if style == VisualStyle::Flow { bloom::HIGHLIGHT_ALPHA } else { HOVER_TONE };
+        let tone = hover_tone(style) * contrast;
         let raise = move |a: f32, k: f32| a + (tone * fade - a).max(0.0) * k;
         let px = part.x + block.fx;
         let py = part.top + block.fy;
@@ -1503,6 +1503,14 @@ struct LiveBlock {
     glow_color: Rgb,
 }
 
+fn hover_tone(style: VisualStyle) -> f32 {
+    let (unlit, lit) = match style {
+        VisualStyle::Rise => (spring::ACTIVE_UNLIT, spring::ACTIVE_LIT),
+        VisualStyle::Flow => (bloom::UNLIT, bloom::LIT),
+    };
+    lerp(unlit as f64, lit as f64, HOVER_SHARE) as f32
+}
+
 fn rest_alpha(input: &FrameInput, rest: State, part: &Part, line: &LyricLine, t: f64) -> f32 {
     let kind = input.prepared.lyrics.kind;
     let style = input.style();
@@ -1539,6 +1547,16 @@ mod tests {
     use crate::lyrics::{Credits, LyricLine, Lyrics, Syllable};
     use crate::render::Follow;
     use crate::theme::{Palette, Theme};
+
+    #[test]
+    fn hover_tone_sits_between_unlit_and_lit() {
+        let rise = hover_tone(VisualStyle::Rise);
+        let flow = hover_tone(VisualStyle::Flow);
+        assert!((rise - 0.652).abs() < 1e-4, "{rise}");
+        assert!((flow - 0.496).abs() < 1e-4, "{flow}");
+        assert!(rise > spring::ACTIVE_UNLIT && rise < spring::ACTIVE_LIT - 0.2);
+        assert!(flow > bloom::UNLIT + 0.25 && flow < bloom::LIT - 0.4);
+    }
 
     fn words(text: &str, start: f64, each: f64) -> VocalGroup {
         let mut syllables = Vec::new();

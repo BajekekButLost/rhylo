@@ -63,7 +63,6 @@ pub mod bloom {
     pub const LINE_CHANGE_SPRING: (f64, f64, f64) = (1.0, 100.0, 18.0);
     pub const LINE_DELAY: f64 = 0.05;
     pub const GLOW_RADIUS: f64 = 5.0 / FONT_PT;
-    pub const HIGHLIGHT_ALPHA: f32 = 0.85;
     pub const HIGHLIGHT_FILL: f32 = 0.08;
     pub const HIGHLIGHT_RADIUS: f64 = 16.0 / FONT_PT;
     pub const HIGHLIGHT_MARGIN: f64 = 16.0 / FONT_PT;
