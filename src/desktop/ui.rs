@@ -19,6 +19,8 @@ use crate::ui::draw::{Target, fmt_time, source_line};
 use crate::ui::keys::Action;
 
 pub const BRAND: Rgb = Rgb::new(0.97, 0.45, 0.52);
+const SONG_SPLIT: f32 = 0.4;
+const EXPANDED_SONG_SPLIT: f32 = 0.5;
 
 const STATUS_H: f32 = 50.0;
 const STATUS_PILL: f32 = 30.0;
@@ -416,6 +418,7 @@ pub struct Ui {
     lyric_marks: Vec<(Rect, f64)>,
     immersive: Option<Rect>,
     immersive_k: f32,
+    split_k: f32,
     pub wants_tall: bool,
     pub cover_expected: bool,
     pub check: Option<std::sync::Arc<crate::providers::spicy_sdk::ChallengeFrame>>,
@@ -473,6 +476,7 @@ impl Default for Ui {
             lyric_marks: Vec::new(),
             immersive: None,
             immersive_k: 0.0,
+            split_k: 0.0,
             wants_tall: false,
             cover_expected: false,
             check: None,
@@ -674,25 +678,38 @@ impl Ui {
 
         let header = app.cfg.appearance.show_header && app.track.is_some();
         let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
-        let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, app, ctx);
         let mode = app.cfg.desktop.immersive_cover;
+        let animated_shown = self.art.current.is_some_and(|slot| self.art.visible(slot));
         let immersive_on = match mode {
             ImmersiveCover::Off => false,
             ImmersiveCover::On => true,
-            ImmersiveCover::Animated => self.art.current.is_some_and(|slot| self.art.visible(slot)) || (self.immersive_k > 0.0 && self.cover_expected),
+            ImmersiveCover::Animated => animated_shown || (self.immersive_k > 0.0 && self.cover_expected),
+        };
+        let expand = match app.cfg.desktop.expand_immersive_cover {
+            ImmersiveCover::Off => false,
+            ImmersiveCover::On => true,
+            ImmersiveCover::Animated => animated_shown || (self.split_k > 0.0 && self.cover_expected),
         };
         self.wants_tall = side && mode != ImmersiveCover::Off;
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
-        self.immersive = (self.immersive_k > 0.0).then(|| song_half(body_of(shrunk(0.0)), app, h));
-        let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, app, ctx);
-        let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, app, ctx);
+        let expanded = immersive_on && expand && app.cfg.appearance.album_art && self.art.current().is_some();
+        let split_k = self.motion.latch(motion::key("immersive-split", 0), expanded, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+        self.split_k = split_k;
+        let split_moving = split_k > 0.0 && split_k < 1.0;
+        animating |= split_moving;
+        let split_at = |k: f32| SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * k;
+        let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, split_at(split_k), app, ctx);
+        let side_goal = if split_moving { areas(body_of(shrunk(0.0)), true, header, split_at(if expanded { 1.0 } else { 0.0 }), app, ctx).0 } else { side_lyrics };
+        self.immersive = (self.immersive_k > 0.0).then(|| song_half(body_of(shrunk(0.0)), split_at(split_k), app, h));
+        let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, SONG_SPLIT, app, ctx);
+        let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, SONG_SPLIT, app, ctx);
         let open_lyrics = stack_lyrics.lerp(&side_lyrics, side_k);
         let lyrics_area = open_lyrics.lerp(&docked_lyrics, dock_k);
-        let moving = (dock_k > 0.0 && dock_k < 1.0) || (side_k > 0.0 && side_k < 1.0);
+        let moving = (dock_k > 0.0 && dock_k < 1.0) || (side_k > 0.0 && side_k < 1.0) || (side && split_moving);
         let goal = match (self.docked && settings_open, side) {
             (true, _) => docked_lyrics,
-            (false, true) => side_lyrics,
+            (false, true) => side_goal,
             (false, false) => stack_lyrics,
         };
         let left = side_lyrics.x.min(stack_lyrics.x).min(docked_lyrics.x);
@@ -1868,8 +1885,8 @@ fn stacked_cover(r: Rect, s: f32) -> Rect {
     Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art)
 }
 
-fn song_half(body: Rect, app: &App, height: f32) -> Rect {
-    let song_w = body.w * 0.4 * 1.14;
+fn song_half(body: Rect, split: f32, app: &App, height: f32) -> Rect {
+    let song_w = body.w * split * 1.14;
     let x = if app.cfg.desktop.song_side == SongSide::Right { body.right() - song_w } else { body.x };
     Rect::new(x, 0.0, song_w, height)
 }
@@ -1884,10 +1901,10 @@ fn union(a: Rect, b: Rect) -> Rect {
     Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
 }
 
-fn areas(body: Rect, side: bool, header: bool, app: &App, ctx: &Ctx) -> (Rect, Option<(Rect, bool)>) {
+fn areas(body: Rect, side: bool, header: bool, split: f32, app: &App, ctx: &Ctx) -> (Rect, Option<(Rect, bool)>) {
     let s = ctx.scale;
     if side && header {
-        let song_w = body.w * 0.4;
+        let song_w = body.w * split;
         let lyrics_w = body.w - song_w;
         let pad = if ctx.fullscreen { 72.0 } else { 40.0 } * s;
         let song_right = app.cfg.desktop.song_side == SongSide::Right;
