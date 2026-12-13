@@ -168,17 +168,23 @@ fn fade_in(width: f32, dist: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
+fn dither(p: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
 fn edge_glow(o: Out, edge_u: f32, inward: f32, v: f32, dist: f32, size: vec2<f32>) -> vec4<f32> {
-    let spread = (16.0 + dist * 1.1) / max(size.y, 1.0) * o.shade.w;
-    let band = (0.03 + 0.09 * clamp(dist / max(size.x * 0.3, 1.0), 0.0, 1.0)) * o.shade.z;
+    let tall = (size.y * 0.07 + dist * 1.5) / max(size.y, 1.0) * o.shade.w;
+    let deep = (0.08 + 0.12 * clamp(dist / max(size.x * 0.25, 1.0), 0.0, 1.0)) * o.shade.z;
+    let turn = dither(o.screen) * 6.2831853;
     var acc = vec4<f32>(0.0);
     var total = 0.0;
-    for (var i = 0; i < 32; i = i + 1) {
-        let f = (f32(i) + 0.5) / 32.0;
-        let along = (f - 0.5) * 2.0;
-        let weight = 1.0 - along * along * 0.75;
-        let into = fract(f32(i) * 0.618034 + 0.31) * band * inward;
-        acc = acc + cover_at(o.extra.z, vec2<f32>(edge_u + into, v + along * spread)) * weight;
+    for (var i = 0; i < 40; i = i + 1) {
+        let r = sqrt((f32(i) + 0.5) / 40.0);
+        let a = f32(i) * 2.39996 + turn;
+        let p = vec2<f32>(cos(a), sin(a)) * r;
+        let weight = 1.0 - r * r * 0.7;
+        let at = vec2<f32>(edge_u + inward * (p.x * 0.5 + 0.5) * deep, v + p.y * tall);
+        acc = acc + cover_at(o.extra.z, at) * weight;
         total = total + weight;
     }
     return acc / total;
