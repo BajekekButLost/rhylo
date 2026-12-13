@@ -1094,7 +1094,7 @@ impl Ui {
             let glow = self.glow_k;
             let right = app.cfg.desktop.song_side == SongSide::Right;
             let lyric = if right { full.right() - self.lyrics_edge } else { self.lyrics_edge - full.x };
-            let inner_glow = full.w * 0.14 * glow;
+            let inner_glow = full.w * 0.17 * glow;
             let inner_at = (lyric - inner_glow).min(full.w);
             let spread = |k: f32, a: f32, b: f32| a + (b - a) * k;
             let outer_at = spread(self.split_k, full.w * 0.03, inner_at - full.w * 0.92) * glow;
@@ -1105,7 +1105,7 @@ impl Ui {
             let inner = full.w * 0.5 * (1.0 - glow);
             let outer = (margin, margin * 4.0);
             let toward = (inner_glow, inner_glow);
-            let bottom = full.bottom() - i_anchor.bottom() + full.h * 0.16;
+            let bottom = full.bottom() - i_anchor.bottom() + full.h * (0.16 + 0.1 * glow);
             let (fades, glows) = if right { ([inner, 0.0, 0.0, bottom], [toward, outer]) } else { ([0.0, inner, 0.0, bottom], [outer, toward]) };
             self.immersive_cover(pen, lit.lerp(&small, p), fades, glows, p);
             if k < 1.0 {
