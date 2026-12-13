@@ -660,8 +660,12 @@ impl App {
                 } else {
                     let status_changed = self.snapshot.as_ref().map(|o| o.status) != Some(s.status);
                     self.clock.duration = s.track.as_ref().and_then(|t| t.length);
-                    self.clock.set_playing(playing, s.rate, s.sampled_at);
-                    self.clock.sample(s.position, s.sampled_at, status_changed || same_song);
+                    if same_song {
+                        self.clock.reset(s.position, s.sampled_at, playing, s.rate);
+                    } else {
+                        self.clock.set_playing(playing, s.rate, s.sampled_at);
+                        self.clock.sample(s.position, s.sampled_at, status_changed);
+                    }
                     if same_song && identity != self.track_identity {
                         if let Some((id, _)) = self.temporary.as_mut()
                             && self.track_identity.as_ref() == Some(id)
