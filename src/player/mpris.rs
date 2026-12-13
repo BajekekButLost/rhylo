@@ -67,6 +67,9 @@ trait MediaPlayer2 {
 const BURST_INTERVAL: Duration = Duration::from_millis(100);
 const BURST_LENGTH: Duration = Duration::from_millis(3500);
 const STOP_SETTLE: Duration = Duration::from_millis(1200);
+const CALL_TIMEOUT: Duration = Duration::from_secs(2);
+const DESCRIBE_TIMEOUT: Duration = Duration::from_millis(300);
+const SLOW_RETRY: Duration = Duration::from_secs(10);
 
 enum SelEvent {
     Changed,
@@ -197,17 +200,34 @@ async fn describe(conn: &Connection, dbus: &DBusProxy<'_>, bus: &str) -> Option<
     })
 }
 
-async fn scan(conn: &Connection, dbus: &DBusProxy<'_>) -> Vec<PlayerInfo> {
+async fn scan(conn: &Connection, dbus: &DBusProxy<'_>, previous: &[PlayerInfo], slow: &mut HashMap<String, Instant>) -> Vec<PlayerInfo> {
     let names = dbus.list_names().await.unwrap_or_default();
+    let buses: Vec<String> = names.iter().map(|n| n.to_string()).filter(|n| n.starts_with(BUS_PREFIX)).collect();
+    let now = Instant::now();
+    slow.retain(|bus, until| *until > now && buses.contains(bus));
+    let described = futures::future::join_all(
+        buses
+            .iter()
+            .filter(|bus| !slow.contains_key(*bus))
+            .map(|bus| async move { (bus, tokio::time::timeout(DESCRIBE_TIMEOUT, describe(conn, dbus, bus)).await) }),
+    )
+    .await;
     let mut out = Vec::new();
-    for n in names {
-        let n = n.to_string();
-        if n.starts_with(BUS_PREFIX)
-            && let Some(info) = describe(conn, dbus, &n).await
-        {
-            out.push(info);
+    for (bus, result) in described {
+        match result {
+            Ok(info) => out.extend(info),
+            Err(_) => {
+                slow.insert(bus.clone(), now + SLOW_RETRY);
+            }
         }
     }
+    out.extend(
+        previous
+            .iter()
+            .filter(|p| slow.contains_key(&p.bus) && !out.iter().any(|o| o.bus == p.bus))
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
     out.sort_by(|a, b| a.bus.cmp(&b.bus));
     out
 }
@@ -264,7 +284,7 @@ pub async fn run(
     ev_tx: mpsc::UnboundedSender<PlayerEvent>,
 ) {
     loop {
-        match Connection::session().await {
+        match zbus::connection::Builder::session().method_timeout(CALL_TIMEOUT).build().await {
             Ok(conn) => {
                 if let Err(e) = run_conn(&conn, &mut cfg, &mut cmd_rx, &ev_tx).await {
                     let _ = ev_tx.send(PlayerEvent::Error(format!("media bus: {e}")));
@@ -289,7 +309,8 @@ async fn run_conn(
 ) -> zbus::Result<()> {
     let dbus = DBusProxy::new(conn).await?;
     let mut owners = dbus.receive_name_owner_changed().await?;
-    let mut players = scan(conn, &dbus).await;
+    let mut slow = HashMap::new();
+    let mut players = scan(conn, &dbus, &[], &mut slow).await;
     let _ = ev_tx.send(PlayerEvent::Players(players.clone()));
     let mut selected: Option<Selected> = None;
     let mut sel_stream: SelStream = Box::pin(stream::pending());
@@ -345,7 +366,7 @@ async fn run_conn(
                 if let Ok(args) = sig.args()
                     && args.name().as_str().starts_with(BUS_PREFIX)
                 {
-                    players = scan(conn, &dbus).await;
+                    players = scan(conn, &dbus, &players, &mut slow).await;
                     let _ = ev_tx.send(PlayerEvent::Players(players.clone()));
                     if selected.as_ref().is_some_and(|s| !players.iter().any(|p| p.bus == s.bus)) {
                         selected = None;
@@ -356,12 +377,12 @@ async fn run_conn(
             }
             _ = tokio::time::sleep_until(settle_at.unwrap_or_else(Instant::now).into()), if settle_at.is_some() => {
                 settle_at = None;
-                players = scan(conn, &dbus).await;
+                players = scan(conn, &dbus, &players, &mut slow).await;
                 let _ = ev_tx.send(PlayerEvent::Players(players.clone()));
                 need_reselect = true;
             }
             _ = rescan.tick() => {
-                let fresh = scan(conn, &dbus).await;
+                let fresh = scan(conn, &dbus, &players, &mut slow).await;
                 let statuses_changed = fresh.len() != players.len()
                     || fresh.iter().zip(players.iter()).any(|(a, b)| a.bus != b.bus || a.status != b.status);
                 if fresh != players {
@@ -416,7 +437,7 @@ async fn run_conn(
                                     settle_at = Some(Instant::now() + STOP_SETTLE);
                                 } else {
                                     settle_at = None;
-                                    players = scan(conn, &dbus).await;
+                                    players = scan(conn, &dbus, &players, &mut slow).await;
                                 }
                                 if let Some(p) = players.iter_mut().find(|p| p.bus == sel.bus) {
                                     p.status = snap.status;
