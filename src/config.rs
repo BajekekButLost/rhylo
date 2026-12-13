@@ -147,6 +147,13 @@ pub enum CoverCache {
     Stream,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoverShape {
+    Square,
+    Tall,
+}
+
 pub const SQUARE_QUALITIES: [u32; 6] = [486, 768, 960, 1080, 1920, 2160];
 pub const TALL_QUALITIES: [(u32, u32); 6] = [(486, 648), (664, 886), (830, 1108), (1080, 1440), (1662, 2216), (2048, 2732)];
 pub const COVER_CACHE_LIMITS_MB: [u32; 6] = [256, 512, 1024, 2048, 5120, 0];
@@ -160,6 +167,7 @@ pub struct AnimatedCoversConfig {
     pub play_when_paused: bool,
     pub square_quality: u32,
     pub tall_quality: u32,
+    pub expanded_shape: CoverShape,
     pub cache: CoverCache,
     pub cache_limit_mb: u32,
     pub lookup_days: u32,
@@ -173,6 +181,7 @@ impl Default for AnimatedCoversConfig {
             play_when_paused: false,
             square_quality: 1080,
             tall_quality: 1440,
+            expanded_shape: CoverShape::Square,
             cache: CoverCache::Disk,
             cache_limit_mb: 1024,
             lookup_days: 30,
@@ -957,6 +966,9 @@ mod tests {
         assert_eq!(expand(r#""animated""#), ImmersiveCover::Animated);
         assert_eq!(Config::parse("{}").unwrap().desktop.expand_immersive_cover, ImmersiveCover::On);
         assert!(Config::parse("{}").unwrap().desktop.edge_glow);
+        assert_eq!(Config::parse("{}").unwrap().desktop.animated_covers.expanded_shape, CoverShape::Square);
+        let shape = Config::parse(r#"{"desktop": {"animatedCovers": {"expandedShape": "tall"}}}"#).unwrap();
+        assert_eq!(shape.desktop.animated_covers.expanded_shape, CoverShape::Tall);
     }
 
     #[test]
