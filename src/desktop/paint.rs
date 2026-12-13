@@ -254,7 +254,7 @@ impl Pen<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn immersive_picture(&mut self, r: Rect, radius: f32, alpha: f32, cover: Cover, fades: [f32; 4], (vignette, blur): (f32, f32), [glow_l, glow_r]: [f32; 2]) {
+    pub fn immersive_picture(&mut self, r: Rect, radius: f32, alpha: f32, cover: Cover, fades: [f32; 4], (vignette, blur): (f32, f32), [(glow_l, reach_l), (glow_r, reach_r)]: [(f32, f32); 2]) {
         if alpha <= 0.001 {
             return;
         }
@@ -268,7 +268,7 @@ impl Pen<'_> {
         self.layer.quads.push(Quad {
             rect: [r.x - glow_l, r.y, r.w + glow_l + glow_r, r.h],
             shape: [radius, 0.0, 0.0, 0.0],
-            fill: [glow_l, glow_r, 0.0, 0.0],
+            fill: [glow_l, glow_r, reach_l.max(glow_l), reach_r.max(glow_r)],
             stroke: [0.0; 4],
             shade: crop,
             clip: self.clip,
