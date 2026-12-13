@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
+    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
     SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
@@ -542,8 +542,17 @@ fn desktop_sections() -> Vec<Section> {
                     "While the immersive album cover shows, the window splits evenly between the cover and the lyrics instead of 40/60, giving the cover more room. Animated only does this for albums with an animated cover.",
                     Kind::Choice {
                         options: &["Off", "Animated only", "On"],
-                        get: |c| ImmersiveCover::ALL.iter().position(|m| *m == c.desktop.expand_immersive_cover).unwrap_or(2),
+                        get: |c| ImmersiveCover::ALL.iter().position(|m| *m == c.desktop.expand_immersive_cover).unwrap_or(0),
                         set: |c, i| c.desktop.expand_immersive_cover = ImmersiveCover::ALL[i.min(2)],
+                    },
+                ),
+                setting(
+                    "desktop.edgeGlow",
+                    "Edge glow",
+                    "An animated immersive cover lights up the background beside it with the colours of its edges, like LEDs behind a TV. The cover moves in from the window edge to make room, unless it is expanded.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.edge_glow,
+                        set: |c, v| c.desktop.edge_glow = v,
                     },
                 ),
             ],
@@ -776,6 +785,16 @@ fn desktop_sections() -> Vec<Section> {
                         options: &["486x648", "664x886", "830x1108", "1080x1440", "1662x2216", "2048x2732"],
                         get: |c| nearest(&TALL_QUALITIES.map(|(_, h)| h), c.desktop.animated_covers.tall_quality),
                         set: |c, i| c.desktop.animated_covers.tall_quality = TALL_QUALITIES[i.min(5)].1,
+                    },
+                ),
+                setting(
+                    "desktop.animatedCovers.expandedShape",
+                    "Expanded cover shape",
+                    "Which animated cover the expanded immersive cover plays. Square fills the wider half better, Tall keeps the immersive cover's usual video.",
+                    Kind::Choice {
+                        options: &["Square", "Tall"],
+                        get: |c| (c.desktop.animated_covers.expanded_shape == CoverShape::Tall) as usize,
+                        set: |c, i| c.desktop.animated_covers.expanded_shape = if i == 1 { CoverShape::Tall } else { CoverShape::Square },
                     },
                 ),
             ],
