@@ -150,6 +150,7 @@ struct Shell {
     art_lightness: Option<f32>,
     art_tint: Option<logo::Tint>,
     logo_fade: logo::Fade,
+    logo_themed: bool,
     art_changed: bool,
     animated: animated::Animated,
     shown_key: Option<String>,
@@ -200,6 +201,7 @@ impl Shell {
             art_lightness: None,
             art_tint: None,
             logo_fade: logo::Fade::default(),
+            logo_themed: false,
             art_changed: false,
             animated,
             shown_key: None,
@@ -305,6 +307,9 @@ impl Shell {
         }
         if let Some(colors) = scenery::extract_frame(frame, &self.scenery.palette()) {
             self.scenery.follow(colors);
+            if self.logo_themed {
+                self.logo_fade.follow(logo::Tint::from_palette(&colors));
+            }
             self.video_colors = Some(now);
         }
     }
@@ -312,6 +317,9 @@ impl Shell {
     fn release_video_colors(&mut self) {
         if self.video_colors.take().is_some() {
             self.scenery.follow(self.still_colors);
+            if let Some(tint) = self.art_tint.filter(|_| self.logo_themed) {
+                self.logo_fade.follow(tint);
+            }
         }
     }
 
@@ -354,6 +362,7 @@ impl Shell {
         let Some(core) = self.core.as_ref() else { return };
         let app = &core.app;
         let themed = app.cfg.appearance.album_theming && app.track.is_some() && app.artwork.is_some();
+        self.logo_themed = themed;
         self.ui.logo = self.ui.logo.pick(self.art_lightness.filter(|_| themed));
         self.logo_fade.aim(self.art_tint.filter(|_| themed).unwrap_or(logo::Tint::BRAND));
         if self.icon != Some(self.ui.logo)

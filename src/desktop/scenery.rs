@@ -7,7 +7,7 @@ use crate::config::{DesktopConfig, Scenery as Mode};
 
 pub const FADE_SECS: f64 = 1.4;
 const MAX_STEP: f64 = 1.0 / 20.0;
-const FOLLOW_SECS: f64 = 0.9;
+pub const FOLLOW_SECS: f64 = 0.9;
 
 pub const RHYLO: [Rgb; 6] = [
     Rgb::new(0.16, 0.09, 0.30),

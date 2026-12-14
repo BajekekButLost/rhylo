@@ -117,32 +117,63 @@ impl Tint {
             accent: self.accent.mix(other.accent, t),
         }
     }
+
+    fn gap(&self, other: &Tint) -> f32 {
+        let d = |a: Rgb, b: Rgb| (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs());
+        (0..4).map(|i| d(self.blobs[i], other.blobs[i])).fold(d(self.accent, other.accent), f32::max)
+    }
 }
 
 pub struct Fade {
     now: Tint,
     before: Tint,
     blend: f64,
+    aimed: Tint,
+    target: Option<Tint>,
 }
 
 impl Default for Fade {
     fn default() -> Self {
-        Self { now: Tint::BRAND, before: Tint::BRAND, blend: 1.0 }
+        Self {
+            now: Tint::BRAND,
+            before: Tint::BRAND,
+            blend: 1.0,
+            aimed: Tint::BRAND,
+            target: None,
+        }
     }
 }
 
 impl Fade {
     pub fn aim(&mut self, target: Tint) {
-        if target != self.now {
+        if target != self.aimed {
+            self.aimed = target;
             self.before = self.current();
             self.now = target;
             self.blend = 0.0;
+            self.target = None;
         }
     }
 
+    pub fn follow(&mut self, target: Tint) {
+        self.target = Some(target);
+    }
+
     pub fn update(&mut self, dt: f64, speed: f32) -> bool {
-        self.blend = (self.blend + dt * super::motion::pace(speed) as f64 / scenery::FADE_SECS).min(1.0);
-        self.blend < 1.0
+        let pace = super::motion::pace(speed) as f64;
+        self.blend = (self.blend + dt * pace / scenery::FADE_SECS).min(1.0);
+        let mut moving = self.blend < 1.0;
+        if let Some(target) = self.target {
+            let k = (1.0 - (-dt * pace / scenery::FOLLOW_SECS).exp()) as f32;
+            self.now = self.now.mix(&target, k);
+            if self.now.gap(&target) < 0.002 {
+                self.now = target;
+                self.target = None;
+            } else {
+                moving = true;
+            }
+        }
+        moving
     }
 
     pub fn current(&self) -> Tint {
