@@ -173,6 +173,7 @@ pub fn to_json(data: &Value, fields: &[Field]) -> Value {
                 .iter()
                 .flat_map(|f| match f {
                     Field::Time => vec!["position", "length"],
+                    Field::Title => vec!["title", "cleanedTitle"],
                     f => vec![f.key()],
                 })
                 .collect();
@@ -301,6 +302,10 @@ mod tests {
         assert_eq!(to_json(&evil, &[Field::Title])["title"], "Song\u{1b}[2J\u{9b}31m\tB\nC");
         let picked = to_json(&json!({"ok": true, "title": "T", "position": 1.0, "length": 2.0, "text": "x"}), &[Field::Time, Field::Title]);
         assert_eq!(picked, json!({"title": "T", "position": 1.0, "length": 2.0}));
+        let featured = json!({"ok": true, "title": "T (feat. X)", "cleanedTitle": "T", "status": "playing"});
+        assert_eq!(to_json(&featured, &[Field::Title]), json!({"title": "T (feat. X)", "cleanedTitle": "T"}));
+        assert_eq!(to_json(&featured, &[Field::Status]), json!({"status": "playing"}));
+        assert_eq!(format(&featured, Field::Title), "T (feat. X)");
         assert_eq!(to_json(&json!({"ok": true, "text": "x"}), &[]), json!({"text": "x"}));
         assert_eq!(empty_reason(&json!({"status": "playing", "lyrics": "ready"})), None);
         assert!(empty_reason(&json!({"status": "paused", "lyrics": "not found"})).is_some());
