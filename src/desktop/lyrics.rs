@@ -25,6 +25,7 @@ pub struct Input<'a> {
     pub prepared: &'a Prepared,
     pub prepared_id: usize,
     pub credits_in_header: bool,
+    pub credit_source: Option<&'a str>,
     pub t: f64,
     pub length: f64,
     pub wall: f64,
@@ -174,6 +175,7 @@ impl LyricsView {
             show_cursor: input.cfg.controls.enabled,
             hover: input.hover,
             press: input.press,
+            credit_source: input.credit_source,
         };
         let out = pixel.render(&frame_input, input.prepared_id, cells, cells, (cw, ch));
         let canvas = &mut pixel.canvas;
@@ -225,7 +227,8 @@ impl LyricsView {
             let x = if center { area.x } else { placed.x + out.content_x };
             let width = if center { area.w } else { content_w - cw };
             let family = d.font_family.trim().to_string();
-            let lines = credit_lines(text, &input.prepared.lyrics.credits, input.credits_in_header, size * 0.4, width, &family, center);
+            let header = (input.credits_in_header, input.credit_source);
+            let lines = credit_lines(text, &input.prepared.lyrics.credits, header, size * 0.4, width, &family, center);
             let all_sung = input.prepared.all_sung(input.t);
             let alpha = input.reveal * if all_sung { 1.0 } else { 0.75 };
             draw_credits(layer, text, &lines, x, placed.y + cy, area, input.text, alpha, input.scale, &mut result);
@@ -386,8 +389,8 @@ fn initial(name: &str) -> String {
     name.chars().find(|c| c.is_alphanumeric()).map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect())
 }
 
-fn credit_lines(text: &mut Text, credits: &Credits, header: bool, size: f32, width: f32, family: &str, center: bool) -> Vec<CreditLine> {
-    let parts = crate::render::cell::layout::credit_parts(credits, header);
+fn credit_lines(text: &mut Text, credits: &Credits, (header, source): (bool, Option<&str>), size: f32, width: f32, family: &str, center: bool) -> Vec<CreditLine> {
+    let parts = crate::render::cell::layout::credit_parts(credits, header, source);
     let align = if center { Align::Center } else { Align::Left };
     let style = Style::new(size, 500, family).wrap(width).align(align);
     let mut out = Vec::new();
@@ -401,6 +404,9 @@ fn credit_lines(text: &mut Text, credits: &Credits, header: bool, size: f32, wid
     };
     if let Some(w) = &parts.written {
         line(text, w, None, false);
+    }
+    if let Some(s) = &parts.source {
+        line(text, s, None, true);
     }
     if let Some((short, url)) = &parts.provided {
         line(text, &format!("Lyrics provided by {short}"), url.clone(), true);

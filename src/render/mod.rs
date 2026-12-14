@@ -76,6 +76,7 @@ pub struct FrameInput<'a> {
     pub show_cursor: bool,
     pub hover: &'a [(f64, f32)],
     pub press: Option<(f64, f32)>,
+    pub credit_source: Option<&'a str>,
 }
 
 impl FrameInput<'_> {

@@ -220,6 +220,7 @@ impl View {
                 prepared: &prepared,
                 prepared_id: id,
                 credits_in_header: false,
+                credit_source: None,
                 t,
                 length: app.clock.duration.unwrap_or(0.0),
                 wall: ctx.wall,

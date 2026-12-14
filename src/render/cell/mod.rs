@@ -144,7 +144,7 @@ impl CellRenderer {
         {
             return l.clone();
         }
-        let l = Arc::new(build(prepared, opts));
+        let l = Arc::new(build(prepared, opts.clone()));
         self.layout = Some((prepared_id, opts, l.clone()));
         l
     }
@@ -165,6 +165,7 @@ impl CellRenderer {
             gap: input.appearance.line_gap,
             center: input.appearance.alignment == Alignment::Center,
             header: input.appearance.show_header,
+            source: input.credit_source.map(str::to_string),
         };
         let layout = self.layout_for(input.prepared, prepared_id, opts);
         let prepared = input.prepared;
@@ -709,6 +710,7 @@ mod tests {
             show_cursor: false,
             hover: &[],
             press: None,
+            credit_source: None,
         };
         let info = CellRenderer::default().render(&input, 1, area, &mut buf);
         assert_eq!(info.base, -1.0);

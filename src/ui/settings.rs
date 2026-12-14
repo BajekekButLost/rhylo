@@ -824,6 +824,7 @@ pub fn sections_for(cfg: &Config, pixel: bool, desktop: bool) -> Vec<Section> {
                 match i.label.as_str() {
                     "Cover art" => i.desc = "Show the album cover next to the lyrics.".into(),
                     "Track header" => i.desc = "Cover, title, artist, album and the sync source beside or above the lyrics.".into(),
+                    "Source in header" => i.desc = "Shows where the lyrics came from under the artist instead of at the end of the lyrics.".into(),
                     "Progress bar" => i.desc = "Song position with a bar you can click and drag to seek.".into(),
                     "Status bar" => {
                         i.desc = "Player, display switches, offset, Syncs, Library, Settings and fullscreen along the bottom of the window. Hidden in fullscreen; F11 or a double-click leaves it.".into()
@@ -1021,6 +1022,15 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     Kind::Toggle {
                         get: |c| c.appearance.show_header,
                         set: |c, v| c.appearance.show_header = v,
+                    },
+                ),
+                setting(
+                    "appearance.sourceInHeader",
+                    "Source in header",
+                    "Shows where the lyrics came from in the track header instead of at the end of the lyrics.",
+                    Kind::Toggle {
+                        get: |c| c.appearance.source_in_header,
+                        set: |c, v| c.appearance.source_in_header = v,
                     },
                 ),
                 setting(

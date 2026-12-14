@@ -529,6 +529,7 @@ pub struct AppearanceConfig {
     pub background: Background,
     pub album_art: bool,
     pub show_header: bool,
+    pub source_in_header: bool,
     pub show_progress: bool,
     pub show_status: bool,
     pub alignment: Alignment,
@@ -557,6 +558,7 @@ impl Default for AppearanceConfig {
             background: Background::Gradient,
             album_art: true,
             show_header: true,
+            source_in_header: true,
             show_progress: true,
             show_status: true,
             alignment: Alignment::Left,
@@ -970,6 +972,14 @@ mod tests {
         assert_eq!(shape.desktop.animated_covers.expanded_shape, CoverShape::Tall);
         assert!(Config::parse("{}").unwrap().desktop.immersive_vignette);
         assert!(!Config::parse(r#"{"desktop": {"immersiveVignette": false}}"#).unwrap().desktop.immersive_vignette);
+    }
+
+    #[test]
+    fn source_in_header_defaults_on_and_reads_off() {
+        assert!(Config::parse("{}").unwrap().appearance.source_in_header);
+        let off = Config::parse(r#"{"appearance": {"sourceInHeader": false}}"#).unwrap();
+        assert!(!off.appearance.source_in_header);
+        assert_eq!(Preset::detect(&off, true), Some(Preset::Rhylo));
     }
 
     #[test]

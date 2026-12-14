@@ -15,7 +15,7 @@ use crate::app::{App, LyricsState, Overlay};
 use crate::config::{ClickSeek, HoverHighlight, ImmersiveCover, SongSide, ToastPosition, VisualStyle, WindowLayout};
 use crate::render::effects::bloom;
 use crate::player::{Repeat, Status};
-use crate::ui::draw::{Target, fmt_time, source_line};
+use crate::ui::draw::{Target, credit_source, fmt_time, header_source};
 use crate::ui::keys::Action;
 
 pub const BRAND: Rgb = Rgb::new(0.97, 0.45, 0.52);
@@ -764,6 +764,7 @@ impl Ui {
             let t = app.song_time(ctx.now);
             let length = app.clock.duration.unwrap_or(0.0);
             let in_header = app.cfg.appearance.show_header;
+            let source = credit_source(app);
             let hover: Vec<(f64, f32)> = if app.cfg.desktop.hover_highlight == HoverHighlight::Colored {
                 self.lyric_hover.iter().map(|(time, k, _)| (*time, *k)).collect()
             } else {
@@ -775,6 +776,7 @@ impl Ui {
                     prepared: &prepared,
                     prepared_id: id,
                     credits_in_header: in_header,
+                    credit_source: source.as_deref(),
                     t,
                     length,
                     wall: ctx.wall,
@@ -1050,7 +1052,7 @@ impl Ui {
     fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx, morph: Option<(Rect, f32)>) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
-        let source = source_line(app);
+        let source = header_source(app);
         let artists = track.artists.join(", ");
         let controls = 26.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
         let below_for = |pen: &mut Pen, w: f32| {
@@ -1202,7 +1204,7 @@ impl Ui {
         let mark = pen.layer.mark();
         pen.fitted(&track.title, x, y, width, 21.0, 700, ink.t(0.97));
         pen.fitted(&track.artists.join(", "), x, y + 28.0 * s, width, 15.0, 500, ink.t(0.72));
-        let source = source_line(app);
+        let source = header_source(app);
         pen.fitted(&source, x, y + 50.0 * s, width, 12.5, 600, ink.a(0.9));
         pen.layer.fade(mark, alpha * text_in);
         pen.layer.slide(mark, ((1.0 - text_in) * 8.0 * s, 0.0));
