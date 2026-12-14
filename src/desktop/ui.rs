@@ -1055,7 +1055,7 @@ impl Ui {
         let source = header_source(app);
         let title = crate::title::shown(&track.title, &app.cfg);
         let artists = track.artists.join(", ");
-        let controls =26.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
+        let controls = 26.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
         let below_for = |pen: &mut Pen, w: f32| {
             let t = pen.clamp_lines(&title, 25.0, 700, w, 2).height + 4.0 * s;
             let a = pen.clamp_lines(&artists, 17.0, 500, w, 2).height + 3.0 * s;
