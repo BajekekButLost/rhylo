@@ -57,6 +57,7 @@ const IDLE_TICK: Duration = Duration::from_millis(250);
 const FULLSCREEN_SETTLE: Duration = Duration::from_secs(1);
 const CHROME_IDLE: Duration = Duration::from_millis(2600);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+const VIDEO_COLORS_EVERY: Duration = Duration::from_millis(450);
 const DEFAULT_INTERVAL: f64 = 1.0 / 60.0;
 
 pub enum UserEvent {
@@ -150,6 +151,8 @@ struct Shell {
     art_changed: bool,
     animated: animated::Animated,
     shown_key: Option<String>,
+    still_colors: [(crate::anim::Rgb, f32); 6],
+    video_colors: Option<Instant>,
     icon: Option<logo::Variant>,
     cursor_hidden: bool,
     cursor_icon: CursorIcon,
@@ -196,6 +199,8 @@ impl Shell {
             art_changed: false,
             animated,
             shown_key: None,
+            still_colors: scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
+            video_colors: None,
             icon: None,
             cursor_hidden: false,
             cursor_icon: CursorIcon::Default,
@@ -284,7 +289,25 @@ impl Shell {
             Some(img) => scenery::extract(img),
             None => scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
         };
+        self.still_colors = colors;
+        self.video_colors = None;
         self.scenery.set_palette(url, colors);
+    }
+
+    fn follow_video(&mut self, frame: &crate::covers::player::Frame, now: Instant) {
+        if self.video_colors.is_some_and(|at| now.duration_since(at) < VIDEO_COLORS_EVERY) {
+            return;
+        }
+        if let Some(colors) = scenery::extract_frame(frame, &self.scenery.palette()) {
+            self.scenery.follow(colors);
+            self.video_colors = Some(now);
+        }
+    }
+
+    fn release_video_colors(&mut self) {
+        if self.video_colors.take().is_some() {
+            self.scenery.follow(self.still_colors);
+        }
     }
 
     fn sync_video(&mut self, now: Instant) {
@@ -302,15 +325,18 @@ impl Shell {
                     if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
                         r.set_video(gpu, slot, &frame);
                     }
+                    self.follow_video(&frame, now);
                     self.animated.recycle(frame.data);
                 }
             }
             _ if key.is_some() && self.animated.gated() => {
                 self.ui.art.fade_clip();
                 self.shown_key = None;
+                self.release_video_colors();
             }
             _ if key.is_none() || (settled && !self.animated.resolving()) => {
                 self.ui.art.hide_clip();
+                self.release_video_colors();
                 if key.is_none() {
                     self.shown_key = None;
                 }
