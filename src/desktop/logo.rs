@@ -91,8 +91,9 @@ impl Tint {
 
     pub fn from_palette(colors: &[(Rgb, f32); 6]) -> Tint {
         let score = |(c, w): &(Rgb, f32)| {
-            let (_, s, l) = c.to_hsl();
-            w.max(0.0).sqrt() * (0.2 + s) * (1.0 - (l - 0.5).abs())
+            let (_, _, l) = c.to_hsl();
+            let chroma = c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b);
+            w.max(0.0).sqrt() * (0.04 + chroma) * (1.0 - (l - 0.5).abs())
         };
         let mut ranked: Vec<&(Rgb, f32)> = colors.iter().collect();
         ranked.sort_by(|a, b| score(b).total_cmp(&score(a)));
