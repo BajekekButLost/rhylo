@@ -178,7 +178,7 @@ fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
     let px = local * o.rect.zw;
     let far = o.rect.zw - px;
     let uv = o.shade.xy + local * o.shade.zw;
-    let blur = o.edge.w * (1.0 - smoothstep(o.mat.w * 0.5, o.mat.w * 0.88, far.y));
+    let blur = o.edge.w * (1.0 - smoothstep(o.mat.w * 0.4, o.mat.w * 0.74, far.y));
     var c = cover_at(o.extra.z, uv);
     if blur > 0.0005 {
         let squash = vec2<f32>(1.0, (o.shade.w * o.rect.z) / max(o.shade.z * o.rect.w, 0.0001));
