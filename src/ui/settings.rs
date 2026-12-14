@@ -546,6 +546,15 @@ fn desktop_sections() -> Vec<Section> {
                         set: |c, i| c.desktop.expand_immersive_cover = ImmersiveCover::ALL[i.min(2)],
                     },
                 ),
+                setting(
+                    "desktop.immersiveVignette",
+                    "Immersive cover vignette",
+                    "Darkens the immersive album cover towards the window edges.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.immersive_vignette,
+                        set: |c, v| c.desktop.immersive_vignette = v,
+                    },
+                ),
             ],
         },
         Section {
