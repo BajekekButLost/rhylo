@@ -168,6 +168,12 @@ fn fade_in(width: f32, dist: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
+const BLUR_TAPS: i32 = 48;
+
+fn dither(p: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
 fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
     let px = local * o.rect.zw;
     let far = o.rect.zw - px;
@@ -175,13 +181,18 @@ fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
     let blur = o.edge.w * (1.0 - smoothstep(o.mat.w * 0.5, o.mat.w * 0.88, far.y));
     var c = cover_at(o.extra.z, uv);
     if blur > 0.0005 {
-        var acc = c;
-        for (var i = 0; i < 24; i = i + 1) {
-            let a = f32(i) * 2.39996;
-            let r = sqrt((f32(i) + 0.5) / 24.0) * blur;
-            acc = acc + cover_at(o.extra.z, uv + vec2<f32>(cos(a), sin(a)) * r);
+        let squash = vec2<f32>(1.0, (o.shade.w * o.rect.z) / max(o.shade.z * o.rect.w, 0.0001));
+        let spin = dither(o.screen) * 6.2831853;
+        var acc = vec4<f32>(0.0);
+        var total = 0.0;
+        for (var i = 0; i < BLUR_TAPS; i = i + 1) {
+            let f = (f32(i) + 0.5) / f32(BLUR_TAPS);
+            let a = f32(i) * 2.39996 + spin;
+            let w = exp(-2.2 * f);
+            acc = acc + cover_at(o.extra.z, uv + vec2<f32>(cos(a), sin(a)) * squash * sqrt(f) * blur * 1.4) * w;
+            total = total + w;
         }
-        c = acc / 25.0;
+        c = acc / total;
     }
     let mask = fade_in(o.mat.x, px.x) * fade_in(o.mat.y, far.x) * fade_in(o.mat.z, px.y) * fade_in(o.mat.w, far.y);
     let reach = 0.3 * min(o.rect.z, o.rect.w);
