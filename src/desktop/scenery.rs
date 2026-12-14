@@ -1,6 +1,7 @@
 use image::RgbaImage;
 
 use super::renderer::SceneryUniform;
+use crate::covers::player::Frame;
 use crate::anim::Rgb;
 use crate::config::{DesktopConfig, Scenery as Mode};
 
@@ -64,7 +65,41 @@ pub fn extract(img: &RgbaImage) -> [(Rgb, f32); 6] {
     grade(arr)
 }
 
-fn cluster(px: &[[f32; 3]], mut centers: [[f32; 3]; 6], rounds: usize) -> [(Rgb, f32); 6] {
+pub fn extract_frame(frame: &Frame, current: &[[f32; 4]; 6]) -> Option<[(Rgb, f32); 6]> {
+    let px = frame_pixels(frame, 40)?;
+    let seeds = current.map(|c| [c[0], c[1], c[2]]);
+    let mut out = cluster(&px, seeds, 6);
+    let fallback = out.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1))?;
+    for c in out.iter_mut().filter(|c| c.1 <= 0.0) {
+        *c = (fallback.0, 0.0);
+    }
+    Some(grade(out))
+}
+
+fn frame_pixels(frame: &Frame, grid: u32) -> Option<Vec<[f32; 3]>> {
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    let luma = w * h;
+    let chroma = (w / 2) * (h / 2);
+    if w < 2 || h < 2 || frame.data.len() < luma + 2 * chroma {
+        return None;
+    }
+    let byte = |i: usize| frame.data[i] as f32 / 255.0;
+    let mut px = Vec::with_capacity((grid * grid) as usize);
+    for gy in 0..grid as usize {
+        let y = ((gy * 2 + 1) * h / (grid as usize * 2)).min(h - 1);
+        for gx in 0..grid as usize {
+            let x = ((gx * 2 + 1) * w / (grid as usize * 2)).min(w - 1);
+            let c = (y / 2).min(h / 2 - 1) * (w / 2) + (x / 2).min(w / 2 - 1);
+            let l = (byte(y * w + x) - 0.0627451) * 1.1643836;
+            let u = (byte(luma + c) - 0.5019608) * 1.1383929;
+            let v = (byte(luma + chroma + c) - 0.5019608) * 1.1383929;
+            px.push([l + 1.5748 * v, l - 0.1873 * u - 0.4681 * v, l + 1.8556 * u].map(|k| k.clamp(0.0, 1.0)));
+        }
+    }
+    Some(px)
+}
+
+fn cluster(px: &[[f32; 3]],mut centers: [[f32; 3]; 6], rounds: usize) -> [(Rgb, f32); 6] {
     let mut counts = [0usize; 6];
     for _ in 0..rounds {
         let mut sums = [[0f32; 3]; 6];
@@ -183,4 +218,29 @@ fn drift(t: f64) -> [[f32; 4]; 2] {
 fn ease(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid(w: u32, h: u32, (y, u, v): (u8, u8, u8)) -> Frame {
+        let luma = (w * h) as usize;
+        let chroma = luma / 4;
+        let mut data = vec![y; luma];
+        data.extend(std::iter::repeat_n(u, chroma));
+        data.extend(std::iter::repeat_n(v, chroma));
+        Frame { width: w, height: h, data }
+    }
+
+    #[test]
+    fn video_frames_give_their_own_colours() {
+        let start = palette_of(&RHYLO.map(|c| (c, 1.0 / 6.0)));
+        let red = extract_frame(&solid(64, 48, (63, 102, 240)), &start).unwrap();
+        let (main, share) = red.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        assert!(share > 0.99);
+        assert!(main.r > 0.6 && main.g < 0.2 && main.b < 0.2, "{main:?}");
+        assert!(red.iter().all(|c| (c.0.r - main.r).abs() < 0.01));
+        assert!(extract_frame(&Frame { width: 64, height: 48, data: vec![0; 10] }, &start).is_none());
+    }
 }
