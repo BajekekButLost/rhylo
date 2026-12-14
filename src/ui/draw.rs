@@ -214,6 +214,14 @@ pub fn source_line(app: &App) -> String {
     }
 }
 
+pub fn credit_source(app: &App) -> Option<String> {
+    (!app.cfg.appearance.source_in_header && matches!(app.lyrics, LyricsState::Ready { .. })).then(|| source_line(app))
+}
+
+pub fn header_source(app: &App) -> String {
+    credit_source(app).map_or_else(|| source_line(app), |_| String::new())
+}
+
 pub fn album_line(track: &crate::player::TrackMeta) -> String {
     let album = track.album.clone().unwrap_or_default();
     if album.is_empty() { track.album_artists.join(", ") } else { album }
@@ -256,7 +264,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) -> Option<Placement> {
     let width = (inner.x + inner.width).saturating_sub(text_x) as usize;
     let source = match &app.lyrics {
         LyricsState::Loading | LyricsState::Waiting => format!("{} looking for lyrics", spinner(app)),
-        _ => source_line(app),
+        _ => header_source(app),
     };
     let album = album_line(track);
     let lines = vec![
@@ -303,6 +311,7 @@ fn draw_lyrics(f: &mut Frame, app: &mut App, area: Rect, now: Instant, dt: f64, 
             let wall = app.wall();
             let screen_height = f.area().height;
             let show_cursor = app.cfg.controls.enabled;
+            let source = credit_source(app);
             if app.pixel_active()
                 && let Some(cell) = app.caps.cell_px
             {
@@ -323,12 +332,13 @@ fn draw_lyrics(f: &mut Frame, app: &mut App, area: Rect, now: Instant, dt: f64, 
                     show_cursor,
                     hover: &[],
                     press: None,
-                    credit_source: None,
+                    credit_source: source.as_deref(),
                 };
                 let pixel = app.pixel.as_mut().unwrap();
                 let out = pixel.render(&input, id, screen, area, cell);
                 if let Some(cy) = out.credits_y {
-                    draw_pixel_credits(f, &theme, &prepared.lyrics.credits, area, cell, cy, out.content_x, prepared.all_sung(t), app.cfg.appearance.show_header, links);
+                    let header = (app.cfg.appearance.show_header, source.as_deref());
+                    draw_pixel_credits(f, &theme, &prepared.lyrics.credits, area, cell, cy, out.content_x, prepared.all_sung(t), header, links);
                 }
                 if show_cursor && app.follow.manual && out.info.cursor_item.is_some() {
                     let y = area.y + (area.height as f32 * 0.4) as u16;
@@ -354,7 +364,7 @@ fn draw_lyrics(f: &mut Frame, app: &mut App, area: Rect, now: Instant, dt: f64, 
                 show_cursor,
                 hover: &[],
                 press: None,
-                credit_source: None,
+                credit_source: source.as_deref(),
             };
             let info = app.cell.render(&input, id, area, f.buffer_mut());
             links.extend(info.links.iter().cloned());
@@ -406,12 +416,12 @@ fn draw_pixel_credits(
     credits_y: f32,
     content_x: f32,
     all_sung: bool,
-    header: bool,
+    (header, source): (bool, Option<&str>),
     links: &mut Vec<LinkSpan>,
 ) {
     let col = (content_x / cell.0).round() as u16;
     let width = (area.x + area.width).saturating_sub(col + 2);
-    let rows = crate::render::cell::layout::credit_rows(credits, width, crate::render::cell::layout::Align::Left, header, None);
+    let rows = crate::render::cell::layout::credit_rows(credits, width, crate::render::cell::layout::Align::Left, header, source);
     let first = (credits_y / cell.1).ceil() as i32;
     let screen_h = f.area().height;
     for (i, row) in rows.iter().enumerate() {

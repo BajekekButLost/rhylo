@@ -329,7 +329,7 @@ pub fn credit_parts(credits: &Credits, header: bool, source: Option<&str>) -> Cr
     let source = source.filter(|s| !s.is_empty()).map(str::to_string);
     let mut provided = None;
     let credit = credits.provider_credit.as_ref().map(|c| (c.clone(), credits.provider_url.clone()));
-    if credit.is_none() && !(header && provider_in_header(credits)) {
+    if credit.is_none() && !((header || source.is_some()) && provider_in_header(credits)) {
         let mut short = credits.provider.clone();
         if let Some(src) = &credits.source {
             short.push_str(&format!(" · {src}"));
@@ -792,6 +792,9 @@ mod tests {
         let rows = credit_rows(&bare, 60, Align::Left, true, Some("lrc.red · Line synced"));
         assert_eq!(rows.iter().map(row_text).collect::<Vec<_>>(), ["lrc.red · Line synced", "Lyrics provided by lrc.red"]);
         assert_eq!(credit_rows(&bare, 60, Align::Left, true, Some("")).len(), 1);
+        let hidden = credit_rows(&credits, 60, Align::Left, false, source);
+        assert_eq!(hidden.len(), 3);
+        assert_eq!(row_text(&hidden[1]), "Spotify · Spicy Lyrics · Word synced");
     }
 
     #[test]
