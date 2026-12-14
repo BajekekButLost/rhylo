@@ -96,6 +96,7 @@ pub struct DesktopConfig {
     pub song_side: SongSide,
     pub immersive_cover: ImmersiveCover,
     pub expand_immersive_cover: ImmersiveCover,
+    pub immersive_vignette: bool,
     pub toast_position: ToastPosition,
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
@@ -207,6 +208,7 @@ impl Default for DesktopConfig {
             song_side: SongSide::Left,
             immersive_cover: ImmersiveCover::Animated,
             expand_immersive_cover: ImmersiveCover::Off,
+            immersive_vignette: true,
             toast_position: ToastPosition::Bottom,
             start_fullscreen: false,
             hide_cursor: true,
@@ -966,6 +968,8 @@ mod tests {
         assert_eq!(Config::parse("{}").unwrap().desktop.animated_covers.expanded_shape, CoverShape::Square);
         let shape = Config::parse(r#"{"desktop": {"animatedCovers": {"expandedShape": "tall"}}}"#).unwrap();
         assert_eq!(shape.desktop.animated_covers.expanded_shape, CoverShape::Tall);
+        assert!(Config::parse("{}").unwrap().desktop.immersive_vignette);
+        assert!(!Config::parse(r#"{"desktop": {"immersiveVignette": false}}"#).unwrap().desktop.immersive_vignette);
     }
 
     #[test]
