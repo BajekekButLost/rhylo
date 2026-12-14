@@ -835,6 +835,7 @@ impl PixelRenderer {
             width,
             crate::render::cell::layout::Align::Left,
             input.appearance.show_header,
+            input.credit_source,
         )
         .len();
         if rows > 0 {
@@ -1785,6 +1786,7 @@ mod tests {
                     show_cursor: false,
                     hover: &[],
                     press: None,
+                    credit_source: None,
                 };
                 renderer.render(&input, 1 + name.len(), screen, area, (10.0, 22.0));
             }
@@ -1835,6 +1837,7 @@ mod tests {
                         show_cursor: false,
                         hover: &[],
                         press: None,
+                        credit_source: None,
                     };
                     renderer.render(&input, 7, screen, area, (10.0, 22.0));
                     frame += 1;

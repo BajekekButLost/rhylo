@@ -174,6 +174,7 @@ impl LyricsView {
             show_cursor: input.cfg.controls.enabled,
             hover: input.hover,
             press: input.press,
+            credit_source: None,
         };
         let out = pixel.render(&frame_input, input.prepared_id, cells, cells, (cw, ch));
         let canvas = &mut pixel.canvas;
@@ -387,7 +388,7 @@ fn initial(name: &str) -> String {
 }
 
 fn credit_lines(text: &mut Text, credits: &Credits, header: bool, size: f32, width: f32, family: &str, center: bool) -> Vec<CreditLine> {
-    let parts = crate::render::cell::layout::credit_parts(credits, header);
+    let parts = crate::render::cell::layout::credit_parts(credits, header, None);
     let align = if center { Align::Center } else { Align::Left };
     let style = Style::new(size, 500, family).wrap(width).align(align);
     let mut out = Vec::new();

@@ -78,7 +78,7 @@ pub struct Layout {
     pub items_end: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutOptions {
     pub width: u16,
     pub romanization: bool,
@@ -87,6 +87,7 @@ pub struct LayoutOptions {
     pub gap: u16,
     pub center: bool,
     pub header: bool,
+    pub source: Option<String>,
 }
 
 struct Token {
@@ -297,6 +298,7 @@ pub const PEOPLE_ROWS: usize = 2;
 
 pub struct CreditParts {
     pub written: Option<String>,
+    pub source: Option<String>,
     pub provided: Option<(String, Option<String>)>,
     pub credit: Option<(String, Option<String>)>,
     pub people: Vec<Contributor>,
@@ -322,8 +324,9 @@ impl CreditParts {
     }
 }
 
-pub fn credit_parts(credits: &Credits, header: bool) -> CreditParts {
+pub fn credit_parts(credits: &Credits, header: bool, source: Option<&str>) -> CreditParts {
     let written = (!credits.songwriters.is_empty()).then(|| format!("Written by {}", credits.songwriters.join(", ")));
+    let source = source.filter(|s| !s.is_empty()).map(str::to_string);
     let mut provided = None;
     let credit = credits.provider_credit.as_ref().map(|c| (c.clone(), credits.provider_url.clone()));
     if credit.is_none() && !(header && provider_in_header(credits)) {
@@ -335,22 +338,26 @@ pub fn credit_parts(credits: &Credits, header: bool) -> CreditParts {
     }
     CreditParts {
         written,
+        source,
         provided,
         credit,
         people: credits.contributors.clone(),
     }
 }
 
-pub fn credit_rows(credits: &Credits, width: u16, align: Align, header: bool) -> Vec<Row> {
-    let parts = credit_parts(credits, header);
+pub fn credit_rows(credits: &Credits, width: u16, align: Align, header: bool, source: Option<&str>) -> Vec<Row> {
+    let parts = credit_parts(credits, header, source);
     if crate::front::desktop() {
         return desktop_credit_rows(parts, width, align);
     }
     let mut rows = Vec::new();
     let segments = parts.segments();
-    let CreditParts { written, provided, .. } = parts;
+    let CreditParts { written, source, provided, .. } = parts;
     if let Some(written) = written {
         rows.extend(text_rows(&written, width, RowKind::Credit { emphasis: false }, align, None));
+    }
+    if let Some(source) = source {
+        rows.extend(text_rows(&source, width, RowKind::Credit { emphasis: true }, align, None));
     }
     if let Some((short, url)) = provided {
         let long = format!("Lyrics provided by {short}");
@@ -375,6 +382,9 @@ fn desktop_credit_rows(parts: CreditParts, width: u16, align: Align) -> Vec<Row>
     let mut rows = Vec::new();
     if let Some(written) = &parts.written {
         rows.extend(text_rows(written, width, RowKind::Credit { emphasis: false }, align, None));
+    }
+    if let Some(source) = &parts.source {
+        rows.extend(text_rows(source, width, RowKind::Credit { emphasis: true }, align, None));
     }
     if let Some((short, url)) = &parts.provided {
         rows.extend(text_rows(&format!("Lyrics provided by {short}"), width, RowKind::Credit { emphasis: true }, align, url.clone()));
@@ -511,7 +521,7 @@ pub fn build(prepared: &Prepared, opts: LayoutOptions) -> Layout {
     }
 
     let credit_align = if opts.center { Align::Center } else { Align::Left };
-    let credits = credit_rows(&prepared.lyrics.credits, width, credit_align, opts.header);
+    let credits = credit_rows(&prepared.lyrics.credits, width, credit_align, opts.header, opts.source.as_deref());
     let h = credits.len();
     top += 1;
     blocks.push(Block {
@@ -637,6 +647,7 @@ mod tests {
                 gap: 1,
                 center: false,
                 header: true,
+                source: None,
             },
         );
         assert_eq!(l.blocks[0].rows[0].align, Align::Right);
@@ -672,7 +683,7 @@ mod tests {
 
     #[test]
     fn spicy_credit_is_one_line_under_the_header() {
-        let rows = credit_rows(&spicy_credits(), 60, Align::Left, true);
+        let rows = credit_rows(&spicy_credits(), 60, Align::Left, true, None);
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert_eq!(row_text(row), "Synced by ana · Uploaded by bo");
@@ -685,10 +696,10 @@ mod tests {
 
     #[test]
     fn spicy_credit_names_the_provider_without_the_header() {
-        let rows = credit_rows(&spicy_credits(), 60, Align::Left, false);
+        let rows = credit_rows(&spicy_credits(), 60, Align::Left, false, None);
         assert_eq!(rows.len(), 2);
         assert_eq!(row_text(&rows[0]), "Lyrics provided by Spicy Lyrics · Community sync");
-        let narrow = credit_rows(&spicy_credits(), 20, Align::Left, true);
+        let narrow = credit_rows(&spicy_credits(), 20, Align::Left, true, None);
         assert_eq!(narrow.len(), 2);
         assert_eq!(row_text(&narrow[1]), "Uploaded by bo");
     }
@@ -700,7 +711,7 @@ mod tests {
             provider_url: Some("https://lrc.red".into()),
             ..Default::default()
         };
-        let rows = credit_rows(&credits, 60, Align::Left, true);
+        let rows = credit_rows(&credits, 60, Align::Left, true, None);
         assert_eq!(rows.len(), 1);
         assert_eq!(row_text(&rows[0]), "Lyrics provided by lrc.red");
         assert_eq!(rows[0].links[0].url, "https://lrc.red");
@@ -716,8 +727,8 @@ mod tests {
             ..Default::default()
         };
         assert!(provider_in_header(&credits));
-        assert!(credit_rows(&credits, 60, Align::Left, true).is_empty());
-        let rows = credit_rows(&credits, 60, Align::Left, false);
+        assert!(credit_rows(&credits, 60, Align::Left, true, None).is_empty());
+        let rows = credit_rows(&credits, 60, Align::Left, false, None);
         assert_eq!(rows.len(), 1);
         assert_eq!(row_text(&rows[0]), "Lyrics provided by lrcmux · Deezer");
         assert_eq!(rows[0].links[0].url, crate::providers::lrcmux::URL);
@@ -738,13 +749,13 @@ mod tests {
             ..Default::default()
         };
         for header in [true, false] {
-            let rows = credit_rows(&credits, 60, Align::Left, header);
+            let rows = credit_rows(&credits, 60, Align::Left, header, None);
             assert_eq!(rows.len(), 1);
             assert_eq!(row_text(&rows[0]), "Lyrics from Unison · submitted by boidu");
             assert_eq!(rows[0].links[0].url, "https://unison.betterlyrics.org/song/v1");
             assert_eq!(rows[0].links[1].url, "https://unison.betterlyrics.org/curator/k1");
         }
-        let narrow = credit_rows(&credits, 20, Align::Left, true);
+        let narrow = credit_rows(&credits, 20, Align::Left, true, None);
         assert_eq!(narrow.len(), 2);
         assert_eq!(row_text(&narrow[0]), "Lyrics from Unison");
         assert_eq!(row_text(&narrow[1]), "submitted by boidu");
@@ -752,11 +763,35 @@ mod tests {
 
     #[test]
     fn desktop_reserves_room_for_the_avatar_row() {
-        let rows = desktop_credit_rows(credit_parts(&spicy_credits(), true), 60, Align::Left);
+        let rows = desktop_credit_rows(credit_parts(&spicy_credits(), true, None), 60, Align::Left);
         assert_eq!(rows.len(), PEOPLE_ROWS);
-        let rows = desktop_credit_rows(credit_parts(&spicy_credits(), false), 60, Align::Left);
+        let rows = desktop_credit_rows(credit_parts(&spicy_credits(), false, None), 60, Align::Left);
         assert_eq!(rows.len(), 1 + PEOPLE_ROWS);
         assert_eq!(row_text(&rows[0]), "Lyrics provided by Spicy Lyrics · Community sync");
+    }
+
+    #[test]
+    fn source_sits_between_the_writers_and_the_credits() {
+        let mut credits = spicy_credits();
+        credits.songwriters = vec!["Writer One".into()];
+        let source = Some("Spotify · Spicy Lyrics · Word synced");
+        let rows = credit_rows(&credits, 60, Align::Left, true, source);
+        assert_eq!(rows.iter().map(row_text).collect::<Vec<_>>(), [
+            "Written by Writer One",
+            "Spotify · Spicy Lyrics · Word synced",
+            "Synced by ana · Uploaded by bo"
+        ]);
+        let rows = desktop_credit_rows(credit_parts(&credits, true, source), 60, Align::Left);
+        assert_eq!(rows.len(), 2 + PEOPLE_ROWS);
+        assert_eq!(row_text(&rows[1]), "Spotify · Spicy Lyrics · Word synced");
+        let bare = Credits {
+            provider: "lrc.red".into(),
+            provider_url: Some("https://lrc.red".into()),
+            ..Default::default()
+        };
+        let rows = credit_rows(&bare, 60, Align::Left, true, Some("lrc.red · Line synced"));
+        assert_eq!(rows.iter().map(row_text).collect::<Vec<_>>(), ["lrc.red · Line synced", "Lyrics provided by lrc.red"]);
+        assert_eq!(credit_rows(&bare, 60, Align::Left, true, Some("")).len(), 1);
     }
 
     #[test]
@@ -764,6 +799,6 @@ mod tests {
         let mut credits = spicy_credits();
         credits.contributors[1].name = "ANA".into();
         credits.contributors[1].url = credits.contributors[0].url.clone();
-        assert_eq!(credit_parts(&credits, true).distinct_people().len(), 1);
+        assert_eq!(credit_parts(&credits, true, None).distinct_people().len(), 1);
     }
 }

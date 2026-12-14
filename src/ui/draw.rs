@@ -323,6 +323,7 @@ fn draw_lyrics(f: &mut Frame, app: &mut App, area: Rect, now: Instant, dt: f64, 
                     show_cursor,
                     hover: &[],
                     press: None,
+                    credit_source: None,
                 };
                 let pixel = app.pixel.as_mut().unwrap();
                 let out = pixel.render(&input, id, screen, area, cell);
@@ -353,6 +354,7 @@ fn draw_lyrics(f: &mut Frame, app: &mut App, area: Rect, now: Instant, dt: f64, 
                 show_cursor,
                 hover: &[],
                 press: None,
+                credit_source: None,
             };
             let info = app.cell.render(&input, id, area, f.buffer_mut());
             links.extend(info.links.iter().cloned());
@@ -409,7 +411,7 @@ fn draw_pixel_credits(
 ) {
     let col = (content_x / cell.0).round() as u16;
     let width = (area.x + area.width).saturating_sub(col + 2);
-    let rows = crate::render::cell::layout::credit_rows(credits, width, crate::render::cell::layout::Align::Left, header);
+    let rows = crate::render::cell::layout::credit_rows(credits, width, crate::render::cell::layout::Align::Left, header, None);
     let first = (credits_y / cell.1).ceil() as i32;
     let screen_h = f.area().height;
     for (i, row) in rows.iter().enumerate() {
