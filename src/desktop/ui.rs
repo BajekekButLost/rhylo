@@ -1086,7 +1086,8 @@ impl Ui {
             let inner = full.w * 0.5;
             let bottom = full.bottom() - i_anchor.bottom() + full.h * 0.16;
             let fades = if app.cfg.desktop.song_side == SongSide::Right { [inner, 0.0, 0.0, bottom] } else { [0.0, inner, 0.0, bottom] };
-            self.immersive_cover(pen, full.lerp(&small, p), fades, p);
+            let vignette = self.motion.toward(motion::key("immersive-vignette", 0), app.cfg.desktop.immersive_vignette, motion::OPEN, motion::CLOSE, motion::EASE);
+            self.immersive_cover(pen, full.lerp(&small, p), fades, (p, vignette));
             if k < 1.0 {
                 pen.layer.fade(mark, k);
             }
@@ -1150,13 +1151,13 @@ impl Ui {
         }
     }
 
-    fn immersive_cover(&mut self, pen: &mut Pen, r: Rect, fades: [f32; 4], p: f32) {
+    fn immersive_cover(&mut self, pen: &mut Pen, r: Rect, fades: [f32; 4], (p, vignette): (f32, f32)) {
         let s = pen.scale;
         let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
         let calm = 1.0 - p;
         let radius = r.w.min(r.h) * 0.06 * p;
         let fades = fades.map(|f| f * calm);
-        let look = (0.5 * calm, 0.03 * calm);
+        let look = (0.5 * calm * vignette, 0.03 * calm);
         if p > 0.0 {
             pen.panel(r, &Panel {
                 shadow: 34.0 * s,
