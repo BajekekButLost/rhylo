@@ -148,7 +148,7 @@ ShellRoot {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.margins: 18
-                text: lyrics.track && lyrics.track.title ? `${lyrics.track.title} · ${lyrics.track.artist}` : "Nothing playing"
+                text: lyrics.track && lyrics.track.title ? `${lyrics.track.cleanedTitle || lyrics.track.title} · ${lyrics.track.artist}` : "Nothing playing"
                 elide: Text.ElideRight
                 color: "#9ea0b4"
                 font.pixelSize: 13
