@@ -460,8 +460,8 @@ impl Shell {
     fn sync_title(&mut self) {
         let Some(core) = self.core.as_ref() else { return };
         let title = match core.app.track.as_ref() {
-            Some(t) if !t.artists.is_empty() => format!("{} — {} · Rhylo", t.title, t.artists.join(", ")),
-            Some(t) if !t.title.is_empty() => format!("{} · Rhylo", t.title),
+            Some(t) if !t.artists.is_empty() => format!("{} — {} · Rhylo", crate::title::shown(&t.title, &core.app.cfg), t.artists.join(", ")),
+            Some(t) if !t.title.is_empty() => format!("{} · Rhylo", crate::title::shown(&t.title, &core.app.cfg)),
             _ => "Rhylo".to_string(),
         };
         if title != self.title {

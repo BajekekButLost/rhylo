@@ -255,7 +255,7 @@ fn strip(ui: &mut Ui, pen: &mut Pen, app: &App, inner: Rect, selected: usize, in
             if let Some(a) = &q.album {
                 line = if line.is_empty() { a.clone() } else { format!("{line} · {a}") };
             }
-            (q.title, line)
+            (crate::title::shown(&q.title, &app.cfg).into_owned(), line)
         }
         None => ("Nothing is playing".to_string(), String::new()),
     };

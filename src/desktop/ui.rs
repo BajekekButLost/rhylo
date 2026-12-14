@@ -1053,10 +1053,11 @@ impl Ui {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
         let source = header_source(app);
+        let title = crate::title::shown(&track.title, &app.cfg);
         let artists = track.artists.join(", ");
-        let controls = 26.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
+        let controls =26.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
         let below_for = |pen: &mut Pen, w: f32| {
-            let t = pen.clamp_lines(&track.title, 25.0, 700, w, 2).height + 4.0 * s;
+            let t = pen.clamp_lines(&title, 25.0, 700, w, 2).height + 4.0 * s;
             let a = pen.clamp_lines(&artists, 17.0, 500, w, 2).height + 3.0 * s;
             controls + t + a + if source.is_empty() { 0.0 } else { 22.0 * s }
         };
@@ -1122,9 +1123,9 @@ impl Ui {
         let mut y = cover.bottom() + 26.0 * s;
         if side_a > 0.0 {
             let mark = pen.layer.mark();
-            let title = pen.clamp_lines(&track.title, 25.0, 700, width, 2);
-            pen.shaped(&title, r.x, y, ink.t(0.97));
-            y += title.height + 4.0 * s;
+            let shaped = pen.clamp_lines(&title, 25.0, 700, width, 2);
+            pen.shaped(&shaped, r.x, y, ink.t(0.97));
+            y += shaped.height + 4.0 * s;
             let artists = pen.clamp_lines(&artists, 17.0, 500, width, 2);
             pen.shaped(&artists, r.x, y, ink.t(0.74));
             y += artists.height + 3.0 * s;
@@ -1202,7 +1203,7 @@ impl Ui {
     fn stacked_text(pen: &mut Pen, app: &App, track: &crate::player::TrackMeta, (x, y): (f32, f32), width: f32, ink: &Ink, (alpha, text_in): (f32, f32)) {
         let s = pen.scale;
         let mark = pen.layer.mark();
-        pen.fitted(&track.title, x, y, width, 21.0, 700, ink.t(0.97));
+        pen.fitted(&crate::title::shown(&track.title, &app.cfg), x, y, width, 21.0, 700, ink.t(0.97));
         pen.fitted(&track.artists.join(", "), x, y + 28.0 * s, width, 15.0, 500, ink.t(0.72));
         let source = header_source(app);
         pen.fitted(&source, x, y + 50.0 * s, width, 12.5, 600, ink.a(0.9));
