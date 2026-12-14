@@ -269,7 +269,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) -> Option<Placement> {
     let album = album_line(track);
     let lines = vec![
         Line::from(Span::styled(
-            truncate(&track.title, width),
+            truncate(&crate::title::shown(&track.title, &app.cfg), width),
             ink(theme, 0.95).add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(truncate(&track.artists.join(", "), width), ink(theme, 0.72))),
@@ -871,7 +871,7 @@ pub fn sync_status(app: &App, picker: &crate::app::SyncPicker) -> String {
 pub fn library_head(app: &App, d: &LibraryDialog) -> (String, String) {
     match &d.track {
         Some((q, identity)) => {
-            let mut s = format!("{} — {}", q.title, q.artist_line());
+            let mut s = format!("{} — {}", crate::title::shown(&q.title, &app.cfg), q.artist_line());
             if let Some(a) = &q.album {
                 s.push_str(&format!(" · {a}"));
             }

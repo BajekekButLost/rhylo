@@ -21,6 +21,7 @@ mod spicy_bridge;
 mod state;
 mod term;
 mod theme;
+mod title;
 mod tui;
 mod ui;
 mod update;

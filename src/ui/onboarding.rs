@@ -549,7 +549,7 @@ pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, St
             Some(s) => {
                 out.push((Tone::Good, format!("✓ Following {}", s.player.display_name())));
                 if let Some(t) = &s.track {
-                    out.push((Tone::Note, format!("{} {} — {}", s.status.icon(), t.title, t.artists.join(", "))));
+                    out.push((Tone::Note, format!("{} {} — {}", s.status.icon(), crate::title::shown(&t.title, cfg), t.artists.join(", "))));
                 }
             }
             None => {
@@ -585,7 +585,7 @@ pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, St
             }
         }
         Step::Song => {
-            let title = app.track.as_ref().map(|t| t.title.clone()).unwrap_or_default();
+            let title = app.track.as_ref().map(|t| crate::title::shown(&t.title, cfg).into_owned()).unwrap_or_default();
             match &app.lyrics {
                 LyricsState::NoPlayer if app.snapshot.is_none() => {
                     out.push((Tone::Wait, format!("{spin} Waiting for {}…", player_name(app))));

@@ -1034,6 +1034,15 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "appearance.cleanTitles",
+                    "Clean titles",
+                    "Hides the featured artists, like \"(feat. …)\", from the song title.",
+                    Kind::Toggle {
+                        get: |c| c.appearance.clean_titles,
+                        set: |c, v| c.appearance.clean_titles = v,
+                    },
+                ),
+                setting(
                     "appearance.showProgress",
                     "Progress bar",
                     "Song position below the lyrics.",

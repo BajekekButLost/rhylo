@@ -91,7 +91,7 @@ pub fn snapshot(app: &App, now: Instant) -> Value {
     let mut v = json!({
         "status": status(app),
         "player": app.snapshot.as_ref().map(|s| s.player.display_name()).unwrap_or_default(),
-        "title": track.map(|t| t.title.clone()).unwrap_or_default(),
+        "title": track.map(|t| crate::title::shown(&t.title, &app.cfg).into_owned()).unwrap_or_default(),
         "artist": track.map(|t| t.query().artist_line()).unwrap_or_default(),
         "artists": track.map(|t| t.query().artists).unwrap_or_default(),
         "album": track.and_then(|t| t.album.clone()).unwrap_or_default(),

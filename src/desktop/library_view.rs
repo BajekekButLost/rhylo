@@ -264,7 +264,7 @@ fn now_playing(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, r: Rect
                 }
                 pen.label_mid(text, pill.x + 8.0 * s + iw, mid, 11.0, 600, ink.t(0.95 * fade));
             }
-            pen.fitted(&q.title, tx, r.y + 35.0 * s, tw, 19.0, 700, ink.t(0.97 * fade));
+            pen.fitted(&crate::title::shown(&q.title, &app.cfg), tx, r.y + 35.0 * s, tw, 19.0, 700, ink.t(0.97 * fade));
             let mut sub = q.artist_line();
             if let Some(a) = q.album.as_deref().filter(|a| !a.is_empty()) {
                 sub = if sub.is_empty() { a.to_string() } else { format!("{sub} · {a}") };
@@ -367,7 +367,8 @@ fn import_page(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, body: R
     let hw = pen.label_mid("Import lyrics", hx, bc + 8.0 * s, 20.0, 700, ink.t(0.96 * fade));
     if let Some((q, _)) = &d.track {
         let x = hx + hw + 32.0 * s;
-        let song = if q.artists.is_empty() { q.title.clone() } else { format!("{} — {}", q.title, q.artist_line()) };
+        let title = crate::title::shown(&q.title, &app.cfg);
+        let song = if q.artists.is_empty() { title.into_owned() } else { format!("{title} — {}", q.artist_line()) };
         let max = body.right() - x - pen.measure("For ", 13.0, 500);
         let shown = pen.fit(&song, 13.0, 600, max);
         let sw = pen.measure(&shown, 13.0, 600);
