@@ -129,7 +129,7 @@ The component starts `rhylo widget --name default` with this window's placement 
 | `connected` | Talking to the widget |
 | `running` | The widget process runs (with `launch`) |
 | `status` | The widget's last [`state`](CLI.md#state) answer, refreshed every second, or `null` |
-| `track` | What is playing, the same fields as `rhylo now-playing --json` (`title`, `artist`, `text`, `line`, `progress`, …), or `null` |
+| `track` | What is playing, the same fields as `rhylo now-playing --json` (`title`, `cleanedTitle`, `artist`, `text`, `line`, `progress`, …), or `null`. `cleanedTitle` is the title without featured artists such as "(feat. …)" |
 | `hostWindow` | The window the component is in |
 
 The `failed(message)` signal fires when the widget refuses something, such as a value out of range. The message is also logged, like everything the widget prints, as `rhylo widget NAME: …` in `qs log`.
