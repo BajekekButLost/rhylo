@@ -2,6 +2,7 @@ use std::sync::OnceLock;
 
 use image::RgbaImage;
 
+use super::scenery;
 use crate::anim::Rgb;
 
 const LIGHT_PNG: &[u8] = include_bytes!("../../assets/logo/png/light-256.png");
@@ -87,6 +88,69 @@ impl Tint {
         blobs: [hex(0xF77385), hex(0x8B5CF6), hex(0xFFB877), hex(0xE0508C)],
         accent: hex(0xF77385),
     };
+
+    pub fn from_palette(colors: &[(Rgb, f32); 6]) -> Tint {
+        let score = |(c, w): &(Rgb, f32)| {
+            let (_, s, l) = c.to_hsl();
+            w.max(0.0).sqrt() * (0.2 + s) * (1.0 - (l - 0.5).abs())
+        };
+        let mut ranked: Vec<&(Rgb, f32)> = colors.iter().collect();
+        ranked.sort_by(|a, b| score(b).total_cmp(&score(a)));
+        let blob = |c: Rgb| {
+            let (h, s, l) = c.to_hsl();
+            let s = (s * 1.15).min(0.9);
+            let top = 0.56 + 0.16 * s;
+            let l = 0.46 + ((l - 0.08) / 0.64).clamp(0.0, 1.0) * (top - 0.46);
+            Rgb::from_hsl(h, s, l)
+        };
+        let lead = ranked[0].0;
+        let (h, s, l) = lead.to_hsl();
+        Tint {
+            blobs: [blob(lead), blob(ranked[2].0), blob(ranked[1].0), blob(ranked[3].0)],
+            accent: Rgb::from_hsl(h, (s * 1.2).min(0.95), l.clamp(0.58, 0.72)),
+        }
+    }
+
+    pub fn mix(&self, other: &Tint, t: f32) -> Tint {
+        Tint {
+            blobs: std::array::from_fn(|i| self.blobs[i].mix(other.blobs[i], t)),
+            accent: self.accent.mix(other.accent, t),
+        }
+    }
+}
+
+pub struct Fade {
+    now: Tint,
+    before: Tint,
+    blend: f64,
+}
+
+impl Default for Fade {
+    fn default() -> Self {
+        Self { now: Tint::BRAND, before: Tint::BRAND, blend: 1.0 }
+    }
+}
+
+impl Fade {
+    pub fn aim(&mut self, target: Tint) {
+        if target != self.now {
+            self.before = self.current();
+            self.now = target;
+            self.blend = 0.0;
+        }
+    }
+
+    pub fn update(&mut self, dt: f64, speed: f32) -> bool {
+        self.blend = (self.blend + dt * super::motion::pace(speed) as f64 / scenery::FADE_SECS).min(1.0);
+        self.blend < 1.0
+    }
+
+    pub fn current(&self) -> Tint {
+        if self.blend >= 1.0 {
+            return self.now;
+        }
+        self.before.mix(&self.now, scenery::ease(self.blend) as f32)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +415,44 @@ mod tests {
             let d = distance(v, &Tint::BRAND);
             assert!(d < 0.03, "{v:?} differs by {d}");
         }
+    }
+
+    #[test]
+    fn tint_follows_the_palette_hue() {
+        let mut colors = [(Rgb::new(0.05, 0.05, 0.06), 0.1); 6];
+        colors[0] = (Rgb::new(0.1, 0.35, 0.8), 0.5);
+        colors[1] = (Rgb::new(0.2, 0.6, 0.9), 0.2);
+        let tint = Tint::from_palette(&colors);
+        let (h, s, l) = tint.accent.to_hsl();
+        assert!((h - Rgb::new(0.1, 0.35, 0.8).to_hsl().0).abs() < 0.02);
+        assert!(s > 0.5 && (0.58..=0.72).contains(&l));
+        for b in tint.blobs {
+            assert!(b.to_hsl().2 >= 0.45 && b.to_hsl().2 <= 0.73);
+        }
+    }
+
+    #[test]
+    fn grey_covers_stay_grey() {
+        let colors = [(Rgb::new(0.4, 0.4, 0.4), 1.0 / 6.0); 6];
+        let tint = Tint::from_palette(&colors);
+        for b in tint.blobs.iter().chain([&tint.accent]) {
+            assert!(b.to_hsl().1 < 0.05);
+        }
+    }
+
+    #[test]
+    fn fade_blends_toward_the_new_tint() {
+        let target = Tint::from_palette(&[(Rgb::new(0.1, 0.7, 0.3), 1.0 / 6.0); 6]);
+        let mut fade = Fade::default();
+        fade.aim(target);
+        assert_eq!(fade.current(), Tint::BRAND);
+        assert!(fade.update(scenery::FADE_SECS / 2.0, 1.0));
+        let mid = fade.current();
+        assert!(mid != Tint::BRAND && mid != target);
+        assert!(!fade.update(scenery::FADE_SECS, 1.0));
+        assert_eq!(fade.current(), target);
+        fade.aim(target);
+        assert!(!fade.update(0.016, 1.0));
     }
 
     #[test]
