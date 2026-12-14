@@ -1,7 +1,7 @@
 use cosmic_text::Align;
 
 use super::icons::{self, Icon};
-use super::logo::Variant;
+use super::logo;
 use super::renderer::{GlyphInst, Layer, Quad};
 pub use super::text::Run;
 use super::text::{Shaped, Style, Text};
@@ -276,19 +276,23 @@ impl Pen<'_> {
         });
     }
 
-    pub fn logo(&mut self, variant: Variant, r: Rect, alpha: f32) {
+    pub fn logo(&mut self, layer: logo::Layer, r: Rect, tint: Option<Rgb>, alpha: f32) {
         if alpha <= 0.001 {
             return;
         }
-        let Some(tile) = self.text.picture(variant as u64, r.w.round() as u32, variant.image()) else { return };
+        let Some(tile) = self.text.picture(layer.id(), r.w.round() as u32, layer.image()) else { return };
+        let (color, colored) = match tint {
+            Some(c) => (rgba(c, alpha), 0.0),
+            None => ([1.0, 1.0, 1.0, alpha], 1.0),
+        };
         self.layer.glyphs.push(GlyphInst {
             rect: [r.x.round(), r.y.round(), tile.width, tile.height],
             uv: tile.uv,
-            lit: [1.0, 1.0, 1.0, alpha],
-            dim: [1.0, 1.0, 1.0, alpha],
+            lit: color,
+            dim: color,
             params: [1.0e6, 1.0, 0.0, 0.0],
             clip: self.clip,
-            flags: [1.0, self.edge[0], self.edge[1], 0.0],
+            flags: [colored, self.edge[0], self.edge[1], 0.0],
         });
     }
 

@@ -5,9 +5,9 @@ use crate::covers::player::Frame;
 use crate::anim::Rgb;
 use crate::config::{DesktopConfig, Scenery as Mode};
 
-const FADE_SECS: f64 = 1.4;
+pub const FADE_SECS: f64 = 1.4;
 const MAX_STEP: f64 = 1.0 / 20.0;
-const FOLLOW_SECS: f64 = 0.9;
+pub const FOLLOW_SECS: f64 = 0.9;
 
 pub const RHYLO: [Rgb; 6] = [
     Rgb::new(0.16, 0.09, 0.30),
@@ -245,7 +245,7 @@ fn drift(t: f64) -> [[f32; 4]; 2] {
     ]
 }
 
-fn ease(t: f64) -> f64 {
+pub fn ease(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }

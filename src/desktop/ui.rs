@@ -3,7 +3,7 @@ use std::time::Instant;
 use winit::window::CursorIcon;
 
 use super::icons::Icon;
-use super::logo::Variant;
+use super::logo::{self, Tint, Variant};
 use super::lyrics::{self, LyricsView};
 use super::motion::{self, Motion};
 use super::paint::{Color, Cover, NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color, rgba, with_alpha};
@@ -410,6 +410,7 @@ pub struct Ui {
     pub keyboard: bool,
     pub focus: f32,
     pub logo: Variant,
+    pub logo_tint: Tint,
     logo_dark: f32,
     lyric_slot: Option<(usize, Rect, [f32; 4])>,
     lyric_hover: Vec<(f64, f32, Rect)>,
@@ -468,6 +469,7 @@ impl Default for Ui {
             keyboard: false,
             focus: 0.0,
             logo: Variant::Light,
+            logo_tint: Tint::BRAND,
             logo_dark: 0.0,
             lyric_slot: None,
             lyric_hover: Vec::new(),
@@ -949,10 +951,16 @@ impl Ui {
             ..Panel::flat([0.0; 4], r.w * 116.0 / 512.0)
         });
         if k < 0.999 {
-            pen.logo(Variant::Light, r, alpha);
+            Self::logo_layers(pen, Variant::Light, &self.logo_tint, r, alpha);
         }
         if k > 0.001 {
-            pen.logo(Variant::Dark, r, alpha * k);
+            Self::logo_layers(pen, Variant::Dark, &self.logo_tint, r, alpha * k);
+        }
+    }
+
+    fn logo_layers(pen: &mut Pen, variant: Variant, tint: &Tint, r: Rect, alpha: f32) {
+        for (layer, color) in logo::layers(variant, tint) {
+            pen.logo(layer, r, color, alpha);
         }
     }
 

@@ -148,6 +148,9 @@ struct Shell {
     occluded: bool,
     art_url: Option<String>,
     art_lightness: Option<f32>,
+    art_tint: Option<logo::Tint>,
+    logo_fade: logo::Fade,
+    logo_themed: bool,
     art_changed: bool,
     animated: animated::Animated,
     shown_key: Option<String>,
@@ -196,6 +199,9 @@ impl Shell {
             occluded: false,
             art_url: None,
             art_lightness: None,
+            art_tint: None,
+            logo_fade: logo::Fade::default(),
+            logo_themed: false,
             art_changed: false,
             animated,
             shown_key: None,
@@ -291,6 +297,7 @@ impl Shell {
         };
         self.still_colors = colors;
         self.video_colors = None;
+        self.art_tint = image.is_some().then(|| logo::Tint::from_palette(&colors));
         self.scenery.set_palette(url, colors);
     }
 
@@ -300,6 +307,9 @@ impl Shell {
         }
         if let Some(colors) = scenery::extract_frame(frame, &self.scenery.palette()) {
             self.scenery.follow(colors);
+            if self.logo_themed {
+                self.logo_fade.follow(logo::Tint::from_palette(&colors));
+            }
             self.video_colors = Some(now);
         }
     }
@@ -307,6 +317,9 @@ impl Shell {
     fn release_video_colors(&mut self) {
         if self.video_colors.take().is_some() {
             self.scenery.follow(self.still_colors);
+            if let Some(tint) = self.art_tint.filter(|_| self.logo_themed) {
+                self.logo_fade.follow(tint);
+            }
         }
     }
 
@@ -349,7 +362,9 @@ impl Shell {
         let Some(core) = self.core.as_ref() else { return };
         let app = &core.app;
         let themed = app.cfg.appearance.album_theming && app.track.is_some() && app.artwork.is_some();
+        self.logo_themed = themed;
         self.ui.logo = self.ui.logo.pick(self.art_lightness.filter(|_| themed));
+        self.logo_fade.aim(self.art_tint.filter(|_| themed).unwrap_or(logo::Tint::BRAND));
         if self.icon != Some(self.ui.logo)
             && let Some(window) = self.window.as_ref()
         {
@@ -386,6 +401,8 @@ impl Shell {
             family,
         };
         let moving = self.scenery.update(dt, playing, &app.cfg.desktop);
+        let tinting = self.logo_fade.update(dt, app.cfg.desktop.animation_speed);
+        self.ui.logo_tint = self.logo_fade.current();
         let build_start = Instant::now();
         let built = self.ui.build(app, text, &mut self.frame, &ctx);
         let build_time = build_start.elapsed();
@@ -411,7 +428,7 @@ impl Shell {
         }
         let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
         self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
-        self.animating = built.animating || moving || app.needs_animation();
+        self.animating = built.animating || moving || tinting || app.needs_animation();
         app.dirty = false;
         let surface = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
