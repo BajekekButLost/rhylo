@@ -240,7 +240,7 @@ Fields:
 | --- | --- |
 | `status` | `playing`, `paused`, `stopped` or `no player` |
 | `player` | The player's name |
-| `artist`, `title`, `album` | The song |
+| `artist`, `title`, `album` | The song. `title` is always the player's full title, even with Clean titles on |
 | `time` | Position and length together, `1:23/4:47` |
 | `position`, `length` | The position and the song's length |
 | `line`, `lines` | The number of the line being sung and how many lines there are. `line` is 0 before the first line |
@@ -252,7 +252,7 @@ Fields:
 | `provider`, `source` | Where the lyrics came from |
 | `lyrics` | `ready`, `loading`, `not found`, `no track`, `unsupported` or `no player` |
 
-The JSON output also has `artists` (a list), `interlude` (true during a break), `offset` (seconds), `spotifyId` and `isrc`. Without `--strict`, an app with nothing playing prints the status with the other fields empty. When the app isn't running, `now-playing` exits with code 1.
+The JSON output also has `cleanedTitle` (the title without featured artists such as "(feat. …)", whether or not Clean titles is on; with `--fields` it comes along with `title`), `artists` (a list), `interlude` (true during a break), `offset` (seconds), `spotifyId` and `isrc`. Without `--strict`, an app with nothing playing prints the status with the other fields empty. When the app isn't running, `now-playing` exits with code 1.
 
 A waybar module, for example:
 
