@@ -530,6 +530,7 @@ pub struct AppearanceConfig {
     pub album_art: bool,
     pub show_header: bool,
     pub source_in_header: bool,
+    pub clean_titles: bool,
     pub show_progress: bool,
     pub show_status: bool,
     pub alignment: Alignment,
@@ -559,6 +560,7 @@ impl Default for AppearanceConfig {
             album_art: true,
             show_header: true,
             source_in_header: true,
+            clean_titles: true,
             show_progress: true,
             show_status: true,
             alignment: Alignment::Left,
@@ -979,6 +981,14 @@ mod tests {
         assert!(Config::parse("{}").unwrap().appearance.source_in_header);
         let off = Config::parse(r#"{"appearance": {"sourceInHeader": false}}"#).unwrap();
         assert!(!off.appearance.source_in_header);
+        assert_eq!(Preset::detect(&off, true), Some(Preset::Rhylo));
+    }
+
+    #[test]
+    fn clean_titles_defaults_on_and_reads_off() {
+        assert!(Config::parse("{}").unwrap().appearance.clean_titles);
+        let off = Config::parse(r#"{"appearance": {"cleanTitles": false}}"#).unwrap();
+        assert!(!off.appearance.clean_titles);
         assert_eq!(Preset::detect(&off, true), Some(Preset::Rhylo));
     }
 
