@@ -65,11 +65,11 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - **Follows your player** over MPRIS. Works with any MPRIS player and works best with [Spotifast](https://github.com/crmne/spotifast).
 - **Word-, line- and unsynced lyrics** from six sources, all queried at the same time. The best sync wins.
 - **A desktop window** (`rhylo`), drawn on the GPU:
-  - **Scenery**: a background that lets the album's colours drift slowly behind the lyrics. It only uses the cover's colours and rests while the music is paused.
+  - **Scenery**: a background that lets the album's colours drift slowly behind the lyrics. It only uses the cover's colours, follows the colours of an animated cover as it plays, and rests while the music is paused.
   - **Animated covers**: albums with motion artwork on Apple Music play it in place of the still cover: square next to the lyrics, tall when the immersive cover fills its side of the window. Covers are saved to disk after the first play, or streamed every time if you prefer.
   - **Glass everywhere**: settings, dialogs, menus, tooltips, the progress bar and every button are frosted glass with a soft rim light.
   - **Made for the mouse**: every feature has a button, the wheel scrolls whatever is under the pointer, a right-click opens a menu with the common actions, and icon buttons explain themselves in tooltips. A few standard shortcuts (`Ctrl+,`, `Esc`, `F11`, `Ctrl+Q`) sit on top.
-  - **Status bar** with the logo, the player (click it to pick another one from a pop-out menu), translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
+  - **Status bar** with the logo (it takes on the cover's colours, like the one on the About page), the player (click it to pick another one from a pop-out menu), translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
   - **Focused dialogs**: the window behind an open dialog softly blurs and stays out of the way until you close it.
   - **Settings beside the lyrics**: snap settings to the right edge of the window (the bottom edge on narrow windows), where they blend into the background and the lyrics move next to them, so you see every change as you make it.
   - **Proper text fields**: a movable cursor, selection with the mouse or `Shift`, `Ctrl+A`, copy, cut and paste.
@@ -237,7 +237,7 @@ The window (not `rhylo tui`) looks for an animated cover whenever the album chan
 
 Titles are compared without notes such as "(feat. …)" or "- Remastered". The search uses Apple Music's US catalog.
 
-Songs from the same album share a lookup, and a song that leads to the cover already playing keeps it running instead of starting over. When the cover is ready within half a second of the song change it shows right away; otherwise the still cover shows first and fades into the animated one. In the side by side layout the immersive cover uses the tall video and the stacked layout the square one; the other one waits paused in the background, so switching layouts crossfades between them during the layout animation.
+Songs from the same album share a lookup, and a song that leads to the cover already playing keeps it running instead of starting over. When the cover is ready within half a second of the song change it shows right away; otherwise the still cover shows first and fades into the animated one. In the side by side layout the immersive cover uses the tall video (the square one when it is expanded and Expanded cover shape is `square`) and the stacked layout the square one; the other one waits paused in the background, so switching layouts crossfades between them during the layout animation.
 
 ## Lyrics providers
 
@@ -299,7 +299,7 @@ Most providers have a **Duration tolerance**. Lyrics for another copy of a song,
 
 Rhylo always shows where the lyrics came from:
 
-- The provider and its source (for example "Spicy Lyrics · Apple Music" or "lrcmux · Deezer") appear in the track header, or under the lyrics when the header is hidden.
+- The provider and its source (for example "Spicy Lyrics · Apple Music" or "lrcmux · Deezer") appear in the track header, or under the lyrics when the header is hidden or Source in header is off.
 - Community syncs credit the people who made them, with links, on one line under the lyrics.
 - lrc.red, LRCLIB and Unison are credited and linked under the lyrics, as their terms ask. Follow Unison's song link to vote on, report or fix a sync.
 
@@ -349,15 +349,24 @@ In Settings → Scenery:
 | Glass blur | How strongly the frosted glass (settings, dialogs, menus, tooltips, the tour) blurs what is behind it |
 | Window opacity | Below 1 the window turns see-through, and compositors such as Hyprland blur whatever is behind it |
 | Immersive album cover | In the side by side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it. `off`, `animated only` (the default, only for albums with an animated cover) or `on` |
-| Expand immersive cover | While the immersive album cover shows, the window splits evenly between the cover and the lyrics instead of 40/60, giving the cover more room. `off`, `animated only` (only for albums with an animated cover) or `on` (the default) |
+| Expand immersive cover | While the immersive album cover shows, the window splits evenly between the cover and the lyrics instead of 40/60, giving the cover more room. `off` (the default), `animated only` (only for albums with an animated cover) or `on` |
+| Immersive cover vignette | Darkens the immersive album cover towards the window edges (on by default) |
 
 In Settings → Animated covers:
 
 | Setting | What it does |
 | --- | --- |
 | Animated covers | Plays the album's motion artwork from Apple Music in place of the still cover when it has one (on by default, needs `ffmpeg`) |
+| Only in immersive | Plays animated covers only where the immersive album cover can show them, in the side by side layout. The stacked layout keeps the still cover (off by default) |
+| Play while paused | Keeps the animated cover moving while the song is paused. Off by default, so the cover stops with the music |
 | Cover quality | Resolution of the square cover, `1080x1080` by default. The two largest only come as HEVC, which takes more processing power |
 | Immersive cover quality | Resolution of the tall cover used by the immersive album cover, `1080x1440` by default |
+| Expanded cover shape | Which video the expanded immersive cover plays: `square` (the default) fills the wider half better, `tall` keeps the immersive cover's usual video |
+
+In Settings → Cache, next to the lyrics cache:
+
+| Setting | What it does |
+| --- | --- |
 | Cover caching | `save to disk` (the default) streams a cover the first time and keeps a copy; `always stream` fetches it every time and writes nothing |
 | Cover cache size | How much disk space saved covers may take, 1 GB by default. The ones played longest ago go first |
 | Remember missing covers for | How long Rhylo remembers that an album has no animated cover before asking again, 30 days by default |
@@ -420,6 +429,8 @@ In Settings → Appearance:
 | Album art theming | Colours the lyrics and background from the album cover |
 | Cover art | Shows the album cover next to the lyrics (in the terminal, kitty graphics only) |
 | Track header / Progress bar / Status bar | Show or hide each part of the screen |
+| Source in header | Shows where the lyrics came from under the artist (on by default). Off moves it to the end of the lyrics, between the writers and the credits |
+| Clean titles | Hides featured artists, such as "(feat. …)", from the song title (on by default). Lyrics are still looked up with the full title, and `rhylo now-playing` keeps reporting it |
 | Alignment | `left` keeps duets on opposite sides, `center` centres every line |
 | Fade sung lines | Lines fade away once they've been sung |
 | Glow | Words brighten toward the accent colour as they're sung |
