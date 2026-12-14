@@ -53,12 +53,23 @@ pub fn extract(img: &RgbaImage) -> [(Rgb, f32); 6] {
     if px.len() < 6 {
         return RHYLO.map(|c| (c, 1.0 / 6.0));
     }
-    let mut centers: Vec<[f32; 3]> = (0..6).map(|i| px[(i * 7919 + 13) % px.len()]).collect();
+    let seeds = std::array::from_fn(|i| px[(i * 7919 + 13) % px.len()]);
+    let mut out = cluster(&px, seeds, 12).to_vec();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let fallback = out[0];
+    let mut arr = [fallback; 6];
+    for (i, c) in out.into_iter().enumerate().take(6) {
+        arr[i] = if c.1 > 0.0 { c } else { fallback };
+    }
+    grade(arr)
+}
+
+fn cluster(px: &[[f32; 3]], mut centers: [[f32; 3]; 6], rounds: usize) -> [(Rgb, f32); 6] {
     let mut counts = [0usize; 6];
-    for _ in 0..12 {
+    for _ in 0..rounds {
         let mut sums = [[0f32; 3]; 6];
         counts = [0; 6];
-        for p in &px {
+        for p in px {
             let mut best = 0;
             let mut bd = f32::MAX;
             for (i, c) in centers.iter().enumerate() {
@@ -81,18 +92,11 @@ pub fn extract(img: &RgbaImage) -> [(Rgb, f32); 6] {
             }
         }
     }
-    let total = px.len() as f32;
-    let mut out: Vec<(Rgb, f32)> = centers
-        .iter()
-        .zip(counts.iter())
-        .map(|(c, n)| (Rgb::new(c[0], c[1], c[2]), *n as f32 / total))
-        .collect();
-    out.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let fallback = out[0];
-    let mut arr = [fallback; 6];
-    for (i, c) in out.into_iter().enumerate().take(6) {
-        arr[i] = if c.1 > 0.0 { c } else { fallback };
-    }
+    let total = px.len().max(1) as f32;
+    std::array::from_fn(|i| (Rgb::new(centers[i][0], centers[i][1], centers[i][2]), counts[i] as f32 / total))
+}
+
+fn grade(mut arr: [(Rgb, f32); 6]) -> [(Rgb, f32); 6] {
     for c in arr.iter_mut() {
         let (h, s, l) = c.0.to_hsl();
         c.0 = Rgb::from_hsl(h, (s * 1.08).min(0.92), l.clamp(0.08, 0.72));
