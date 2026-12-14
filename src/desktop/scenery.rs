@@ -7,6 +7,7 @@ use crate::config::{DesktopConfig, Scenery as Mode};
 
 const FADE_SECS: f64 = 1.4;
 const MAX_STEP: f64 = 1.0 / 20.0;
+const FOLLOW_SECS: f64 = 0.9;
 
 pub const RHYLO: [Rgb; 6] = [
     Rgb::new(0.16, 0.09, 0.30),
@@ -23,6 +24,7 @@ pub struct Scenery {
     blend: f64,
     time: f64,
     flow: f64,
+    target: Option<[[f32; 4]; 6]>,
     pub url: Option<String>,
 }
 
@@ -35,6 +37,7 @@ impl Default for Scenery {
             blend: 1.0,
             time: 17.0,
             flow: 0.0,
+            target: None,
             url: None,
         }
     }
@@ -144,7 +147,33 @@ impl Scenery {
         self.before = self.mixed();
         self.now = palette_of(&colors);
         self.blend = 0.0;
+        self.target = None;
         self.url = url;
+    }
+
+    pub fn follow(&mut self, colors: [(Rgb, f32); 6]) {
+        self.target = Some(palette_of(&colors));
+    }
+
+    pub fn palette(&self) -> [[f32; 4]; 6] {
+        self.target.unwrap_or(self.now)
+    }
+
+    fn glide(&mut self, dt: f64, cfg: &DesktopConfig) -> bool {
+        let Some(target) = self.target else { return false };
+        let k = (1.0 - (-dt * super::motion::pace(cfg.animation_speed) as f64 / FOLLOW_SECS).exp()) as f32;
+        let mut settled = true;
+        for (n, t) in self.now.iter_mut().zip(target.iter()) {
+            for i in 0..4 {
+                n[i] += (t[i] - n[i]) * k;
+                settled &= (t[i] - n[i]).abs() < 0.002;
+            }
+        }
+        if settled {
+            self.now = target;
+            self.target = None;
+        }
+        !settled
     }
 
     fn mixed(&self) -> [[f32; 4]; 6] {
@@ -168,7 +197,8 @@ impl Scenery {
         }
         self.time += dt.min(MAX_STEP) * self.flow * cfg.scenery_motion.clamp(0.0, 3.0) as f64;
         self.blend = (self.blend + dt * super::motion::pace(cfg.animation_speed) as f64 / FADE_SECS).min(1.0);
-        self.flow > 0.0 || self.blend < 1.0
+        let gliding = self.glide(dt, cfg);
+        self.flow > 0.0 || self.blend < 1.0 || gliding
     }
 
     pub fn uniform(&self, size: (u32, u32), cfg: &DesktopConfig, opacity: f32) -> SceneryUniform {
