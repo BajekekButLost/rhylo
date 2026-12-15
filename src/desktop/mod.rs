@@ -23,7 +23,6 @@ mod scroll;
 mod settings_view;
 mod syncs_view;
 pub(crate) mod text;
-mod legacy_tour;
 mod tour;
 mod ui;
 mod update_view;
@@ -909,7 +908,6 @@ impl Shell {
             Some(Hit::Action(a)) => self.app().on_action(a),
             Some(Hit::Guide(Target::Row(i))) => self.app().guide_key(i, crossterm::event::KeyCode::Enter),
             Some(Hit::GuideKey(i, code)) => self.app().guide_key(i, code),
-            Some(Hit::GuidePreset(i, preset)) => self.app().guide_preset(i, preset),
             Some(Hit::GuideSave) => self.app().guide_press(crossterm::event::KeyCode::Enter),
             Some(Hit::GuideNext) => self.app().guide_continue(),
             Some(Hit::GuideSkip) => self.app().leave_onboarding(true),

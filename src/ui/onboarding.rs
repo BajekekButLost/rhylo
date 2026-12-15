@@ -1105,4 +1105,17 @@ mod tests {
         assert_eq!(g.prev(), Some(Step::Terminal));
         assert_eq!(g.steps().len(), 7);
     }
+
+    #[test]
+    fn the_desktop_tour_styles_first_and_sets_up_the_music_last() {
+        let g = Onboarding::with_front(true, true, None);
+        assert_eq!(g.steps(), [Step::Welcome, Step::Style, Step::Covers, Step::Scenery, Step::Lyrics, Step::Music, Step::Done]);
+        let legacy = Parts { config: true, ..Parts::default() };
+        let g = Onboarding::with_front(true, true, Some(legacy));
+        assert_eq!(&g.steps()[4..7], [Step::Lyrics, Step::Lyrminal, Step::Music]);
+        let mut g = Onboarding::with_front(true, true, None);
+        g.go(Step::Scenery);
+        g.go(Step::Style);
+        assert_eq!(g.seen, 3);
+    }
 }

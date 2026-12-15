@@ -303,10 +303,6 @@ fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) {
     skip(ui, pen, r.x + 24.0 * s, r.y + 20.0 * s, ink, k);
 }
 
-fn legacy(step: Step) -> bool {
-    !matches!(step, Step::Welcome | Step::Style | Step::Covers | Step::Scenery | Step::Lyrics | Step::Music | Step::Done)
-}
-
 fn progress(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
     let s = pen.scale;
     let Some(g) = app.guide.as_ref() else { return };
@@ -342,7 +338,11 @@ fn progress(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f3
 fn footer(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
     let s = pen.scale;
     let Some(g) = app.guide.as_ref() else { return };
-    let label = if g.next().is_none() { "Start listening" } else { "Continue" };
+    let label = match g.step {
+        Step::Lyrminal => "Import and continue",
+        _ if g.next().is_none() => "Start listening",
+        _ => "Continue",
+    };
     let bw = primary_width(pen, label);
     let y = r.bottom() - BUTTON_H * s;
     let next = Rect::new(r.right() - bw, y, bw, BUTTON_H * s);
@@ -889,6 +889,55 @@ fn done_step(pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
     total + footnote(pen, "Everything here and much more lives in Settings.", below(col, total), ink)
 }
 
+fn lyrminal_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let Some(g) = app.guide.as_ref() else { return 0.0 };
+    let rows = g.rows(app);
+    let a = col.alpha;
+    let live = a > 0.5;
+    let row_h = 52.0 * s;
+    let parts: Vec<(usize, onboarding::Part)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| match r {
+            onboarding::Row::Import(p) => Some((i, *p)),
+            _ => None,
+        })
+        .collect();
+    let total = parts.len() as f32 * row_h + 8.0 * s;
+    let mut used = 0.0;
+    if !parts.is_empty() {
+        pen.panel(Rect::new(col.x, col.y, col.w, total), &ink.pane(16.0 * s, s, 0.0).faded(a));
+        let pad = 16.0 * s;
+        let mut y = col.y + 4.0 * s;
+        for (n, (i, p)) in parts.iter().enumerate() {
+            if n > 0 {
+                pen.fill(Rect::new(col.x + pad, y, col.w - pad * 2.0, s.max(1.0)), ink.t(0.07 * a), 0.0);
+            }
+            let cy = y + row_h / 2.0;
+            let label = onboarding::row_label(&rows[*i], g.step, app);
+            pen.fitted_mid(&label, col.x + pad, cy, col.w - pad * 2.0 - 60.0 * s, 14.5, 600, ink.t(0.9 * a));
+            let sw = Rect::new(col.x + col.w - pad - 44.0 * s, cy - 13.0 * s, 44.0 * s, 26.0 * s);
+            super::settings_view::switch(ui, pen, sw, p.get(&g.import), motion::key("lyrminal-part", *i), ink, a);
+            if live {
+                ui.hits.push((sw, Hit::Guide(crate::ui::draw::Target::Row(*i))));
+            }
+            y += row_h;
+        }
+        used = total;
+    }
+    if let Some(i) = rows.iter().position(|r| matches!(r, onboarding::Row::Fresh)) {
+        let label = onboarding::row_label(&rows[i], g.step, app);
+        let b = Rect::new(col.x, col.y + used + 18.0 * s, pen.measure(&label, 14.0, 600) + 40.0 * s, BUTTON_H * s);
+        button(ui, pen, b, &label, false, 92, ink, a);
+        if live {
+            ui.hits.push((b, Hit::Guide(crate::ui::draw::Target::Row(i))));
+        }
+        used += 18.0 * s + b.h;
+    }
+    used + footnote(pen, "Lyrminal's own files stay where they are either way.", below(col, used), ink)
+}
+
 pub fn card_width(step: Step) -> f32 {
     match step {
         Step::Music => 980.0,
@@ -904,6 +953,7 @@ fn step_body(ui: &mut Ui, pen: &mut Pen, app: &App, step: Step, col: Col, ink: &
         Step::Lyrics => lyrics_step(ui, pen, app, col, ink),
         Step::Music => music_step(ui, pen, app, col, ink),
         Step::Done => done_step(pen, app, col, ink),
+        Step::Lyrminal => lyrminal_step(ui, pen, app, col, ink),
         _ => 0.0,
     }
 }
@@ -977,7 +1027,9 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
 }
 
 pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, st: &Stage, ink: &Ink) -> bool {
-    let Some(step) = app.guide.as_ref().map(|g| g.step) else { return false };
+    if app.guide.is_none() {
+        return false;
+    }
     let r = st.panel;
     let alpha = st.shown;
     if alpha > 0.001 {
@@ -988,19 +1040,6 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, st: &Stage, ink: &Ink) ->
     if st.hero > 0.001 {
         hero(ui, pen, app, st.full, ink, st.hero.powf(1.6) * alpha);
     }
-    if legacy(step) {
-        let inner = 1.0 - st.hero;
-        if inner > 0.001 && alpha > 0.001 {
-            let mark = pen.layer.mark();
-            super::legacy_tour::draw(ui, pen, app, r, ink);
-            pen.layer.fade(mark, alpha * inner);
-        }
-        if st.hero > 0.001 {
-            glow(pen, hero_spot.x + hero_spot.w / 2.0, hero_spot.y + hero_spot.h / 2.0, hero_spot.w * 0.95, st.hero * alpha);
-            ui.logo(pen, hero_spot, st.hero * alpha);
-        }
-    } else {
-        panel(ui, pen, app, st, ink, hero_spot);
-    }
+    panel(ui, pen, app, st, ink, hero_spot);
     ui.motion.busy
 }
