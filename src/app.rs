@@ -2483,6 +2483,9 @@ impl App {
         self.clock.duration = None;
         self.on_track_change(None);
         self.on_player(PlayerEvent::Active(d.held));
+        if matches!(self.lyrics, LyricsState::Waiting) {
+            self.fetch_due = Some(Instant::now());
+        }
     }
 
     fn demo_tick(&mut self, now: Instant) {
@@ -2629,15 +2632,28 @@ impl App {
         g.leaving = Some(skipped);
         g.editing = None;
         self.set_demo_playing(false);
+        self.warm_held_lyrics();
         self.dirty = true;
+    }
+
+    fn warm_held_lyrics(&self) {
+        let Some(track) = self.demo.as_ref().and_then(|d| d.held.as_ref()).and_then(|s| s.track.clone()) else { return };
+        let q = track.query();
+        if !q.is_searchable() && q.spotify_id.is_none() {
+            return;
+        }
+        let registry = self.registry.clone();
+        let cache = self.cache.clone();
+        let choice = self.state.choices.get(&q.key()).cloned();
+        tokio::spawn(async move {
+            let _ = resolve::resolve(&registry, &cache, &q, choice, false).await;
+        });
     }
 
     pub fn finish_onboarding(&mut self, skipped: bool) {
         self.guide = None;
-        if self.demo.is_some() {
-            self.end_demo();
-            self.handoff = true;
-        }
+        self.end_demo();
+        self.handoff = crate::front::desktop();
         self.state.onboarding = OnboardingStatus::Done;
         self.state.save();
         self.notify(if skipped {

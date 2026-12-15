@@ -250,7 +250,8 @@ impl Shell {
             self.fullscreen_pending = Some(Instant::now());
         }
         let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
-        self.intro = Some(intro::Intro::new(window.scale_factor() as f32));
+        let touring = self.core.as_ref().is_some_and(|c| c.app.guide.is_some());
+        self.intro = Some(intro::Intro::new(window.scale_factor() as f32, if touring { intro::TOUR_STRETCH } else { 1.0 }));
         let gpu = Gpu::new(window.clone(), self.display.clone())?;
         let mut renderer = Renderer::new(&gpu);
         renderer.start_intro(&gpu);
@@ -426,6 +427,9 @@ impl Shell {
 
     fn redraw(&mut self) {
         let now = Instant::now();
+        if std::mem::take(&mut self.ui.tour.drop) {
+            self.app().end_demo();
+        }
         if let Some(skipped) = self.ui.tour.done.take() {
             self.app().finish_onboarding(skipped);
         }

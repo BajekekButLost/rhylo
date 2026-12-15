@@ -60,6 +60,8 @@ pub struct State {
     seq: Sequence<CHANNELS>,
     started: bool,
     content_h: f32,
+    dropped: bool,
+    pub drop: bool,
     pub done: Option<bool>,
 }
 
@@ -69,6 +71,8 @@ impl Default for State {
             seq: Sequence::new([0.0; CHANNELS], KINDS).paced(PACE),
             started: false,
             content_h: 0.0,
+            dropped: false,
+            drop: false,
             done: None,
         }
     }
@@ -218,6 +222,10 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
     }
     ui.motion.sequence(&mut ui.tour.seq);
     let narrow_k = ui.motion.latch(motion::key("tour-narrow", 0), !wide, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+    if leaving.is_some() && ui.tour.seq.get(GONE) < 0.02 && !ui.tour.dropped {
+        ui.tour.dropped = true;
+        ui.tour.drop = true;
+    }
     if let Some(skipped) = leaving
         && !ui.tour.seq.moving()
     {

@@ -130,6 +130,9 @@ impl Layer {
         for q in self.quads.iter_mut().skip(from.0) {
             if q.shape[3] > 0.0 {
                 q.shape[3] *= k;
+                if k <= 0.0 {
+                    q.fill[3] = 0.0;
+                }
             } else {
                 q.fill[3] *= k;
             }
