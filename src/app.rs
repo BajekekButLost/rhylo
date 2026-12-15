@@ -2600,6 +2600,16 @@ impl App {
         self.dirty = true;
     }
 
+    pub fn guide_fold(&mut self, folded: bool) {
+        if let Some(g) = self.guide.as_mut().filter(|g| g.leaving.is_none()) {
+            g.collapsed = folded && g.step.demo();
+            if folded {
+                g.editing = None;
+            }
+        }
+        self.dirty = true;
+    }
+
     pub fn guide_font(&mut self, name: String) {
         let old = self.cfg.clone();
         self.cfg.desktop.font_family = name;

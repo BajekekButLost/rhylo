@@ -217,6 +217,7 @@ impl Onboarding {
     pub fn go(&mut self, step: Step) {
         self.auto_advance = step == Step::Song && self.index_of(step) > self.index();
         self.step = step;
+        self.collapsed = false;
         self.seen = self.seen.max(self.index_of(step));
         self.selected = 0;
         self.editing = None;

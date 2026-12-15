@@ -88,6 +88,7 @@ pub struct Stage {
     pub light: f32,
     pub full: Rect,
     narrow_k: f32,
+    side: f32,
     shown: f32,
     card: f32,
     boxed: f32,
@@ -213,6 +214,7 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
         light: v(LIGHT),
         full,
         narrow_k,
+        side,
         shown,
         card,
         boxed,
@@ -1007,6 +1009,27 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
             ui.hits.push((sb, Hit::GuideSkip));
         }
     }
+    let fold_k = ui.motion.toward(motion::key("tour-fold", 0), demo_step(step), motion::OPEN, motion::CLOSE, motion::EASE_OUT) * alpha * glass;
+    if fold_k > 0.001 {
+        let row_y = logo_here.y + (logo_here.h - 32.0 * s) / 2.0;
+        let bar_y = content.y - BAR_H * s * (1.0 - st.bar) + 9.0 * s - 16.0 * s;
+        let fb = Rect::new(content.right() - sw * skip_k.min(1.0) - 8.0 * s - 32.0 * s, row_y + (bar_y - row_y) * compact, 32.0 * s, 32.0 * s);
+        let hot = ui.hover("tour-fold", 0, fb);
+        let down = ui.press("tour-fold", 0, fb);
+        pen.panel(fb.scale_about_center(1.0 - 0.06 * down), &ink.button(fb.h / 2.0, s, hot, down).faded(fold_k));
+        let icon = if compact > 0.5 {
+            Icon::CHEVRON_DOWN
+        } else if st.side < 0.5 {
+            Icon::CHEVRON_LEFT
+        } else {
+            Icon::CHEVRON_RIGHT
+        };
+        pen.icon(icon, fb.x + fb.w / 2.0, fb.y + fb.h / 2.0, 16.0, ink.t((0.7 + 0.3 * hot) * fold_k));
+        if fold_k > 0.5 {
+            ui.hits.push((fb, Hit::GuideFold(true)));
+            ui.tip(fb, "Hide the tour for a moment");
+        }
+    }
     let (sk, dir) = ui.motion.enter(motion::key("tour-step", 0), step as i64, motion::OPEN * 1.6);
     let a = alpha * glass * sk * (1.0 - lift).powi(3);
     let foot_h = BUTTON_H * s;
@@ -1049,5 +1072,48 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, st: &Stage, ink: &Ink) ->
         hero(ui, pen, app, st.full, ink, st.hero.powf(1.6) * alpha);
     }
     panel(ui, pen, app, st, ink, hero_spot);
+    pill(ui, pen, app, st, ink);
     ui.motion.busy
+}
+
+fn pill(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink) {
+    let s = pen.scale;
+    let Some(g) = app.guide.as_ref() else { return };
+    let folded = g.collapsed && demo_step(g.step) && g.leaving.is_none();
+    let k = ui.motion.toward(motion::key("tour-pill", 0), folded, motion::OPEN * 1.4, motion::CLOSE, motion::EASE_OUT) * (1.0 - st.shown);
+    if k <= 0.001 {
+        return;
+    }
+    let label = "Continue tour";
+    let pw = pen.measure(label, 13.5, 650) + 50.0 * s;
+    let ph = 38.0 * s;
+    let (w, h) = (st.full.w, st.full.h);
+    let margin = MARGIN * s;
+    let right = st.side >= 0.5;
+    let wide_spot = if right { (w - margin - pw, h * 0.5 - ph / 2.0) } else { (margin, h * 0.5 - ph / 2.0) };
+    let narrow_spot = ((w - pw) / 2.0, h - margin - ph - 64.0 * s);
+    let n = st.narrow_k;
+    let (x, y) = (wide_spot.0 + (narrow_spot.0 - wide_spot.0) * n, wide_spot.1 + (narrow_spot.1 - wide_spot.1) * n);
+    let away = (1.0 - k) * (pw + margin * 2.0);
+    let shift = if right { away } else { -away };
+    let r = Rect::new(x + shift * (1.0 - n), y + away * n, pw, ph);
+    let hot = ui.hover("tour-pill", 0, r);
+    let down = ui.press("tour-pill", 0, r);
+    pen.panel(r.scale_about_center(1.0 - 0.03 * down), &Panel {
+        shadow: 16.0 * s,
+        shadow_alpha: 0.3,
+        ..ink.control(ph / 2.0, s, hot, down)
+    }.faded(k));
+    let icon = if n > 0.5 {
+        Icon::CHEVRON_UP
+    } else if right {
+        Icon::CHEVRON_LEFT
+    } else {
+        Icon::CHEVRON_RIGHT
+    };
+    pen.icon(icon, r.x + 20.0 * s, r.y + ph / 2.0, 15.0, ink.t(0.9 * k));
+    pen.label_mid(label, r.x + 34.0 * s, r.y + ph / 2.0, 13.5, 650, ink.t(0.95 * k));
+    if k > 0.5 {
+        ui.hits.push((r, Hit::GuideFold(false)));
+    }
 }

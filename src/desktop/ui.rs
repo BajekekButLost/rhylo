@@ -68,6 +68,7 @@ pub enum Hit {
     GuideCover(usize),
     GuideSlider(usize, Rect),
     GuideFont(String),
+    GuideFold(bool),
     Menu(usize),
     MenuButton(usize, usize),
     MenuArea,
@@ -705,18 +706,20 @@ impl Ui {
         let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         let mode = app.cfg.desktop.immersive_cover;
         let animated_shown = self.art.current.is_some_and(|slot| self.art.visible(slot));
-        let immersive_on = match mode {
-            ImmersiveCover::Off => false,
-            ImmersiveCover::On => true,
-            ImmersiveCover::Animated => animated_shown || (self.immersive_k > 0.0 && self.cover_expected),
-        };
+        let narrow_tour = stage.as_ref().is_some_and(|st| st.narrow);
+        let song_only = stage.as_ref().is_some_and(|st| st.lyrics < 0.5);
+        let immersive_on = (!narrow_tour || song_only)
+            && match mode {
+                ImmersiveCover::Off => false,
+                ImmersiveCover::On => true,
+                ImmersiveCover::Animated => animated_shown || (self.immersive_k > 0.0 && self.cover_expected),
+            };
         let expand = match app.cfg.desktop.expand_immersive_cover {
             ImmersiveCover::Off => false,
             ImmersiveCover::On => true,
             ImmersiveCover::Animated => animated_shown || (self.split_k > 0.0 && self.cover_expected),
         };
-        let narrow_tour = stage.as_ref().is_some_and(|st| st.narrow);
-        self.wants_immersive = (side || narrow_tour) && mode != ImmersiveCover::Off;
+        self.wants_immersive = (side || (narrow_tour && song_only)) && mode != ImmersiveCover::Off;
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
         let expanded = immersive_on && expand && app.cfg.appearance.album_art && self.art.current().is_some();
