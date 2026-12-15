@@ -87,6 +87,7 @@ pub struct Stage {
     pub song: f32,
     pub light: f32,
     pub full: Rect,
+    narrow_k: f32,
     shown: f32,
     card: f32,
     boxed: f32,
@@ -148,7 +149,7 @@ pub fn wide_layout(app: &App, w: f32, s: f32) -> bool {
 }
 
 fn narrow_panel_h(h: f32, s: f32) -> f32 {
-    (h * 0.46).clamp(250.0 * s, 430.0 * s).min((h - 150.0 * s).max(200.0 * s))
+    (h * 0.5).clamp(270.0 * s, 470.0 * s).min((h - 150.0 * s).max(200.0 * s))
 }
 
 pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> Option<Stage> {
@@ -211,6 +212,7 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
         song: v(SONG),
         light: v(LIGHT),
         full,
+        narrow_k,
         shown,
         card,
         boxed,
@@ -973,28 +975,33 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
         }.faded(framed));
         pen.chunk();
     }
-    let content = r.inset(PAD * s);
+    let compact = st.narrow_k * (1.0 - st.card);
+    let content = r.inset((PAD - 12.0 * compact) * s);
+    let skip_label = "Skip tour";
+    let sw = pen.measure(skip_label, 13.0, 600) + 28.0 * s;
     let bar_h = BAR_H * s * st.bar;
+    let bar_w = content.w - compact * (sw + 16.0 * s);
     if st.bar > 0.001 {
         let mark = pen.layer.mark();
-        progress(ui, pen, app, Rect::new(content.x, content.y - BAR_H * s * (1.0 - st.bar), content.w, 18.0 * s), ink, alpha * st.bar);
+        progress(ui, pen, app, Rect::new(content.x, content.y - BAR_H * s * (1.0 - st.bar), bar_w, 18.0 * s), ink, alpha * st.bar);
         pen.layer.fade(mark, st.bar);
     }
-    let top = content.y + bar_h;
+    let top = content.y + bar_h * (1.0 - compact * 0.4);
+    let logo_row = (PANEL_LOGO + 18.0) * s * (1.0 - compact);
     let logo_here = Rect::new(content.x, top, PANEL_LOGO * s, PANEL_LOGO * s);
     let lift = st.card * (1.0 - st.boxed);
     let logo = logo_here.lerp(&hero_spot, lift);
     glow(pen, logo.x + logo.w / 2.0, logo.y + logo.h / 2.0, logo.w * 0.95, st.hero * alpha);
-    ui.logo(pen, logo, alpha);
+    ui.logo(pen, logo, alpha * (1.0 - compact * (1.0 - lift)));
     if glass <= 0.001 {
         return;
     }
     let last = app.guide.as_ref().is_some_and(|g| g.next().is_none());
     let skip_k = ui.motion.toward(motion::key("tour-skip", 0), !last, motion::OPEN, motion::CLOSE, motion::EASE_OUT) * alpha * glass;
     if skip_k > 0.001 {
-        let skip_label = "Skip tour";
-        let sw = pen.measure(skip_label, 13.0, 600) + 28.0 * s;
-        let sb = Rect::new(content.right() - sw, logo_here.y + (logo_here.h - 32.0 * s) / 2.0, sw, 32.0 * s);
+        let row_y = logo_here.y + (logo_here.h - 32.0 * s) / 2.0;
+        let bar_y = content.y - BAR_H * s * (1.0 - st.bar) + 9.0 * s - 16.0 * s;
+        let sb = Rect::new(content.right() - sw, row_y + (bar_y - row_y) * compact, sw, 32.0 * s);
         button(ui, pen, sb, skip_label, false, 91, ink, skip_k);
         if skip_k > 0.5 {
             ui.hits.push((sb, Hit::GuideSkip));
@@ -1003,7 +1010,8 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
     let (sk, dir) = ui.motion.enter(motion::key("tour-step", 0), step as i64, motion::OPEN * 1.6);
     let a = alpha * glass * sk * (1.0 - lift).powi(3);
     let foot_h = BUTTON_H * s;
-    let view = Rect::new(r.x, top + logo_here.h + 18.0 * s, r.w, content.bottom() - foot_h - 20.0 * s - (top + logo_here.h + 18.0 * s));
+    let view_top = top + logo_row;
+    let view = Rect::new(r.x, view_top, r.w, content.bottom() - foot_h - 16.0 * s - view_top);
     let key = motion::key("tour-scroll", step as usize);
     let off = ui.scroll.offset(key, view);
     let keep = ui.hits.len();
@@ -1023,7 +1031,7 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
     ui.scroll.extent(key, view.h, total);
     ui.tour.content_h = total;
     ui.clip_hits(keep, view);
-    footer(ui, pen, app, Rect::new(content.x, view.bottom() + 20.0 * s, content.w, foot_h), ink, alpha * glass);
+    footer(ui, pen, app, Rect::new(content.x, view.bottom() + 16.0 * s, content.w, foot_h), ink, alpha * glass);
 }
 
 pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, st: &Stage, ink: &Ink) -> bool {

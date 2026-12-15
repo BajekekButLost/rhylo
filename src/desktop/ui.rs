@@ -715,7 +715,8 @@ impl Ui {
             ImmersiveCover::On => true,
             ImmersiveCover::Animated => animated_shown || (self.split_k > 0.0 && self.cover_expected),
         };
-        self.wants_immersive = side && mode != ImmersiveCover::Off;
+        let narrow_tour = stage.as_ref().is_some_and(|st| st.narrow);
+        self.wants_immersive = (side || narrow_tour) && mode != ImmersiveCover::Off;
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
         let expanded = immersive_on && expand && app.cfg.appearance.album_art && self.art.current().is_some();
@@ -726,7 +727,15 @@ impl Ui {
         let split_at = |k: f32| SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * k;
         let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, split_at(split_k), app, ctx);
         let side_goal = if split_moving { areas(body_of(shrunk(0.0)), true, header, split_at(if expanded { 1.0 } else { 0.0 }), app, ctx).0 } else { side_lyrics };
-        self.immersive = (self.immersive_k > 0.0).then(|| song_half(body_of(shrunk(0.0)), split_at(split_k), app, h));
+        self.immersive = (self.immersive_k > 0.0).then(|| {
+            let full = body_of(shrunk(0.0));
+            if narrow_tour {
+                let strip = full.w * (0.45 + 2.5 * (split_at(split_k) - SONG_SPLIT));
+                Rect::new(full.right() - strip, full.y, strip, (full.h - 70.0 * s).max(1.0))
+            } else {
+                song_half(full, split_at(split_k), app, h)
+            }
+        });
         let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, SONG_SPLIT, app, ctx);
         let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, SONG_SPLIT, app, ctx);
         let open_lyrics = stack_lyrics.lerp(&side_lyrics, side_k);
@@ -771,7 +780,11 @@ impl Ui {
                 (Some((from, _)), Some((stack, _)), Some((docked, _))) => {
                     let to = stack.lerp(&docked, dock_k);
                     if p >= 1.0 {
-                        self.draw_stacked(&mut pen, app, to, body, &ink, ctx);
+                        if narrow_tour {
+                            self.draw_tour_stacked(&mut pen, app, to, body, &ink, ctx);
+                        } else {
+                            self.draw_stacked(&mut pen, app, to, body, &ink, ctx);
+                        }
                     } else {
                         self.draw_side(&mut pen, app, from, &ink, ctx, Some((to, p)));
                         self.draw_footer(&mut pen, app, body, &ink, ctx, 1.0 - side_k);
@@ -783,7 +796,7 @@ impl Ui {
             let away = (1.0 - k) * 12.0 * s;
             let from_side = if app.cfg.desktop.song_side == SongSide::Right { away } else { -away };
             let (dx, dy) = if mode == 2 { (from_side, 0.0) } else { (0.0, if mode == 1 { -away } else { away }) };
-            let tour_away = (1.0 - tour_song) * w * 0.5;
+            let tour_away = (1.0 - tour_song) * (w + 40.0 * s);
             pen.layer.slide(mark, (dx - tour_away, dy));
             if tour_song < 0.5 {
                 self.hits.truncate(song_hits);
@@ -1262,6 +1275,29 @@ impl Ui {
         let cover = stacked_cover(r, s);
         self.cover(pen, app, cover, ink, 0.0);
         let at = (cover.right() + 18.0 * s, cover.y + 2.0 * s);
+        let text_in = self.track_in(track);
+        Self::stacked_text(pen, app, track, at, r.right() - at.0, ink, (1.0, text_in));
+        self.draw_footer_bar(pen, app, body, ink, ctx);
+    }
+
+    fn draw_tour_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx) {
+        let s = pen.scale;
+        let Some(track) = app.track.as_ref() else { return };
+        let k = if app.cfg.appearance.album_art && self.art.current().is_some() { self.immersive_k } else { 0.0 };
+        if let Some(full) = self.immersive.filter(|_| k > 0.0) {
+            let mark = pen.layer.mark();
+            let vignette = self.motion.toward(motion::key("immersive-vignette", 0), app.cfg.desktop.immersive_vignette, motion::OPEN, motion::CLOSE, motion::EASE);
+            self.immersive_cover(pen, full, [full.w * 0.55, 0.0, 0.0, full.h * 0.3], (0.0, vignette));
+            pen.layer.fade(mark, k);
+        }
+        self.avoid.push(r);
+        let cover = stacked_cover(r, s);
+        if k < 1.0 {
+            let mark = pen.layer.mark();
+            self.cover(pen, app, cover, ink, 0.0);
+            pen.layer.fade(mark, 1.0 - k);
+        }
+        let at = (cover.x + (cover.w + 18.0 * s) * (1.0 - k), cover.y + 2.0 * s);
         let text_in = self.track_in(track);
         Self::stacked_text(pen, app, track, at, r.right() - at.0, ink, (1.0, text_in));
         self.draw_footer_bar(pen, app, body, ink, ctx);
