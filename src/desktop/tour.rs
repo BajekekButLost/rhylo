@@ -36,6 +36,11 @@ const FADE_OUT: f32 = 0.3;
 const DRIFT: f32 = 22.0;
 const ENTRY_POP: f32 = 0.7;
 const OVERSHOOT: f32 = 0.3;
+const RISE: f32 = 1.7;
+
+fn risen(rise: f32, i: usize) -> f32 {
+    motion::EASE_OUT.ease(((rise - i as f32 * 0.13) / 0.48).clamp(0.0, 1.0))
+}
 const RIGHT_INSET: f32 = 24.0;
 const LINEAR: motion::Bezier = motion::Bezier::new(0.0, 0.0, 1.0, 1.0);
 const BAR_H: f32 = 34.0;
@@ -98,6 +103,7 @@ pub struct State {
     drift: (f32, f32),
     ghost: Option<Ghost>,
     entering: bool,
+    rising: bool,
     pub drop: bool,
     pub done: Option<bool>,
 }
@@ -118,6 +124,7 @@ impl Default for State {
             drift: (0.0, 1.0),
             ghost: None,
             entering: false,
+            rising: false,
             drop: false,
             done: None,
         }
@@ -140,6 +147,7 @@ pub struct Stage {
     pub gone: f32,
     pub world: f32,
     entry: Option<f32>,
+    rise: Option<f32>,
     pub full: Rect,
     seam: f32,
     frame: Rect,
@@ -282,12 +290,14 @@ pub fn stage(ui: &mut Ui, app: &App, (w, h): (f32, f32), s: f32, (split, lyric_l
         leaving: g.leaving.is_some(),
     };
     let wide = wide_layout(app, w, s);
+    let intro_on = ui.intro_on;
     let t = &mut ui.tour;
     if !t.started {
         t.started = true;
         if g.welcomed() || want.leaving {
             t.seq.snap(goals(want, [0.0; CHANNELS], 0.0));
             t.shown = Some(want);
+            t.rising = intro_on && want.step == Step::Welcome;
         } else {
             t.seq.snap(closed(want, 0.0));
             t.entering = true;
@@ -320,10 +330,19 @@ pub fn stage(ui: &mut Ui, app: &App, (w, h): (f32, f32), s: f32, (split, lyric_l
     let entering = t.entering;
     ui.motion.busy |= pending;
     let pop = ui.motion.toward(motion::key("tour-entry", 0), entering, ENTRY_POP, FADE_OUT, LINEAR);
+    let rise = if ui.tour.rising {
+        let r = ui.motion.toward(motion::key("tour-rise", 0), !intro_on, RISE, RISE, LINEAR);
+        if r >= 1.0 || pending {
+            ui.tour.rising = false;
+        }
+        Some(r)
+    } else {
+        None
+    };
     let t = &mut ui.tour;
-    t.content_on = !pending && (t.content_on || !moving);
+    t.content_on = !pending && !intro_on && (t.content_on || !moving);
     t.chrome_on = View::chrome(Some(want)) && View::chrome(shown) && (t.chrome_on || !moving);
-    t.logo_on = View::logo(Some(want)) && View::logo(shown) && (t.logo_on || !moving || entering);
+    t.logo_on = View::logo(Some(want)) && View::logo(shown) && !intro_on && (t.logo_on || !moving || entering);
     let (content_on, chrome_on, logo_on) = (t.content_on, t.chrome_on, t.logo_on);
     let content = ui.motion.latch(motion::key("tour-content", 0), content_on, FADE_IN, FADE_OUT, LINEAR);
     let chrome = ui.motion.latch(motion::key("tour-chrome", 0), chrome_on, FADE_IN, FADE_OUT, LINEAR);
@@ -376,6 +395,7 @@ pub fn stage(ui: &mut Ui, app: &App, (w, h): (f32, f32), s: f32, (split, lyric_l
         gone: values[GONE],
         world,
         entry: entering.then_some(pop),
+        rise: rise.filter(|_| !pending),
         full,
         seam: w * split,
         frame: geo.frame,
@@ -467,11 +487,16 @@ fn drifted(pen: &mut Pen, mark: (usize, usize), k: f32, drift: (f32, f32)) {
     pen.layer.slide(mark, (drift.0 * d, drift.1 * d));
 }
 
-fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, p: f32, drift: (f32, f32)) {
+#[allow(clippy::too_many_arguments)]
+fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, p: f32, rise: Option<f32>, drift: (f32, f32)) {
     let s = pen.scale;
     let (logo_rect, col_w, top, title_shape, line_shape) = hero_layout(pen, app, r);
     let x = r.x + (r.w - col_w) / 2.0;
     let logo = logo_rect.w;
+    let stagger = |p: f32, i: usize| match rise {
+        Some(r) => risen(r, i + 1),
+        None => stagger(p, i),
+    };
     let mut y = top + logo + 30.0 * s;
     let k = stagger(p, 0);
     let mark = pen.layer.mark();
@@ -768,8 +793,12 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
         },
         Described {
             label: "Expand immersive cover",
-            title: "Even split",
-            line: "While it fills the side, the cover gets half the window instead of 40%.",
+            title: "Extended",
+            line: if narrow {
+                "While it's immersive, the cover reaches further down the window."
+            } else {
+                "While it fills the side, the cover gets half the window instead of 40%."
+            },
             note: None,
             usable: true,
         },
@@ -783,11 +812,7 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
         y += described_row(ui, pen, app, d, Col { y, ..col }, ink);
     }
     let used = y - col.y;
-    let note = if narrow {
-        "Even split applies when the window is wide enough to put the song beside the lyrics."
-    } else {
-        "\u{201c}Animated only\u{201d} applies to songs that have motion artwork. The rest keep the still cover."
-    };
+    let note = "\u{201c}Animated only\u{201d} applies to songs that have motion artwork. The rest keep the still cover.";
     used + footnote(pen, note, below(col, used), ink)
 }
 
@@ -1130,7 +1155,7 @@ fn summary(app: &App) -> Vec<(&'static str, String)> {
         cover.push_str(" · fills the side");
     }
     if d.expand_immersive_cover != crate::config::ImmersiveCover::Off {
-        cover.push_str(" · even split");
+        cover.push_str(" · extended");
     }
     let font = if cfg.desktop.font_family.trim().is_empty() { "Default font".to_string() } else { cfg.desktop.font_family.clone() };
     let player = match cfg.player.mode {
@@ -1302,7 +1327,7 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
             (at, k.max(motion::EASE_OUT.ease(st.logo)), st.fold * k)
         }
         None => {
-            let k = motion::EASE_OUT.ease(st.logo);
+            let k = st.rise.map_or(motion::EASE_OUT.ease(st.logo), |r| risen(r, 0));
             (panel_logo.lerp(&hero_spot, st.hero), k, st.hero * k)
         }
     };
@@ -1416,8 +1441,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, st: &Stage, ink: &Ink) ->
         ui.guide_rect = Some(r);
     }
     let hero_spot = hero_logo(pen, app, st.full);
-    if ui.tour.shown.is_some_and(|v| v.step == Step::Welcome) && st.content > 0.0 {
-        hero(ui, pen, app, st.full, ink, st.content * st.gone, ui.tour.drift);
+    if ui.tour.shown.is_some_and(|v| v.step == Step::Welcome) && (st.content > 0.0 || st.rise.is_some()) {
+        let p = st.content * st.gone;
+        hero(ui, pen, app, st.full, ink, p, st.rise, ui.tour.drift);
     }
     panel(ui, pen, app, st, ink, hero_spot);
     pill(ui, pen, app, st, ink);

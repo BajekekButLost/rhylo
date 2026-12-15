@@ -90,12 +90,13 @@ pub struct Intro {
     player_seen: bool,
     reveal_at: Option<Instant>,
     dark: bool,
+    wave: bool,
     stretch: f32,
     limit: Duration,
 }
 
 impl Intro {
-    pub fn new(scale: f32, stretch: f32) -> Self {
+    pub fn new(scale: f32, stretch: f32, wave: bool) -> Self {
         let px = (((LOGO_SIZE * scale).round() as u32).clamp(64, 1080) + 1) & !1;
         Self {
             created: Instant::now(),
@@ -108,6 +109,7 @@ impl Intro {
             player_seen: false,
             reveal_at: None,
             dark: false,
+            wave,
             stretch,
             limit: READY_LIMIT,
         }
@@ -125,6 +127,7 @@ impl Intro {
             player_seen: true,
             reveal_at: None,
             dark: true,
+            wave: true,
             stretch: HANDOFF_STRETCH,
             limit: HANDOFF_LIMIT,
         }
@@ -201,10 +204,14 @@ impl Intro {
     }
 
     pub fn finished(&self, now: Instant) -> bool {
-        self.since_reveal(now).is_some_and(|t| t >= self.scaled(REVEAL.max(EXIT)).as_secs_f32())
+        let span = if self.wave { REVEAL.max(EXIT) } else { EXIT };
+        self.since_reveal(now).is_some_and(|t| t >= self.scaled(span).as_secs_f32())
     }
 
     pub fn revealed(&self, now: Instant) -> f32 {
+        if !self.wave {
+            return if self.reveal_at.is_some() { 1.0 } else { 0.0 };
+        }
         self.since_reveal(now).map_or(0.0, |t| (t / self.scaled(REVEAL).as_secs_f32()).clamp(0.0, 1.0))
     }
 
@@ -225,12 +232,13 @@ impl Intro {
                 blur: EXIT_BLUR * scale * exit * exit,
             }
         });
+        let calm = if self.wave { 1.0 - p } else { 0.0 };
         IntroDraw {
             center,
             radius,
             edge,
-            wave: WAVE * scale * (1.0 - p),
-            glow: GLOW * (1.0 - p),
+            wave: WAVE * scale * calm,
+            glow: GLOW * calm,
             logo: logo.filter(|l| l.opacity > 0.002),
             dark: self.dark,
         }

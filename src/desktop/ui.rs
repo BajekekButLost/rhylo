@@ -428,12 +428,14 @@ pub struct Ui {
     immersive_k: f32,
     split_k: f32,
     pub wants_immersive: bool,
+    pub wants_upright: bool,
     pub cover_expected: bool,
     pub check: Option<std::sync::Arc<crate::providers::spicy_sdk::ChallengeFrame>>,
     pub check_frame: Option<(Rect, (u32, u32))>,
     pub tour: super::tour::State,
     pub scenery_light: f32,
     pub intro_hiding: bool,
+    pub intro_on: bool,
     pub covers: super::animated::Availability,
 }
 
@@ -491,12 +493,14 @@ impl Default for Ui {
             immersive_k: 0.0,
             split_k: 0.0,
             wants_immersive: false,
+            wants_upright: false,
             cover_expected: false,
             check: None,
             check_frame: None,
             tour: super::tour::State::default(),
             scenery_light: 1.0,
             intro_hiding: false,
+            intro_on: false,
             covers: Default::default(),
         }
     }
@@ -737,7 +741,8 @@ impl Ui {
                 ImmersiveCover::On => true,
                 ImmersiveCover::Animated => animated_shown || self.cover_expected,
             };
-        self.wants_immersive = (side && mode != ImmersiveCover::Off) || (song_only && mode != ImmersiveCover::Off);
+        self.wants_upright = song_only && mode != ImmersiveCover::Off;
+        self.wants_immersive = (side && mode != ImmersiveCover::Off) || self.wants_upright;
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
         let expanded = immersive_on && expand && app.cfg.appearance.album_art && self.art.current().is_some();
@@ -1325,8 +1330,15 @@ impl Ui {
                 .map_or(1.0, |(aspect, shown)| if shown { aspect } else { 1.0 });
             let aspect = 1.0 + (self.motion.glide(motion::key("tour-big-aspect", 0), aspect * 1000.0, false) / 1000.0 - 1.0);
             let foot = 74.0 * s;
-            let avail_h = (body.bottom() - foot - body.y).max(80.0 * s);
-            let pic_h = avail_h.min(body.w / aspect);
+            let visible = self.art.current.is_some_and(|slot| self.art.visible(slot));
+            let extended = match app.cfg.desktop.expand_immersive_cover {
+                ImmersiveCover::Off => false,
+                ImmersiveCover::On => true,
+                ImmersiveCover::Animated => visible || self.cover_expected,
+            };
+            let reach = if extended { body.h } else { (body.h - foot) * 0.72 };
+            let goal_h = reach.max(80.0 * s).min(body.w / aspect);
+            let pic_h = self.motion.glide(motion::key("tour-big-h", 0), goal_h, false);
             let pic = Rect::new(body.x, body.y, body.w, pic_h);
             let shown = thumb.lerp(&pic, big);
             let radius = thumb.w * 0.06 * (1.0 - big);

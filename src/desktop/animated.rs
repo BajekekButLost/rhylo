@@ -169,7 +169,7 @@ impl Animated {
         occluded || self.stopped_since.is_some_and(|t| now.saturating_duration_since(t) >= PAUSE_DELAY)
     }
 
-    pub fn update(&mut self, app: &App, immersive: bool, occluded: bool, now: Instant) {
+    pub fn update(&mut self, app: &App, (immersive, upright): (bool, bool), occluded: bool, now: Instant) {
         let paused = self.halted(app, occluded, now);
         if app.covers_cleared != self.cleared {
             self.cleared = app.covers_cleared;
@@ -179,7 +179,7 @@ impl Animated {
         let demo = app.demo_shown();
         self.keep = !demo;
         let cache = if demo { CoverCache::Stream } else { cfg.cache };
-        let immersive_tall = app.cfg.desktop.expand_immersive_cover == ImmersiveCover::Off || cfg.expanded_shape == CoverShape::Tall;
+        let immersive_tall = upright || app.cfg.desktop.expand_immersive_cover == ImmersiveCover::Off || cfg.expanded_shape == CoverShape::Tall;
         let tall = immersive && immersive_tall;
         self.gated = (cfg.immersive_only && !immersive) || (demo && !cfg.enabled);
         let album = app

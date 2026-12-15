@@ -251,7 +251,7 @@ impl Shell {
         }
         let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
         let touring = self.core.as_ref().is_some_and(|c| c.app.guide.is_some());
-        self.intro = Some(intro::Intro::new(window.scale_factor() as f32, if touring { intro::TOUR_STRETCH } else { 1.0 }));
+        self.intro = Some(intro::Intro::new(window.scale_factor() as f32, if touring { intro::TOUR_STRETCH } else { 1.0 }, !touring));
         let gpu = Gpu::new(window.clone(), self.display.clone())?;
         let mut renderer = Renderer::new(&gpu);
         renderer.start_intro(&gpu);
@@ -439,6 +439,7 @@ impl Shell {
         self.ui.covers = self.animated.availability();
         self.sync_logo();
         self.sync_intro(now);
+        self.ui.intro_on = self.intro.is_some();
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
@@ -1258,7 +1259,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         self.sync_title();
         let app = &mut self.core.as_mut().expect("core").app;
-        self.animated.update(app, self.ui.wants_immersive, self.occluded, now);
+        self.animated.update(app, (self.ui.wants_immersive, self.ui.wants_upright), self.occluded, now);
         if let Some(text) = self.animated.notice.take() {
             app.notify(text);
         }
