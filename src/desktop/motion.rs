@@ -342,6 +342,20 @@ impl<const N: usize> Sequence<N> {
         self.goal[i]
     }
 
+    pub fn from(&self, i: usize) -> f32 {
+        self.from[i]
+    }
+
+    pub fn goals(&self) -> [f32; N] {
+        self.goal
+    }
+
+    pub fn jump(&mut self, i: usize, v: f32) {
+        self.from[i] = v;
+        self.goal[i] = v;
+        self.value[i] = v;
+    }
+
     pub fn moving(&self) -> bool {
         self.t < self.total()
     }

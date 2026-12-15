@@ -123,6 +123,21 @@ impl Layer {
         (self.quads.len(), self.glyphs.len())
     }
 
+    pub fn rewind(&mut self, to: (usize, usize)) {
+        self.quads.truncate(to.0);
+        self.glyphs.truncate(to.1);
+        self.chunks.retain(|c| c.0 <= to.0 && c.1 <= to.1);
+    }
+
+    pub fn since(&self, from: (usize, usize)) -> (Vec<Quad>, Vec<GlyphInst>) {
+        (self.quads[from.0.min(self.quads.len())..].to_vec(), self.glyphs[from.1.min(self.glyphs.len())..].to_vec())
+    }
+
+    pub fn replay(&mut self, (quads, glyphs): &(Vec<Quad>, Vec<GlyphInst>)) {
+        self.quads.extend_from_slice(quads);
+        self.glyphs.extend_from_slice(glyphs);
+    }
+
     pub fn fade(&mut self, from: (usize, usize), k: f32) {
         if k >= 1.0 {
             return;

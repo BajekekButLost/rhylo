@@ -549,6 +549,15 @@ impl Ui {
         self.tips.push((r, text.to_string()));
     }
 
+    pub fn marks(&self) -> (usize, usize) {
+        (self.hits.len(), self.tips.len())
+    }
+
+    pub fn rewind(&mut self, (hits, tips): (usize, usize)) {
+        self.hits.truncate(hits);
+        self.tips.truncate(tips);
+    }
+
     fn draw_tip(&mut self, pen: &mut Pen, ink: &Ink, ctx: &Ctx) -> bool {
         let s = pen.scale;
         let same = |a: &Rect, b: &Rect| (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0;
@@ -702,7 +711,7 @@ impl Ui {
         animating |= !self.reveal.is_settled();
 
         let header = app.cfg.appearance.show_header && app.track.is_some();
-        let gone = stage.as_ref().map_or(1.0, |st| st.gone);
+        let gone = stage.as_ref().map_or(1.0, |st| st.gone * st.world);
         let (lyrics_dx, song_dx) = stage.as_ref().map_or((0.0, 0.0), |st| (st.lyrics_dx, st.song_dx));
         let (lyrics_on, song_on) = stage.as_ref().map_or((true, true), |st| (st.lyrics_on, st.song_on));
         let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
