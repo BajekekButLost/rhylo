@@ -53,6 +53,8 @@ pub struct WidgetArgs {
     pub idle: Idle,
     #[command(flatten)]
     pub clip: Clip,
+    #[command(flatten)]
+    pub ndi: Ndi,
 }
 
 #[derive(Args, Debug, Default)]
@@ -154,6 +156,23 @@ pub struct Clip {
     pub fade_size: Option<String>,
 }
 
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "NDI")]
+pub struct Ndi {
+    #[arg(
+        long,
+        value_name = "SOURCE",
+        num_args = 0..=1,
+        default_missing_value = "on",
+        help = "Stream the widget as an NDI source instead of showing it on screen; needs the NDI runtime (libndi) but no Wayland session. Placement options are ignored [default source name: Rhylo, or Rhylo NAME with --name]"
+    )]
+    pub ndi: Option<String>,
+    #[arg(long, value_name = "FPS", help = "Frames per second sent while the lyrics move, 1 to 240; nothing is sent while they stand still [default: 60]")]
+    pub ndi_fps: Option<String>,
+    #[arg(long, value_name = "MULTIPLE", help = "Stream at this multiple of --size, 0.25 to 4, like a display scale: 2 sends a 900x200 widget as 1800x400 with everything twice as big [default: 1]")]
+    pub ndi_scale: Option<String>,
+}
+
 impl WidgetArgs {
     pub fn options(&self) -> Result<crate::widget::Options, String> {
         let mut out = crate::widget::Options::default();
@@ -167,7 +186,7 @@ impl WidgetArgs {
     }
 
     fn pairs(&self) -> Vec<(&'static str, String)> {
-        let (p, l, f, c, b, i, k) = (&self.placement, &self.layout, &self.font, &self.color, &self.background, &self.idle, &self.clip);
+        let (p, l, f, c, b, i, k, n) = (&self.placement, &self.layout, &self.font, &self.color, &self.background, &self.idle, &self.clip, &self.ndi);
         let on = |flag: bool| flag.then(|| "on".to_string());
         [
             ("name", p.name.clone()),
@@ -202,6 +221,9 @@ impl WidgetArgs {
             ("clip-radius", k.clip_radius.clone()),
             ("fade-edges", k.fade_edges.clone()),
             ("fade-size", k.fade_size.clone()),
+            ("ndi", n.ndi.clone()),
+            ("ndi-fps", n.ndi_fps.clone()),
+            ("ndi-scale", n.ndi_scale.clone()),
         ]
         .into_iter()
         .filter_map(|(n, v)| v.map(|v| (n, v)))

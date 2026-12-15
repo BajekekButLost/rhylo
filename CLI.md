@@ -287,7 +287,7 @@ rhylo widget [global options] [widget options]
 
 The widget is a Rhylo of its own. It follows the player, fetches lyrics and uses your config, cache, library, chosen syncs and per-track offsets, so it works without the window open, and several widgets can run at once next to the app. It picks up sync choices and offsets the app saves, but never writes `state.json` or `config.json` itself.
 
-It only shows lyrics. It takes no mouse or keyboard input (clicks go through it to whatever is underneath) and never plays, pauses, seeks or skips, whatever `controls.enabled` says. It needs a compositor with `wlr-layer-shell`, such as Hyprland, Sway, KDE Plasma, niri or river; GNOME doesn't have it. See [QML.md](QML.md) for building it into a Quickshell config.
+It only shows lyrics. It takes no mouse or keyboard input (clicks go through it to whatever is underneath) and never plays, pauses, seeks or skips, whatever `controls.enabled` says. It needs a compositor with `wlr-layer-shell`, such as Hyprland, Sway, KDE Plasma, niri or river; GNOME doesn't have it. With [`--ndi`](#ndi) it streams over the NDI protocol instead and needs no compositor at all. See [QML.md](QML.md) for building it into a Quickshell config.
 
 ### How the settings stack up
 
@@ -383,6 +383,20 @@ The background fills the clip rectangle, so `--clip-radius` rounds it too.
 
 These are for setups without a shell talking to the socket. To soften only where the lyrics start and end, use [`--inner-fade`](#layout) instead.
 
+### NDI
+
+| Option | What it does |
+| --- | --- |
+| `--ndi [SOURCE]` | Stream the widget as an NDI source instead of showing it on screen. Receivers list it as `HOST (SOURCE)`. Without a name it is `Rhylo`, or `Rhylo NAME` with `--name` |
+| `--ndi-fps <FPS>` | Frames per second sent while the lyrics move, 1 to 240. Default `60` |
+| `--ndi-scale <MULTIPLE>` | Stream at this multiple of `--size`, 0.25 to 4, like a display scale: `2` sends a 900x200 widget as 1800x400 with everything twice as big. Default `1` |
+
+The stream has a real alpha channel, so with `--background none` receivers that keep alpha can lay the lyrics over their own picture. Rendering happens off screen on the GPU, so it runs without a Wayland session or a compositor, but it still needs the D-Bus session bus to see the players.
+
+It needs the NDI runtime, `libndi.so.6` (NDI 5 works too), which Rhylo loads when the widget starts. Install it from [ndi.video](https://ndi.video) or your distribution, e.g. `ndi-sdk` on the AUR. When it isn't on the library path, point `NDI_RUNTIME_DIR_V6` at its folder.
+
+`--size` needs a fixed width and height, and `--output`, `--layer`, `--anchor` and `--margin` are ignored. Nothing is drawn or sent while no receiver is connected or the lyrics stand still; receivers keep showing the last frame, and a receiver that connects gets one right away. `ndi` can't change while the widget runs, but `size`, `ndi-fps` and `ndi-scale` can, over the socket.
+
 ### Settings for this widget
 
 | Option | What it does |
@@ -399,6 +413,7 @@ The [global options](#global-options) work too. With `--base-directory` the sock
 rhylo widget --anchor top,left,right --size 0x48 --lines 1 --align center --font-size 20 --shadow 0.6
 rhylo widget --name desk --layer bottom --anchor none --size 1000x420 --style flow --background scenery --clip-radius 24 --fade-edges top,bottom --fade-size 60
 rhylo widget --name side --anchor right --size 520x700 --inner-fade top --inner-fade-size 80 --color "#ffffff" --highlight-color album
+rhylo widget --name stream --ndi "Stream lyrics" --size 1280x240 --lines 2 --font-size 44 --shadow 0.8
 ```
 
 ### The widget's socket
@@ -463,7 +478,7 @@ Answers with the widget's state and what it is playing:
 {"ok": true, "name": "default", "socket": "/run/user/1000/rhylo/widget-default.sock", "mapped": true, "output": "DP-1", "size": [900, 200], "scale": 1.25, "visible": true, "shown": 1.0, "idle": false, "playing": true, "lyrics": "ready", "geometry": {"content": null, "clip": null, "radius": null, "opacity": 1.0}, "options": {"lines": "0", "font-size": "auto", …}, "track": {…}}
 ```
 
-`lyrics` is `ready`, `loading`, `not-found`, `no-track`, `no-player` or `unsupported`; `idle` is true while paused or without lyrics; `shown` is how far the show/hide fade is; `track` has the same fields as [`now-playing --json`](#rhylo-now-playing).
+With `--ndi`, `output` is `null`, `scale` is `--ndi-scale` and an `ndi` object adds the `source` name, the number of `connections`, the `resolution` sent, the `fps` and the graphics `adapter`. `lyrics` is `ready`, `loading`, `not-found`, `no-track`, `no-player` or `unsupported`; `idle` is true while paused or without lyrics; `shown` is how far the show/hide fade is; `track` has the same fields as [`now-playing --json`](#rhylo-now-playing).
 
 #### App commands
 

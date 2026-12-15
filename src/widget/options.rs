@@ -35,6 +35,9 @@ pub const NAMES: &[&str] = &[
     "clip-radius",
     "fade-edges",
     "fade-size",
+    "ndi",
+    "ndi-fps",
+    "ndi-scale",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +104,9 @@ pub struct Options {
     pub clip_radius: f32,
     pub fade_edges: [bool; 4],
     pub fade_size: f32,
+    pub ndi: Option<String>,
+    pub ndi_fps: f32,
+    pub ndi_scale: f32,
 }
 
 impl Default for Options {
@@ -138,6 +144,9 @@ impl Default for Options {
             clip_radius: 0.0,
             fade_edges: [false; 4],
             fade_size: 24.0,
+            ndi: None,
+            ndi_fps: 60.0,
+            ndi_scale: 1.0,
         }
     }
 }
@@ -248,6 +257,9 @@ fn ink_name(i: Ink) -> String {
 
 impl Options {
     pub fn placement_error(&self) -> Option<String> {
+        if self.ndi.is_some() {
+            return (self.size.0 == 0 || self.size.1 == 0).then(|| "NDI streams need a fixed --size; 0 only stretches a layer surface between anchors".into());
+        }
         let a = self.anchor;
         if self.size.0 == 0 && !(a.left && a.right) {
             return Some("a width of 0 stretches the widget, so it needs --anchor with both left and right".into());
@@ -260,6 +272,20 @@ impl Options {
 
     pub fn placement(&self) -> (&Option<String>, Layer, Edges, [i32; 4], (u32, u32)) {
         (&self.output, self.layer, self.anchor, self.margin, self.size)
+    }
+
+    pub fn ndi_source(&self) -> Option<String> {
+        let name = self.ndi.as_deref()?;
+        Some(match (name, self.name.as_str()) {
+            ("", "default") => "Rhylo".into(),
+            ("", widget) => format!("Rhylo {widget}"),
+            (name, _) => name.to_string(),
+        })
+    }
+
+    pub fn ndi_size(&self) -> (u32, u32) {
+        let s = self.ndi_scale as f64;
+        ((self.size.0 as f64 * s).round().max(1.0) as u32, (self.size.1 as f64 * s).round().max(1.0) as u32)
     }
 
     pub fn show(&self, name: &str) -> String {
@@ -318,6 +344,13 @@ impl Options {
             "clip-radius" => trim(self.clip_radius),
             "fade-edges" => edge_list(self.fade_edges),
             "fade-size" => trim(self.fade_size),
+            "ndi" => match self.ndi.as_deref() {
+                None => "off".into(),
+                Some("") => "on".into(),
+                Some(n) => n.to_string(),
+            },
+            "ndi-fps" => trim(self.ndi_fps),
+            "ndi-scale" => trim(self.ndi_scale),
             _ => String::new(),
         }
     }
@@ -439,6 +472,19 @@ impl Options {
                 self.fade_edges = [e.top, e.bottom, e.left, e.right];
             }
             "fade-size" => self.fade_size = number(flag, v, 0.0, 2000.0, "a number of pixels")?,
+            "ndi" => {
+                self.ndi = match parse_bool(v) {
+                    Some(true) => Some(String::new()),
+                    Some(false) => None,
+                    None if v.is_empty() => None,
+                    None if v.chars().count() > 200 || v.chars().any(char::is_control) => {
+                        return Err(format!("--ndi needs on, off or a source name of up to 200 characters, not “{value}”"));
+                    }
+                    None => Some(v.to_string()),
+                }
+            }
+            "ndi-fps" => self.ndi_fps = number(flag, v, 1.0, 240.0, "frames per second")?,
+            "ndi-scale" => self.ndi_scale = number(flag, v, 0.25, 4.0, "a multiple of the size")?,
             _ => return Err(format!("unknown widget option “{name}”")),
         }
         Ok(())
@@ -486,12 +532,26 @@ mod tests {
         assert!(o.placement_error().is_none());
         o.set("anchor", "top").unwrap();
         assert!(o.placement_error().is_some());
+        o.set("ndi", "on").unwrap();
+        assert!(o.placement_error().unwrap().contains("NDI"));
+        o.set("size", "640x120").unwrap();
+        assert!(o.placement_error().is_none());
+        assert_eq!(o.ndi_source().as_deref(), Some("Rhylo"));
+        o.set("name", "stage").unwrap();
+        assert_eq!(o.ndi_source().as_deref(), Some("Rhylo stage"));
+        o.set("ndi", "Stream Lyrics").unwrap();
+        assert_eq!(o.ndi_source().as_deref(), Some("Stream Lyrics"));
+        o.set("ndi-scale", "2").unwrap();
+        assert_eq!(o.ndi_size(), (1280, 240));
+        assert!(o.set("ndi-fps", "0").is_err());
+        o.set("ndi", "off").unwrap();
+        assert_eq!(o.ndi_source(), None);
     }
 
     #[test]
     fn shown_values_read_back_the_same() {
         let mut o = Options::default();
-        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("inner-fade", "top"), ("inner-fade-size", "42.5"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on")] {
+        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("inner-fade", "top"), ("inner-fade-size", "42.5"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on"), ("ndi", "Stage"), ("ndi-fps", "30"), ("ndi-scale", "1.5")] {
             o.set(k, v).unwrap();
         }
         let mut again = Options::default();

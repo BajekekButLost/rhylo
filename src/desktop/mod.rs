@@ -497,17 +497,9 @@ impl Shell {
         }
         self.animating = built.animating || moving || tinting || app.needs_animation() || self.intro.is_some();
         app.dirty = false;
-        let surface = match gpu.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                gpu.reconfigure();
-                self.animating = true;
-                return;
-            }
-            _ => {
-                self.animating = true;
-                return;
-            }
+        let Some(surface) = gpu.acquire() else {
+            self.animating = true;
+            return;
         };
         let view = surface.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let render_start = Instant::now();
