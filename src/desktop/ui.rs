@@ -1495,6 +1495,12 @@ impl Ui {
     fn draw_message(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) -> bool {
         let s = pen.scale;
         let (title, hint, busy) = match &app.lyrics {
+            LyricsState::NotFound if app.demo_shown() => {
+                let shaped = pen.shape("The demo lyrics couldn't load right now. Everything else still works.", 16.0, 500, Some(r.w.min(520.0 * s)), TextAlign::Center);
+                let x = r.x + (r.w - shaped.width.max(r.w.min(520.0 * s))) / 2.0;
+                pen.shaped(&shaped, x, r.y + (r.h - shaped.height) / 2.0, ink.t(0.55));
+                return false;
+            }
             LyricsState::NoPlayer => (
                 "No music player found".to_string(),
                 app.player_error.clone().unwrap_or_else(|| "Start Spotify, spotifast or any MPRIS player and Rhylo follows it.".into()),

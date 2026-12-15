@@ -489,7 +489,7 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
     let current = app.cover_choice();
     let note = match ui.covers {
         Availability::NoFfmpeg => Some("Needs ffmpeg"),
-        Availability::Missing => Some("No motion cover for this album"),
+        Availability::Missing => Some("Not available right now"),
         Availability::Loading => Some("Getting the motion cover…"),
         Availability::Ready => None,
     };
