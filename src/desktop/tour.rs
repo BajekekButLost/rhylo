@@ -34,6 +34,7 @@ const PACE: [f32; 3] = [0.38, 0.9, 0.55];
 const FADE_IN: f32 = 0.62;
 const FADE_OUT: f32 = 0.3;
 const DRIFT: f32 = 22.0;
+const ENTRY_POP: f32 = 0.7;
 const LINEAR: motion::Bezier = motion::Bezier::new(0.0, 0.0, 1.0, 1.0);
 const BAR_H: f32 = 34.0;
 const BUTTON_H: f32 = 42.0;
@@ -94,6 +95,7 @@ pub struct State {
     logo_on: bool,
     drift: (f32, f32),
     ghost: Option<Ghost>,
+    entering: bool,
     pub big: bool,
     pub drop: bool,
     pub done: Option<bool>,
@@ -114,6 +116,7 @@ impl Default for State {
             logo_on: false,
             drift: (0.0, 1.0),
             ghost: None,
+            entering: false,
             big: true,
             drop: false,
             done: None,
@@ -136,6 +139,7 @@ pub struct Stage {
     pub light: f32,
     pub gone: f32,
     pub world: f32,
+    entry: Option<f32>,
     pub full: Rect,
     seam: f32,
     frame: Rect,
@@ -189,7 +193,7 @@ fn closed(v: View, content_h: f32) -> [f32; CHANNELS] {
     g[CARD] = 0.0;
     g[BOXED] = 1.0;
     g[FOLD] = 1.0;
-    g[LIGHT] = 0.0;
+    g[LIGHT] = 1.0;
     g[HERO] = 0.0;
     g
 }
@@ -282,6 +286,7 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
             t.shown = Some(want);
         } else {
             t.seq.snap(closed(want, 0.0));
+            t.entering = true;
         }
     }
     if let Some(v) = t.shown {
@@ -305,11 +310,16 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
     let shown = t.shown;
     let pending = shown != Some(want);
     let moving = t.seq.moving();
+    if t.entering && shown.is_some() && !moving {
+        t.entering = false;
+    }
+    let entering = t.entering;
     ui.motion.busy |= pending;
+    let pop = ui.motion.toward(motion::key("tour-entry", 0), entering, ENTRY_POP, FADE_OUT, LINEAR);
     let t = &mut ui.tour;
     t.content_on = !pending && (t.content_on || !moving);
     t.chrome_on = View::chrome(Some(want)) && View::chrome(shown) && (t.chrome_on || !moving);
-    t.logo_on = View::logo(Some(want)) && View::logo(shown) && (t.logo_on || !moving);
+    t.logo_on = View::logo(Some(want)) && View::logo(shown) && (t.logo_on || !moving || entering);
     let (content_on, chrome_on, logo_on) = (t.content_on, t.chrome_on, t.logo_on);
     let content = ui.motion.latch(motion::key("tour-content", 0), content_on, FADE_IN, FADE_OUT, LINEAR);
     let chrome = ui.motion.latch(motion::key("tour-chrome", 0), chrome_on, FADE_IN, FADE_OUT, LINEAR);
@@ -324,7 +334,7 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
     if pending && content > 0.0 {
         t.drift = if folding { seam_dir } else { (0.0, -0.5) };
     }
-    if pending && t.measure.is_none() && content <= 0.0 && (chrome_on || chrome <= 0.0) && (logo_on || logo <= 0.0) {
+    if pending && t.measure.is_none() && content <= 0.0 && (chrome_on || chrome <= 0.0) && (logo_on || logo <= 0.0) && (!entering || pop >= 1.0) {
         if shown.map(|v| v.step) == Some(want.step) {
             t.drift = if folding { seam_dir } else { (0.0, 1.0) };
             t.shown = Some(want);
@@ -338,14 +348,15 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
     let seq = &ui.tour.seq;
     let values: [f32; CHANNELS] = std::array::from_fn(|i| seq.get(i));
     let geo = geometry(&space, &values);
-    let rest = ((seq.from(HERO) - seq.goal(HERO)).abs() > 1e-3).then(|| {
+    let rest = ((seq.from(HERO) - seq.goal(HERO)).abs() > 1e-3 || entering).then(|| {
         let at: [f32; CHANNELS] = if seq.goal(HERO) > 0.5 { std::array::from_fn(|i| seq.from(i)) } else { seq.goals() };
         (geometry(&space, &at).frame, at[CARD])
     });
     let target = goals(want, seq.goals(), ui.tour.content_h);
     let want_w = geometry(&space, &target).frame.w - pad_of(narrow_k, target[CARD], s) * 2.0;
     let full = Rect::new(0.0, 0.0, w, h);
-    let world = 1.0 - values[HERO];
+    let hush = if entering { 0.7 * motion::EASE_OUT.ease(pop) * values[FOLD] } else { 0.0 };
+    let world = (1.0 - values[HERO]) * (1.0 - hush);
     let near = |dx: f32| dx.abs() < w * 0.5;
     let live = values[GONE] > 0.5 && world > 0.5;
     Some(Stage {
@@ -360,6 +371,7 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
         light: values[LIGHT],
         gone: values[GONE],
         world,
+        entry: entering.then_some(pop),
         full,
         seam: w * split,
         frame: geo.frame,
@@ -1291,11 +1303,20 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
         Some((frame, card)) => logo_at(frame, card),
         None => logo_at(lay, st.card),
     };
-    let logo = panel_logo.lerp(&hero_spot, st.hero);
-    let logo_k = motion::EASE_OUT.ease(st.logo);
+    let (logo, logo_k, shine) = match st.entry {
+        Some(pop) => {
+            let k = motion::EASE_OUT.ease(pop);
+            let at = panel_logo.lerp(&hero_spot, st.fold).scale_about_center(0.72 + 0.28 * k);
+            (at, k.max(motion::EASE_OUT.ease(st.logo)), st.fold * k)
+        }
+        None => {
+            let k = motion::EASE_OUT.ease(st.logo);
+            (panel_logo.lerp(&hero_spot, st.hero), k, st.hero * k)
+        }
+    };
     if logo_k * st.gone > 0.001 {
         let mark = pen.layer.mark();
-        glow(pen, logo.x + logo.w / 2.0, logo.y + logo.h / 2.0, logo.w * 0.95, st.hero * logo_k * st.gone);
+        glow(pen, logo.x + logo.w / 2.0, logo.y + logo.h / 2.0, logo.w * 0.95, shine * st.gone);
         ui.logo(pen, logo, logo_k * st.gone);
         drifted(pen, mark, logo_k, drift);
     }
