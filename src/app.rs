@@ -23,7 +23,7 @@ use crate::theme::{Artwork, Theme};
 use crate::ui::draw::{Target, UiHits};
 use crate::ui::keys::{self, Action};
 use crate::ui::library::{self as library_ui, ImportRequest, LibraryDialog};
-use crate::ui::onboarding::{self, Onboarding, Row as GuideRow, Step};
+use crate::ui::onboarding::{Onboarding, Row as GuideRow, Step};
 use crate::ui::settings::{self, Kind, SettingsAction, SettingsOutcome, SettingsState};
 use crate::ui::textedit::{Edit, TextEdit};
 use crate::update::{self, Release, Status as UpdateStatus};
@@ -504,7 +504,6 @@ impl App {
         }
         self.update_tick(now);
         self.update_dialog_tick();
-        self.guide_tick(now);
         self.demo_tick(now);
         self.watch_config(now);
     }
@@ -512,7 +511,6 @@ impl App {
     pub fn needs_animation(&self) -> bool {
         self.dirty
             || self.frame.animating
-            || self.guide.as_ref().is_some_and(|g| g.found_at.is_some())
             || self.cell.is_animating()
             || (self.clock.is_playing() && matches!(self.lyrics, LyricsState::Ready { .. }))
             || matches!(self.lyrics, LyricsState::Loading | LyricsState::Waiting)
@@ -2664,25 +2662,6 @@ impl App {
         self.dirty = true;
     }
 
-    fn guide_tick(&mut self, now: Instant) {
-        let synced = matches!(&self.lyrics, LyricsState::Ready { prepared, .. } if prepared.lyrics.kind != SyncKind::Static);
-        let idle = matches!(self.overlay, Overlay::None);
-        let Some(g) = self.guide.as_mut() else { return };
-        if g.step != Step::Song || !g.auto_advance {
-            return;
-        }
-        if !synced {
-            if g.found_at.take().is_some() {
-                self.dirty = true;
-            }
-            return;
-        }
-        let at = *g.found_at.get_or_insert(now);
-        if idle && g.editing.is_none() && now.saturating_duration_since(at) >= onboarding::ADVANCE_AFTER {
-            self.guide_go(Step::Customize);
-        }
-    }
-
     fn guide_state(&self) -> Option<(Vec<GuideRow>, usize, Step, bool)> {
         let g = self.guide.as_ref()?;
         let rows = g.rows(self);
@@ -3113,37 +3092,19 @@ mod tests {
         let shown = screen(&mut app, 160, 40);
         assert!(shown.iter().any(|l| l.contains("Your terminal")));
         assert!(shown.iter().any(|l| l.contains("Continue with the text look")));
-        assert!(shown.iter().any(|l| l.contains(" 1 / 7 ")));
+        assert!(shown.iter().any(|l| l.contains(" 1 / 6 ")));
         press(&mut app, KeyCode::Enter);
-        assert_eq!(step(&app), Step::Player);
+        assert_eq!(step(&app), Step::Customize);
         press(&mut app, KeyCode::Esc);
         assert_eq!(step(&app), Step::Terminal);
     }
 
     #[tokio::test]
-    async fn tour_walks_from_the_player_to_the_looks() {
+    async fn tour_starts_with_the_looks_and_ends_with_the_music_setup() {
         let mut app = app();
         app.on_player(snapshot());
-        let wide = screen(&mut app, 160, 40);
-        assert!(wide[0].starts_with("╭ Welcome to Rhylo"));
-        assert!(wide.iter().any(|l| l.contains("✓ Following Test Player")));
-        let narrow = screen(&mut app, 80, 40);
-        assert!(narrow[0].starts_with("╭ Welcome to Rhylo"));
-        assert!(narrow[17].starts_with("╰"));
-
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(step(&app), Step::Providers);
-        press(&mut app, KeyCode::Esc);
-        assert_eq!(step(&app), Step::Player);
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(step(&app), Step::Library);
-        let shown = screen(&mut app, 160, 40);
-        assert!(shown.iter().any(|l| l.contains("Your own syncs")));
-        assert!(shown.iter().any(|l| l.contains("Yes, I keep sync files")));
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(step(&app), Step::Song);
+        app.guide = Some(Onboarding::new(true, None));
+        assert_eq!(app.guide.as_ref().unwrap().steps(), [Step::Customize, Step::Player, Step::Providers, Step::Library, Step::Done]);
 
         let (lyrics, _) = library::parse("[00:01.00]first line\n[00:05.00]second line\n", &Source::Clipboard, None, Some(30.0)).unwrap();
         app.show_now(Resolution {
@@ -3161,14 +3122,11 @@ mod tests {
             lyrics,
             manual: false,
         });
-        let now = Instant::now();
-        app.tick(now);
-        assert_eq!(step(&app), Step::Song);
-        assert!(screen(&mut app, 160, 40).iter().any(|l| l.contains("✓ Line sync from LRCLIB")));
-        app.tick(now + onboarding::ADVANCE_AFTER);
-        assert_eq!(step(&app), Step::Customize);
+        app.guide_go(Step::Customize);
         assert_eq!(app.guide.as_ref().unwrap().selected, 0);
         let looks = screen(&mut app, 160, 40);
+        assert!(looks[0].starts_with("╭ Welcome to Rhylo"));
+        assert!(looks.iter().any(|l| l.contains(" 1 / 5 ")));
         assert!(looks.iter().any(|l| l.contains("Tip: the Spicy Lyrics preset")));
         assert!(looks.iter().any(|l| l.contains("› Preset") && l.contains("‹ Rhylo ›")));
         assert!(looks.iter().any(|l| l[l.char_indices().nth(60).unwrap().0..].contains("first line")));
@@ -3178,12 +3136,28 @@ mod tests {
         press(&mut app, KeyCode::Char('x'));
         press(&mut app, KeyCode::Down);
         assert_eq!(app.guide.as_ref().unwrap().selected, 1);
+        assert_eq!(app.guide.as_ref().unwrap().next(), Some(Step::Player));
 
+        app.guide_go(Step::Player);
+        let wide = screen(&mut app, 160, 40);
+        assert!(wide.iter().any(|l| l.contains("✓ Following Test Player")));
+        let narrow = screen(&mut app, 80, 40);
+        assert!(narrow[0].starts_with("╭ Welcome to Rhylo"));
+        assert!(narrow[17].starts_with("╰"));
         press(&mut app, KeyCode::Esc);
-        assert_eq!(step(&app), Step::Song);
-        app.tick(now + onboarding::ADVANCE_AFTER * 2);
-        app.tick(now + onboarding::ADVANCE_AFTER * 4);
-        assert_eq!(step(&app), Step::Song);
+        assert_eq!(step(&app), Step::Customize);
+        app.guide_go(Step::Player);
+
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(step(&app), Step::Providers);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(step(&app), Step::Library);
+        let shown = screen(&mut app, 160, 40);
+        assert!(shown.iter().any(|l| l.contains("Your own syncs")));
+        assert!(shown.iter().any(|l| l.contains("Yes, I keep sync files")));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(step(&app), Step::Done);
     }
 
     #[tokio::test]
