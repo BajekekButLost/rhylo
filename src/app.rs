@@ -2638,9 +2638,9 @@ impl App {
         self.notify(if skipped {
             "Tour skipped · Settings → About → Welcome tour brings it back"
         } else if crate::front::desktop() {
-            "Enjoy the music"
+            "Enjoy using Rhylo"
         } else {
-            "Enjoy the music · ? shows every key"
+            "Enjoy using Rhylo · ? shows every key"
         });
     }
 
