@@ -28,7 +28,7 @@ const KINDS: [Track; CHANNELS] = [
     Track::Presence,
     Track::Position,
 ];
-const CARD_LIGHT: f32 = 0.45;
+const CARD_LIGHT: f32 = 1.0;
 const BAR_H: f32 = 34.0;
 const BUTTON_H: f32 = 42.0;
 const PAD: f32 = 30.0;
@@ -654,12 +654,13 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
     let r = st.panel;
     let alpha = st.shown;
     let glass = 1.0 - st.card * (1.0 - st.boxed);
-    if glass > 0.001 && alpha > 0.001 {
+    let framed = st.card * st.boxed * alpha;
+    if framed > 0.001 {
         pen.panel(r, &Panel {
-            shadow: 30.0 * s,
-            shadow_alpha: 0.2,
-            ..ink.panel(22.0 * s, s)
-        }.faded(alpha * glass));
+            shadow: 26.0 * s,
+            shadow_alpha: 0.12,
+            ..ink.pane(22.0 * s, s, 0.0)
+        }.faded(framed));
         pen.chunk();
     }
     let content = r.inset(PAD * s);
