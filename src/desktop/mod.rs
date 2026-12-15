@@ -6,6 +6,7 @@ mod field;
 pub(crate) mod gpu;
 mod icons;
 mod input;
+mod intro;
 mod library_view;
 mod logo;
 pub(crate) mod lyrics;
@@ -157,6 +158,7 @@ struct Shell {
     still_colors: [(crate::anim::Rgb, f32); 6],
     video_colors: Option<Instant>,
     icon: Option<logo::Variant>,
+    intro: Option<intro::Intro>,
     cursor_hidden: bool,
     cursor_icon: CursorIcon,
     last_click: Option<(Instant, (f32, f32))>,
@@ -208,6 +210,7 @@ impl Shell {
             still_colors: scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
             video_colors: None,
             icon: None,
+            intro: None,
             cursor_hidden: false,
             cursor_icon: CursorIcon::Default,
             last_click: None,
@@ -247,8 +250,10 @@ impl Shell {
             self.fullscreen_pending = Some(Instant::now());
         }
         let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
+        self.intro = Some(intro::Intro::new(window.scale_factor() as f32));
         let gpu = Gpu::new(window.clone(), self.display.clone())?;
-        let renderer = Renderer::new(&gpu);
+        let mut renderer = Renderer::new(&gpu);
+        renderer.start_intro(&gpu);
         self.ui.lyrics.preload();
         self.text = Some(Text::new());
         self.gpu = Some(gpu);
@@ -331,7 +336,8 @@ impl Shell {
         let key = self.animated.key().map(str::to_string);
         match self.animated.active() {
             Some((aspect, source)) if settled && key.is_some() => {
-                let instant = changed || self.animated.within_grace(now) || self.shown_key == key;
+                let hidden = self.intro.as_ref().is_some_and(|i| i.hides_content(now));
+                let instant = changed || hidden || self.animated.within_grace(now) || self.shown_key == key;
                 let Some(slot) = self.ui.art.show_clip(aspect, instant, source) else { return };
                 self.shown_key = key;
                 if let Some(frame) = self.animated.frame() {
@@ -373,12 +379,42 @@ impl Shell {
         }
     }
 
+    fn loaded(&self) -> bool {
+        let Some(core) = self.core.as_ref() else { return true };
+        let app = &core.app;
+        let lyrics = !matches!(app.lyrics, crate::app::LyricsState::Loading | crate::app::LyricsState::Waiting);
+        let art = app.art_loading.is_none() && app.artwork.as_ref().map(|a| &a.url) == self.art_url.as_ref();
+        let video = !self.animated.expecting() || self.animated.active().is_some();
+        lyrics && art && video
+    }
+
+    fn sync_intro(&mut self, now: Instant) {
+        let loaded = self.loaded();
+        let scale = self.scale();
+        let Some(intro) = self.intro.as_mut() else {
+            self.frame.intro = None;
+            return;
+        };
+        if let Some(frame) = intro.tick(now, loaded)
+            && let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut())
+        {
+            r.set_intro_frame(gpu, &frame);
+        }
+        if intro.finished(now) {
+            self.intro = None;
+            self.frame.intro = None;
+            return;
+        }
+        let size = self.gpu.as_ref().map(|g| g.size()).unwrap_or((1, 1));
+        self.frame.intro = Some(intro.draw(now, (size.0 as f32, size.1 as f32), scale));    }
+
     fn redraw(&mut self) {
         let now = Instant::now();
         self.sync_artwork();
         self.sync_video(now);
         self.ui.cover_expected = self.animated.expecting();
         self.sync_logo();
+        self.sync_intro(now);
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
@@ -428,7 +464,11 @@ impl Shell {
         }
         let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
         self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
-        self.animating = built.animating || moving || tinting || app.needs_animation();
+        if let Some(intro) = self.intro.as_ref() {
+            let k = intro.revealed(now);
+            self.frame.overlay.fade((0, 0), k * k * (3.0 - 2.0 * k));
+        }
+        self.animating = built.animating || moving || tinting || app.needs_animation() || self.intro.is_some();
         app.dirty = false;
         let surface = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -972,6 +1012,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+        if let (UserEvent::Player(PlayerEvent::Active(_) | PlayerEvent::Error(_)), Some(intro)) = (&event, self.intro.as_mut()) {
+            intro.saw_player();
+        }
         let app = self.app();
         match event {
             UserEvent::Player(ev) => app.on_player(ev),
@@ -991,6 +1034,11 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::MouseWheel { .. })
+            && self.intro.as_ref().is_some_and(|i| i.hides_content(Instant::now()))
+        {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {

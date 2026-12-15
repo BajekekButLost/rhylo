@@ -194,6 +194,213 @@ pub struct Frame {
     pub dim: f32,
     pub scenery: SceneryUniform,
     pub mask: Option<PostMask>,
+    pub intro: Option<IntroDraw>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IntroLogo {
+    pub rect: [f32; 4],
+    pub opacity: f32,
+    pub blur: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IntroDraw {
+    pub center: [f32; 2],
+    pub radius: f32,
+    pub edge: f32,
+    pub wave: f32,
+    pub glow: f32,
+    pub logo: Option<IntroLogo>,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable, Default)]
+struct IntroUniform {
+    screen: [f32; 4],
+    reveal: [f32; 4],
+    wave: [f32; 4],
+    logo: [f32; 4],
+    look: [f32; 4],
+}
+
+const INTRO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+struct IntroFrames {
+    video: Video,
+    keyed: wgpu::TextureView,
+    small: wgpu::TextureView,
+    key_group: wgpu::BindGroup,
+    down_group: wgpu::BindGroup,
+}
+
+impl IntroFrames {
+    fn new(device: &wgpu::Device, sampler: &wgpu::Sampler, layouts: (&wgpu::BindGroupLayout, &wgpu::BindGroupLayout), (w, h): (u32, u32)) -> Self {
+        let video = Video::new(device, w, h);
+        let keyed = gpu::target(device, "intro-keyed", w, h, INTRO_FORMAT);
+        let small = gpu::target(device, "intro-small", (w / 4).max(8), (h / 4).max(8), INTRO_FORMAT);
+        let group = |layout, binding, view| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("intro-prep"),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                ],
+            })
+        };
+        let key_group = group(layouts.0, 4, &video.view);
+        let down_group = group(layouts.1, 5, &keyed);
+        Self {
+            video,
+            keyed,
+            small,
+            key_group,
+            down_group,
+        }
+    }
+}
+
+struct IntroGpu {
+    layout: wgpu::BindGroupLayout,
+    key_layout: wgpu::BindGroupLayout,
+    down_layout: wgpu::BindGroupLayout,
+    reveal: wgpu::RenderPipeline,
+    logo: wgpu::RenderPipeline,
+    key: wgpu::RenderPipeline,
+    down: wgpu::RenderPipeline,
+    uniform: wgpu::Buffer,
+    frames: IntroFrames,
+    fresh: bool,
+    group: Option<(u32, u32, wgpu::BindGroup)>,
+}
+
+impl IntroGpu {
+    fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat, sampler: &wgpu::Sampler) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("intro"),
+            entries: &[
+                gpu::uniform_entry(0),
+                gpu::sampler_entry(1),
+                gpu::texture_entry(2),
+                gpu::texture_entry(3),
+                gpu::texture_entry(5),
+                gpu::texture_entry(6),
+            ],
+        });
+        let prep_layout = |binding| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("intro-prep"),
+                entries: &[gpu::sampler_entry(1), gpu::texture_entry(binding)],
+            })
+        };
+        let key_layout = prep_layout(4);
+        let down_layout = prep_layout(5);
+        let make = |label, source: &str, layout: &wgpu::BindGroupLayout, format, blend| {
+            let shader = gpu::shader(device, label, source);
+            gpu::pipeline(
+                device,
+                PipelineSpec {
+                    label,
+                    shader: &shader,
+                    layouts: &[layout],
+                    buffers: &[],
+                    format,
+                    blend,
+                    fragment: "fs",
+                },
+            )
+        };
+        let reveal = make("reveal", include_str!("shaders/reveal.wgsl"), &layout, surface_format, None);
+        let logo = make("intro-logo", include_str!("shaders/intro.wgsl"), &layout, surface_format, gpu::premultiplied());
+        let key = make("intro-key", include_str!("shaders/intro_key.wgsl"), &key_layout, INTRO_FORMAT, None);
+        let down = make("intro-down", include_str!("shaders/intro_down.wgsl"), &down_layout, INTRO_FORMAT, None);
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("intro"),
+            size: std::mem::size_of::<IntroUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let frames = IntroFrames::new(device, sampler, (&key_layout, &down_layout), (2, 2));
+        Self {
+            layout,
+            key_layout,
+            down_layout,
+            reveal,
+            logo,
+            key,
+            down,
+            uniform,
+            frames,
+            fresh: false,
+            group: None,
+        }
+    }
+
+    fn set_frame(&mut self, gpu: &Gpu, sampler: &wgpu::Sampler, frame: &crate::covers::player::Frame) {
+        if (self.frames.video.width, self.frames.video.height) != (frame.width, frame.height) {
+            self.frames = IntroFrames::new(&gpu.device, sampler, (&self.key_layout, &self.down_layout), (frame.width, frame.height));
+            self.group = None;
+        }
+        self.frames.video.write(&gpu.queue, frame);
+        self.fresh = true;
+    }
+
+    fn prepare(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        if !std::mem::take(&mut self.fresh) {
+            return;
+        }
+        let f = &self.frames;
+        for (target, pipe, group, label) in [(&f.keyed, &self.key, &f.key_group, "intro-key"), (&f.small, &self.down, &f.down_group, "intro-down")] {
+            let mut pass = begin(encoder, target, label);
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+
+    fn bind(&mut self, device: &wgpu::Device, sampler: &wgpu::Sampler, t: &Targets) {
+        if self.group.as_ref().is_some_and(|g| (g.0, g.1) == t.size) {
+            return;
+        }
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("intro"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&t.scene),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&t.scenery),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.frames.keyed),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&self.frames.small),
+                },
+            ],
+        });
+        self.group = Some((t.size.0, t.size.1, group));
+    }
 }
 
 struct Pipelines {
@@ -242,6 +449,7 @@ pub struct Renderer {
     lyrics_stale: bool,
     video: [Video; 4],
     video_changed: bool,
+    intro: Option<IntroGpu>,
 }
 
 fn texture(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -318,6 +526,18 @@ impl Video {
         let texture = texture(device, "video", width.max(2), (height.max(2) / 2) * 3, wgpu::TextureFormat::R8Unorm);
         let view = texture.create_view(&Default::default());
         Self { texture, view, width, height }
+    }
+
+    fn write(&self, queue: &wgpu::Queue, frame: &crate::covers::player::Frame) {
+        let (w, h) = (self.width, self.height);
+        let y = (w * h) as usize;
+        let c = y / 4;
+        if frame.data.len() < y + 2 * c {
+            return;
+        }
+        upload_r8(queue, &self.texture, (0, 0), (w, h), &frame.data[..y]);
+        upload_r8(queue, &self.texture, (0, h), (w / 2, h / 2), &frame.data[y..y + c]);
+        upload_r8(queue, &self.texture, (w / 2, h), (w / 2, h / 2), &frame.data[y + c..y + 2 * c]);
     }
 }
 
@@ -469,6 +689,7 @@ impl Renderer {
             lyrics_stale: true,
             video: std::array::from_fn(|_| Video::new(device, 2, 2)),
             video_changed: false,
+            intro: None,
         }
     }
 
@@ -583,15 +804,13 @@ impl Renderer {
             self.video[slot] = Video::new(&gpu.device, w, h);
             self.video_changed = true;
         }
-        let tex = &self.video[slot].texture;
-        let y = (w * h) as usize;
-        let c = y / 4;
-        if frame.data.len() < y + 2 * c {
-            return;
-        }
-        upload_r8(&gpu.queue, tex, (0, 0), (w, h), &frame.data[..y]);
-        upload_r8(&gpu.queue, tex, (0, h), (w / 2, h / 2), &frame.data[y..y + c]);
-        upload_r8(&gpu.queue, tex, (w / 2, h), (w / 2, h / 2), &frame.data[y + c..y + 2 * c]);
+        self.video[slot].write(&gpu.queue, frame);
+    }
+
+    pub fn set_intro_frame(&mut self, gpu: &Gpu, frame: &crate::covers::player::Frame) {
+        let sampler = &self.sampler;
+        let intro = self.intro.get_or_insert_with(|| IntroGpu::new(&gpu.device, gpu.config.format, sampler));
+        intro.set_frame(gpu, sampler, frame);
     }
 
     fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32)) {
@@ -760,15 +979,46 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
         }
+        if let (Some(draw), Some(g)) = (frame.intro, self.intro.as_mut()) {
+            g.prepare(&mut encoder);
+            g.bind(device, &self.sampler, t);
+            queue.write_buffer(&g.uniform, 0, bytemuck::bytes_of(&intro_uniform(&draw, size, frame.dim)));
+        }
+        let intro = frame.intro.zip(self.intro.as_ref());
         {
             let mut pass = begin(&mut encoder, view, "final");
-            pass.set_pipeline(&self.pipes.copy_surface);
-            pass.set_bind_group(0, &t.scene_copy.1, &[]);
+            match intro.as_ref().and_then(|(d, g)| Some((d, g, &g.group.as_ref()?.2))) {
+                Some((_, g, group)) => {
+                    pass.set_pipeline(&g.reveal);
+                    pass.set_bind_group(0, group, &[]);
+                }
+                None => {
+                    pass.set_pipeline(&self.pipes.copy_surface);
+                    pass.set_bind_group(0, &t.scene_copy.1, &[]);
+                }
+            }
             pass.draw(0..3, 0..1);
             let backdrop = if blurred { &t.quad_blur } else { &t.quad_plain };
             self.draw_layer(&mut pass, &frame.overlay, frame.scene.quads.len(), frame.scene.glyphs.len(), backdrop, true);
+            if let Some((draw, g)) = intro.as_ref()
+                && draw.logo.is_some()
+                && let Some((_, _, group)) = g.group.as_ref()
+            {
+                pass.set_pipeline(&g.logo);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..4, 0..1);
+            }
         }
         queue.submit(Some(encoder.finish()));
+        if frame.intro.is_none() {
+            self.intro = None;
+        }
+    }
+
+    pub fn start_intro(&mut self, gpu: &Gpu) {
+        if self.intro.is_none() {
+            self.intro = Some(IntroGpu::new(&gpu.device, gpu.config.format, &self.sampler));
+        }
     }
 
     fn draw_layer(&self, pass: &mut wgpu::RenderPass, layer: &Layer, q0: usize, g0: usize, quad_group: &wgpu::BindGroup, surface: bool) {
@@ -797,6 +1047,20 @@ impl Renderer {
                 pass.draw(0..4, 0..glyphs.len() as u32);
             }
         }
+    }
+}
+
+fn intro_uniform(d: &IntroDraw, size: (u32, u32), dim: f32) -> IntroUniform {
+    let (logo, look) = match d.logo {
+        Some(l) => (l.rect, [l.opacity.clamp(0.0, 1.0), l.blur.max(0.0), 0.0, 0.0]),
+        None => ([0.0; 4], [0.0; 4]),
+    };
+    IntroUniform {
+        screen: [size.0 as f32, size.1 as f32, dim, 0.0],
+        reveal: [d.center[0], d.center[1], d.radius, d.edge],
+        wave: [d.wave, d.glow, 0.0, 0.0],
+        logo,
+        look,
     }
 }
 
