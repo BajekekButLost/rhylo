@@ -1227,7 +1227,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
                 self.ui.keyboard = false;
-                if self.ui.check_frame.is_some() {
+                if self.ui.check_frame.is_some() || self.app().guide.is_some() {
                     return;
                 }
                 if !self.close_popover() {
