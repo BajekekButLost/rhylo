@@ -2855,6 +2855,28 @@ impl App {
                     }
                 }
             }
+            GuideRow::OwnSyncs => {
+                let Some(mut g) = self.guide.take() else { return };
+                let on = g.stores_syncs != Some(true);
+                g.stores_syncs = Some(on);
+                if on {
+                    let rows = g.rows(self);
+                    if let Some(i) = rows.iter().position(GuideRow::is_folder) {
+                        g.selected = i;
+                        let current = self.cfg.providers.local_library.default_dir.clone();
+                        g.editing = Some(TextEdit::new(if current.is_empty() { "~/".into() } else { current }));
+                    }
+                    self.guide = Some(g);
+                } else {
+                    g.editing = None;
+                    self.guide = Some(g);
+                    if !self.cfg.providers.local_library.default_dir.is_empty() {
+                        let old = self.cfg.clone();
+                        self.cfg.providers.local_library.default_dir.clear();
+                        self.apply_config(&old);
+                    }
+                }
+            }
             GuideRow::Import(part) => {
                 if let Some(g) = self.guide.as_mut() {
                     part.flip(&mut g.import);

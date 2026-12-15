@@ -27,6 +27,7 @@ pub enum Step {
     Covers,
     Scenery,
     Lyrics,
+    Music,
     Lyrminal,
     Terminal,
     Player,
@@ -37,7 +38,7 @@ pub enum Step {
     Done,
 }
 
-const DESKTOP_STEPS: [Step; 9] = [Step::Welcome, Step::Style, Step::Covers, Step::Scenery, Step::Lyrics, Step::Player, Step::Providers, Step::Library, Step::Done];
+const DESKTOP_STEPS: [Step; 7] = [Step::Welcome, Step::Style, Step::Covers, Step::Scenery, Step::Lyrics, Step::Music, Step::Done];
 const PIXEL_STEPS: [Step; 6] = [Step::Player, Step::Providers, Step::Library, Step::Song, Step::Customize, Step::Done];
 const CELL_STEPS: [Step; 7] = [
     Step::Terminal,
@@ -61,6 +62,7 @@ impl Step {
             Step::Covers => "Your album cover",
             Step::Scenery => "The background",
             Step::Lyrics => "The words",
+            Step::Music => "Your music",
             Step::Lyrminal => "Coming from Lyrminal",
             Step::Terminal => "Your terminal",
             Step::Player => "Your music player",
@@ -79,6 +81,7 @@ pub enum Row {
     Setting(Item),
     Provider(String),
     Answer(bool),
+    OwnSyncs,
     Import(Part),
     ImportNow,
     Fresh,
@@ -166,7 +169,7 @@ impl Onboarding {
             (false, false) => CELL_STEPS.to_vec(),
         };
         if legacy.is_some() {
-            let at = if desktop { 1 } else { 0 };
+            let at = steps.iter().position(|s| *s == Step::Music).unwrap_or(0);
             steps.insert(at, Step::Lyrminal);
         }
         let available = legacy.unwrap_or_default();
@@ -256,6 +259,18 @@ impl Onboarding {
                     ("Window", "Depth of field"),
                 ] {
                     rows.extend(setting(section, label));
+                }
+                rows.extend([Row::Next, Row::Back, Row::Skip]);
+            }
+            Step::Music => {
+                rows.push(Row::Auto);
+                rows.extend((0..app.players.len()).map(Row::Player));
+                rows.extend(ordered_ids(cfg).into_iter().map(Row::Provider));
+                rows.push(Row::OwnSyncs);
+                if self.stores_syncs == Some(true) {
+                    let mut folder = settings::default_library_item();
+                    folder.label = "Library location".into();
+                    rows.push(Row::Setting(folder));
                 }
                 rows.extend([Row::Next, Row::Back, Row::Skip]);
             }
@@ -422,6 +437,7 @@ pub fn row_label(row: &Row, step: Step, app: &App) -> String {
         Row::Provider(id) => provider_name(id).to_string(),
         Row::Answer(true) => "Yes, I keep sync files".into(),
         Row::Answer(false) => "No, I don't".into(),
+        Row::OwnSyncs => "I keep my own sync files".into(),
         Row::Import(p) => part_label(*p).into(),
         Row::ImportNow => "Import and continue".into(),
         Row::Fresh => "Start from scratch".into(),
@@ -458,6 +474,7 @@ pub fn row_value(row: &Row, app: &App, editing: Option<&crate::ui::textedit::Tex
         },
         Row::Provider(id) => settings::value_text(&app.cfg, &Kind::Provider(id.clone())),
         Row::Answer(b) => if app.guide.as_ref().and_then(|g| g.stores_syncs) == Some(*b) { "✓" } else { "" }.into(),
+        Row::OwnSyncs => if app.guide.as_ref().and_then(|g| g.stores_syncs) == Some(true) { "On" } else { "Off" }.into(),
         Row::Import(p) => if app.guide.as_ref().is_some_and(|g| p.get(&g.import)) { "On" } else { "Off" }.into(),
         Row::ImportNow | Row::Fresh | Row::Next | Row::Back | Row::Skip => String::new(),
     }
@@ -506,6 +523,7 @@ pub fn row_desc(row: &Row, step: Step, app: &App) -> String {
         }
         Row::Answer(true) => "Pick the folder where your sync files live, so importing one with L starts right there.".into(),
         Row::Answer(false) => "Go on. You can still add lyrics any time with L, and set a folder later in Settings → Providers → Local library.".into(),
+        Row::OwnSyncs => "LRC, TTML or SRT files from a folder of your own. Rhylo uses them before the providers above when you turn on the local library.".into(),
         Row::Import(p) => part_desc(*p).into(),
         Row::ImportNow => {
             let picked = app.guide.as_ref().is_some_and(|g| g.import.any());
@@ -522,6 +540,7 @@ pub fn row_desc(row: &Row, step: Step, app: &App) -> String {
             Step::Covers => "Go on to the background.".into(),
             Step::Scenery => "Go on to the lyrics.".into(),
             Step::Lyrics => "Go on to your music.".into(),
+            Step::Music => "Go on to the summary.".into(),
             Step::Lyrminal => "Go on with the tour.".into(),
             Step::Terminal => "Go on and pick your music player.".into(),
             Step::Player if app.snapshot.is_none() && crate::front::desktop() => {
@@ -580,7 +599,7 @@ pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, St
     let mut out = Vec::new();
     let spin = spinner(app);
     match step {
-        Step::Welcome | Step::Style | Step::Covers | Step::Scenery | Step::Lyrics => {}
+        Step::Welcome | Step::Style | Step::Covers | Step::Scenery | Step::Lyrics | Step::Music => {}
         Step::Lyrminal => {
             if let Some(g) = app.guide.as_ref() {
                 let found: Vec<&str> = Part::ALL.into_iter().filter(|p| p.get(&g.available)).map(part_label).collect();
@@ -714,6 +733,7 @@ pub fn intro(step: Step, app: &App, side: bool) -> String {
         Step::Style => format!("This is how the words move. Pick one and watch the lyrics {place}."),
         Step::Scenery => "The colours behind everything come from the album cover. Pick how they move.".into(),
         Step::Lyrics => format!("A few quick tweaks for the lyrics {place}."),
+        Step::Music => "Now the practical part. Rhylo follows a music player and looks up lyrics for whatever it plays.".into(),
         Step::Covers => format!("This is where your cover lives, {}. Pick how it shows.", if side { "on the left" } else { "above" }),
         Step::Lyrminal => "Rhylo is the new name of Lyrminal, and your Lyrminal files are still here. Bring over what you want to keep, or start from scratch. Either way, Lyrminal's own files are left as they are.".into(),
         Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Rhylo draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),

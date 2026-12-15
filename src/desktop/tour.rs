@@ -3,7 +3,9 @@ use super::motion::{self, Sequence, Track};
 use super::paint::{Panel, Pen, Rect, TextAlign, rgba};
 use super::ui::{BRAND, Hit, Ink, Ui};
 use crate::app::App;
-use crate::config::WindowLayout;
+use super::icons::Icon;
+use crate::config::{PlayerMode, WindowLayout};
+use crate::providers::{ordered_ids, provider_name};
 use crate::ui::onboarding::{self, Row, Step};
 use crate::ui::settings::{Direct, Item, Kind};
 
@@ -59,6 +61,7 @@ pub fn demo_step(step: Step) -> bool {
 pub struct State {
     seq: Sequence<CHANNELS>,
     started: bool,
+    content_h: f32,
     pub done: Option<bool>,
 }
 
@@ -67,10 +70,13 @@ impl Default for State {
         Self {
             seq: Sequence::new([0.0; CHANNELS], KINDS),
             started: false,
+            content_h: 0.0,
             done: None,
         }
     }
 }
+
+const CARD_CHROME: f32 = PAD * 2.0 + BAR_H + PANEL_LOGO + 18.0 + BUTTON_H + 20.0;
 
 #[derive(Clone, Copy)]
 pub struct Stage {
@@ -180,8 +186,9 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
         let away = if side < 0.5 { -(side_rect.right() + margin) } else { w - side_rect.x + margin };
         side_rect.x += away * out * (1.0 - card);
     }
-    let cw = (w - margin * 6.0).min(620.0 * s);
-    let ch = (h - margin * 6.0).min(660.0 * s);
+    let cw = (w - margin * 6.0).min(ui.motion.glide(motion::key("tour-card-w", 0), card_width(step) * s, false));
+    let wanted = ui.tour.content_h.max(280.0 * s) + CARD_CHROME * s;
+    let ch = (h - margin * 6.0).min(ui.motion.glide(motion::key("tour-card-h", 0), wanted, ui.tour.content_h <= 0.0));
     let card_rect = Rect::new((w - cw) / 2.0, (h - ch) / 2.0, cw, ch);
     let full = Rect::new(0.0, 0.0, w, h);
     let center = full.lerp(&card_rect, boxed);
@@ -297,7 +304,7 @@ fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) {
 }
 
 fn legacy(step: Step) -> bool {
-    !matches!(step, Step::Welcome | Step::Style | Step::Covers | Step::Scenery | Step::Lyrics)
+    !matches!(step, Step::Welcome | Step::Style | Step::Covers | Step::Scenery | Step::Lyrics | Step::Music)
 }
 
 fn progress(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
@@ -638,12 +645,208 @@ fn lyrics_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
     used + footnote(pen, "Everything else, from line spacing to translations, lives in Settings.", below(col, used), ink)
 }
 
+fn section(pen: &mut Pen, title: &str, line: &str, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let mut y = col.y;
+    pen.label(title, col.x, y, 15.5, 700, ink.t(0.95 * col.alpha));
+    y += 24.0 * s;
+    y += pen.paragraph(line, Rect::new(col.x, y, col.w, 0.0), 13.0, 500, ink.t(0.62 * col.alpha), TextAlign::Left);
+    y - col.y + 10.0 * s
+}
+
+fn radio_dot(pen: &mut Pen, cx: f32, cy: f32, on: f32, ink: &Ink, alpha: f32) {
+    let s = pen.scale;
+    let dot = Rect::new(cx - 9.0 * s, cy - 9.0 * s, 18.0 * s, 18.0 * s);
+    pen.panel(dot, &ink.well(dot.h / 2.0, s).faded(alpha));
+    if on > 0.001 {
+        let k = dot.inset(4.0 * s).scale_about_center(0.6 + 0.4 * on);
+        pen.panel(k, &ink.gloss(ink.a(on * alpha), k.h / 2.0, s));
+    }
+}
+
+fn list_row(ui: &mut Ui, pen: &mut Pen, r: Rect, id: usize, ink: &Ink, alpha: f32) -> f32 {
+    let s = pen.scale;
+    let hot = ui.hover("tour-row", id, r);
+    if hot > 0.001 {
+        pen.panel(r, &ink.pane(12.0 * s, s, hot).faded(hot * alpha));
+    }
+    hot
+}
+
+fn players(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let Some(g) = app.guide.as_ref() else { return 0.0 };
+    let rows = g.rows(app);
+    let mut y = col.y + section(pen, "Players", "Rhylo shows lyrics for one music player at a time.", col, ink);
+    let held = app.demo.as_ref().and_then(|d| d.held.as_ref()).map(|h| h.player.bus.clone());
+    let row_h = 48.0 * s;
+    let live = col.alpha > 0.5;
+    for (i, row) in rows.iter().enumerate() {
+        let (name, detail, on) = match row {
+            onboarding::Row::Auto => ("Whatever is playing".to_string(), "Any player".to_string(), app.cfg.player.mode == PlayerMode::Auto),
+            onboarding::Row::Player(p) => {
+                let Some(info) = app.players.get(*p) else { continue };
+                let status = match info.status {
+                    crate::player::Status::Playing => "Playing",
+                    crate::player::Status::Paused => "Paused",
+                    crate::player::Status::Stopped => "Stopped",
+                };
+                let following = held.as_deref() == Some(info.bus.as_str());
+                let detail = if following { format!("{status} · following now") } else { status.to_string() };
+                (format!("Only {}", info.display_name()), detail, app.cfg.player.mode == PlayerMode::Fixed && info.matches(&app.cfg.player.target))
+            }
+            _ => continue,
+        };
+        let r = Rect::new(col.x - 8.0 * s, y, col.w + 16.0 * s, row_h);
+        list_row(ui, pen, r, i, ink, col.alpha);
+        let lit = ui.motion.latch(motion::key("tour-player-on", i), on, motion::FADE, motion::FADE, motion::EASE);
+        radio_dot(pen, col.x + 9.0 * s, y + row_h / 2.0, lit, ink, col.alpha);
+        pen.fitted_mid(&name, col.x + 30.0 * s, y + row_h / 2.0, col.w * 0.6, 14.5, 600, ink.t(0.92 * col.alpha));
+        let detail = pen.fit(&detail, 12.5, 500, col.w * 0.38);
+        pen.label_mid_right(&detail, col.x + col.w, y + row_h / 2.0, 12.5, 500, ink.t(0.55 * col.alpha));
+        if live {
+            ui.hits.push((r, Hit::Guide(crate::ui::draw::Target::Row(i))));
+        }
+        y += row_h;
+    }
+    if app.players.is_empty() {
+        y += 6.0 * s;
+        y += pen.paragraph("No players found yet. Open your music app and it shows up here.", Rect::new(col.x, y, col.w, 0.0), 13.0, 500, ink.t(0.55 * col.alpha), TextAlign::Left);
+    }
+    y - col.y
+}
+
+fn providers(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let Some(g) = app.guide.as_ref() else { return 0.0 };
+    let rows = g.rows(app);
+    let cfg = &app.cfg;
+    let mut y = col.y + section(pen, "Lyrics providers", "Lyrics come from the first one in this list that has them.", col, ink);
+    let ids = ordered_ids(cfg);
+    let count = ids.len();
+    let row_h = 48.0 * s;
+    let live = col.alpha > 0.5;
+    let a = col.alpha;
+    for (i, row) in rows.iter().enumerate() {
+        let onboarding::Row::Provider(id) = row else { continue };
+        let pos = ids.iter().position(|p| p == id).map(|p| p + 1).unwrap_or(0);
+        let cy = y + row_h / 2.0;
+        let r = Rect::new(col.x - 8.0 * s, y, col.w + 16.0 * s, row_h);
+        list_row(ui, pen, r, 100 + i, ink, a);
+        let badge = format!("#{pos}");
+        let bw = pen.measure(&badge, 12.0, 700) + 16.0 * s;
+        let b = Rect::new(col.x, cy - 11.0 * s, bw, 22.0 * s);
+        pen.panel(b, &ink.button(11.0 * s, s, 0.0, 0.0).faded(a));
+        pen.label_mid_center(&badge, b.x + b.w / 2.0, cy, 12.0, 700, ink.t(0.75 * a));
+        pen.fitted_mid(provider_name(id), b.right() + 12.0 * s, cy, col.w * 0.5, 14.5, 600, ink.t(0.92 * a));
+        let on = cfg.providers.is_enabled(id);
+        let sw = Rect::new(col.x + col.w - 44.0 * s, cy - 13.0 * s, 44.0 * s, 26.0 * s);
+        super::settings_view::switch(ui, pen, sw, on, motion::key(id, 17), ink, a);
+        if live {
+            ui.hits.push((sw, Hit::GuideKey(i, crossterm::event::KeyCode::Char(' '))));
+        }
+        let mut x = sw.x - 10.0 * s;
+        for (j, (icon, code, usable)) in [(Icon::CHEVRON_DOWN, 'J', pos < count), (Icon::CHEVRON_UP, 'K', pos > 1)].into_iter().enumerate() {
+            let bt = Rect::new(x - 28.0 * s, cy - 14.0 * s, 28.0 * s, 28.0 * s);
+            x = bt.x - 2.0 * s;
+            let hot = ui.hover("tour-reorder", i * 2 + j, bt);
+            let down = ui.press("tour-reorder", i * 2 + j, bt);
+            if usable && hot > 0.0 {
+                pen.panel(bt.scale_about_center(1.0 - 0.08 * down), &ink.button(bt.w / 2.0, s, 1.0, down).faded(hot * a));
+            }
+            pen.icon(icon, bt.x + bt.w / 2.0, cy, 16.0, ink.t(if usable { 0.45 + 0.5 * hot } else { 0.15 } * a));
+            if usable && live {
+                ui.hits.push((bt, Hit::GuideKey(i, crossterm::event::KeyCode::Char(code))));
+                ui.tip(bt, if code == 'K' { "Move up" } else { "Move down" });
+            }
+        }
+        y += row_h;
+    }
+    y - col.y
+}
+
+fn own_syncs(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let Some(g) = app.guide.as_ref() else { return 0.0 };
+    let rows = g.rows(app);
+    let a = col.alpha;
+    let live = a > 0.5;
+    let mut y = col.y;
+    for (i, row) in rows.iter().enumerate() {
+        match row {
+            onboarding::Row::OwnSyncs => {
+                let on = g.stores_syncs == Some(true);
+                let row_h = 52.0 * s;
+                let cy = y + row_h / 2.0;
+                pen.fitted_mid(&onboarding::row_label(row, g.step, app), col.x, cy, col.w - 60.0 * s, 15.5, 700, ink.t(0.95 * a));
+                let sw = Rect::new(col.x + col.w - 44.0 * s, cy - 13.0 * s, 44.0 * s, 26.0 * s);
+                super::settings_view::switch(ui, pen, sw, on, motion::key("own-syncs", 7), ink, a);
+                if live {
+                    ui.hits.push((sw, Hit::Guide(crate::ui::draw::Target::Row(i))));
+                }
+                y += row_h;
+                y += pen.paragraph("LRC, TTML or SRT files in a folder of your own.", Rect::new(col.x, y, col.w - 60.0 * s, 0.0), 13.0, 500, ink.t(0.62 * a), TextAlign::Left) + 10.0 * s;
+            }
+            onboarding::Row::Setting(it) if row.is_folder() => {
+                let Kind::Text { get, placeholder, .. } = &it.kind else { continue };
+                let edit = g.editing.as_ref().filter(|_| g.selected == i);
+                let value = get(&app.cfg);
+                let r = Rect::new(col.x, y, col.w, 38.0 * s);
+                if edit.is_none() && live {
+                    ui.hits.push((r, Hit::GuideKey(i, crossterm::event::KeyCode::Enter)));
+                }
+                super::field::draw(ui, pen, super::field::Field {
+                    rect: r,
+                    text: &value,
+                    placeholder,
+                    edit,
+                    secret: false,
+                    id: motion::key("tour-folder", 13),
+                    alpha: a,
+                    icon: None,
+                    save: Some(Hit::GuideSave),
+                }, ink);
+                y += r.h + 8.0 * s;
+            }
+            _ => {}
+        }
+    }
+    y - col.y
+}
+
+fn music_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let gap = 26.0 * s;
+    let used = if col.w >= 760.0 * s {
+        let half = (col.w - 40.0 * s) / 2.0;
+        let left = Col { w: half, ..col };
+        let right = Col { x: col.x + half + 40.0 * s, w: half, ..col };
+        let mut l = players(ui, pen, app, left, ink) + gap;
+        l += own_syncs(ui, pen, app, below(left, l), ink);
+        let r = providers(ui, pen, app, right, ink);
+        l.max(r)
+    } else {
+        let mut used = players(ui, pen, app, col, ink) + gap;
+        used += providers(ui, pen, app, below(col, used), ink) + gap;
+        used + own_syncs(ui, pen, app, below(col, used), ink)
+    };
+    used + footnote(pen, "You can change all of this later in Settings.", below(col, used), ink)
+}
+
+pub fn card_width(step: Step) -> f32 {
+    match step {
+        Step::Music => 980.0,
+        _ => 620.0,
+    }
+}
+
 fn step_body(ui: &mut Ui, pen: &mut Pen, app: &App, step: Step, col: Col, ink: &Ink) -> f32 {
     match step {
         Step::Style => style_step(ui, pen, app, col, ink),
         Step::Covers => covers_step(ui, pen, app, col, ink),
         Step::Scenery => scenery_step(ui, pen, app, col, ink),
         Step::Lyrics => lyrics_step(ui, pen, app, col, ink),
+        Step::Music => music_step(ui, pen, app, col, ink),
         _ => 0.0,
     }
 }
@@ -707,6 +910,7 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
     pen.clip = super::paint::NO_CLIP;
     pen.edge = [0.0; 2];
     ui.scroll.extent(key, view.h, total);
+    ui.tour.content_h = total;
     ui.clip_hits(keep, view);
     footer(ui, pen, app, Rect::new(content.x, view.bottom() + 20.0 * s, content.w, foot_h), ink, alpha * glass);
 }
