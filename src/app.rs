@@ -2436,8 +2436,9 @@ impl App {
             self.state.save();
         }
         self.toast = None;
-        let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop(), self.legacy.as_ref().map(|f| f.available));
-        if again && guide.greeting == crate::ui::onboarding::Greeting::New {
+        let legacy = self.legacy.as_ref().filter(|_| !again).map(|f| f.available);
+        let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop(), legacy);
+        if again {
             guide.greeting = crate::ui::onboarding::Greeting::Again;
         }
         if !welcome {
