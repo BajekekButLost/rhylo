@@ -433,6 +433,7 @@ impl Shell {
         self.sync_artwork();
         self.sync_video(now);
         self.ui.cover_expected = self.animated.expecting();
+        self.ui.covers = self.animated.availability();
         self.sync_logo();
         self.sync_intro(now);
         let scale = self.scale();
@@ -915,6 +916,7 @@ impl Shell {
             Some(Hit::GuideBack) => self.app().guide_back(),
             Some(Hit::GuideJump(i)) => self.app().guide_jump(i),
             Some(Hit::GuideSet(i, value)) => self.app().guide_direct(i, value),
+            Some(Hit::GuideCover(i)) => self.app().guide_cover(i),
             Some(Hit::GuideArea) if self.app().guide.as_ref().is_some_and(|g| g.editing.is_some()) => self.app().guide_press(crossterm::event::KeyCode::Enter),
             Some(Hit::Seek) => {
                 if let Some(bar) = self.ui.bar {

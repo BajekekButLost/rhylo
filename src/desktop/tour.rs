@@ -1,3 +1,4 @@
+use super::animated::Availability;
 use super::motion::{self, Sequence, Track};
 use super::paint::{Panel, Pen, Rect, TextAlign, rgba};
 use super::ui::{BRAND, Hit, Ink, Ui};
@@ -46,6 +47,7 @@ fn place(step: Step) -> Place {
     match step {
         Step::Welcome => Place::Hero,
         Step::Style | Step::Customize => Place::Side { right: false },
+        Step::Covers => Place::Side { right: true },
         _ => Place::Card,
     }
 }
@@ -295,7 +297,7 @@ fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) {
 }
 
 fn legacy(step: Step) -> bool {
-    !matches!(step, Step::Welcome | Step::Style)
+    !matches!(step, Step::Welcome | Step::Style | Step::Covers)
 }
 
 fn progress(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
@@ -353,11 +355,20 @@ fn footer(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32)
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn card_choice(ui: &mut Ui, pen: &mut Pen, r: Rect, (name, line): (&str, &str), on: bool, id: usize, ink: &Ink, alpha: f32) {
+struct Choice<'a> {
+    name: &'a str,
+    line: &'a str,
+    note: Option<&'a str>,
+    on: bool,
+    usable: bool,
+}
+
+fn card_choice(ui: &mut Ui, pen: &mut Pen, r: Rect, c: &Choice, id: usize, ink: &Ink, alpha: f32) {
     let s = pen.scale;
-    let hot = ui.hover("tour-choice", id, r);
-    let down = ui.press("tour-choice", id, r);
+    let (name, line, on) = (c.name, c.line, c.on);
+    let alpha = if c.usable { alpha } else { alpha * 0.55 };
+    let hot = if c.usable { ui.hover("tour-choice", id, r) } else { 0.0 };
+    let down = if c.usable { ui.press("tour-choice", id, r) } else { 0.0 };
     let lit = ui.motion.latch(motion::key("tour-choice-on", id), on, motion::FADE, motion::FADE, motion::EASE);
     let b = r.scale_about_center(1.0 - 0.015 * down);
     pen.panel(b, &ink.pane(16.0 * s, s, hot).faded(alpha));
@@ -376,12 +387,22 @@ fn card_choice(ui: &mut Ui, pen: &mut Pen, r: Rect, (name, line): (&str, &str), 
         pen.panel(k, &ink.gloss(ink.a(lit * alpha), k.h / 2.0, s));
     }
     pen.fitted(name, b.x + pad, b.y + pad - 2.0 * s, b.w - pad * 3.0 - dot.w, 18.0, 700, ink.t(0.96 * alpha));
-    pen.paragraph(line, Rect::new(b.x + pad, b.y + pad + 30.0 * s, b.w - pad * 2.0, 0.0), 13.5, 500, ink.t(0.7 * alpha), TextAlign::Left);
+    let used = pen.paragraph(line, Rect::new(b.x + pad, b.y + pad + 30.0 * s, b.w - pad * 2.0, 0.0), 13.5, 500, ink.t(0.7 * alpha), TextAlign::Left);
+    if let Some(note) = c.note {
+        let y = b.y + pad + 30.0 * s + used + 8.0 * s;
+        let w = pen.measure(note, 12.0, 600) + 18.0 * s;
+        let chip = Rect::new(b.x + pad, y, w.min(b.w - pad * 2.0), 22.0 * s);
+        pen.panel(chip, &ink.well(chip.h / 2.0, s).faded(alpha));
+        pen.fitted_mid(note, chip.x + 9.0 * s, chip.y + chip.h / 2.0, chip.w - 18.0 * s, 12.0, 600, ink.t(0.85 * alpha));
+    }
 }
 
-fn choice_height(pen: &mut Pen, lines: &[&str], w: f32) -> f32 {
+fn choice_height(pen: &mut Pen, items: &[Choice], w: f32) -> f32 {
     let s = pen.scale;
-    let tallest = lines.iter().map(|l| pen.shape(l, 13.5, 500, Some(w - 32.0 * s), TextAlign::Left).height).fold(0.0, f32::max);
+    let tallest = items
+        .iter()
+        .map(|c| pen.shape(c.line, 13.5, 500, Some(w - 32.0 * s), TextAlign::Left).height + if c.note.is_some() { 30.0 * s } else { 0.0 })
+        .fold(0.0, f32::max);
     tallest + 62.0 * s
 }
 
@@ -393,9 +414,36 @@ struct Col {
     alpha: f32,
 }
 
-fn style_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+fn choices(ui: &mut Ui, pen: &mut Pen, col: Col, items: &[Choice], hit: impl Fn(usize) -> Hit, ink: &Ink) -> f32 {
     let s = pen.scale;
     let Col { x, y, w, alpha } = col;
+    let gap = 12.0 * s;
+    let n = items.len().max(1);
+    let per_row = if w >= 210.0 * s * n as f32 { n } else { 1 };
+    let cw = (w - gap * (per_row - 1) as f32) / per_row as f32;
+    let ch = choice_height(pen, items, cw);
+    for (j, c) in items.iter().enumerate() {
+        let (cx, cy) = (j % per_row, j / per_row);
+        let r = Rect::new(x + cx as f32 * (cw + gap), y + cy as f32 * (ch + gap), cw, ch);
+        card_choice(ui, pen, r, c, 300 + j, ink, alpha);
+        if alpha > 0.5 && c.usable {
+            ui.hits.push((r, hit(j)));
+        }
+    }
+    let rows = n.div_ceil(per_row) as f32;
+    rows * ch + (rows - 1.0) * gap
+}
+
+fn footnote(pen: &mut Pen, text: &str, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    18.0 * s + pen.paragraph(text, Rect::new(col.x, col.y + 18.0 * s, col.w, 0.0), 13.0, 500, ink.t(0.5 * col.alpha), TextAlign::Left)
+}
+
+fn below(col: Col, used: f32) -> Col {
+    Col { y: col.y + used, ..col }
+}
+
+fn style_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
     let Some(g) = app.guide.as_ref() else { return 0.0 };
     let rows = g.rows(app);
     let Some((row, it)) = rows.iter().enumerate().find_map(|(i, r)| match r {
@@ -406,28 +454,66 @@ fn style_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32
     };
     let Kind::Choice { get, .. } = &it.kind else { return 0.0 };
     let current = get(&app.cfg);
-    let options = [
-        ("Rise", "Each word lifts and glows as it's sung."),
-        ("Flow", "A soft edge sweeps along the line, and the page ripples as it scrolls."),
+    let items = [
+        Choice {
+            name: "Rise",
+            line: "Each word lifts and glows as it's sung.",
+            note: None,
+            on: current == 0,
+            usable: true,
+        },
+        Choice {
+            name: "Flow",
+            line: "A soft edge sweeps along the line, and the page ripples as it scrolls.",
+            note: None,
+            on: current == 1,
+            usable: true,
+        },
     ];
-    let gap = 12.0 * s;
-    let beside = w >= 400.0 * s;
-    let cw = if beside { (w - gap) / 2.0 } else { w };
-    let ch = choice_height(pen, &options.map(|o| o.1), cw);
-    for (j, o) in options.iter().enumerate() {
-        let r = if beside { Rect::new(x + j as f32 * (cw + gap), y, cw, ch) } else { Rect::new(x, y + j as f32 * (ch + gap), cw, ch) };
-        card_choice(ui, pen, r, *o, current == j, j, ink, alpha);
-        if alpha > 0.5 {
-            ui.hits.push((r, Hit::GuideSet(row, Direct::Choose(j))));
-        }
-    }
-    let used = if beside { ch } else { ch * 2.0 + gap };
-    used + 18.0 * s + pen.paragraph("You can switch any time from Settings.", Rect::new(x, y + used + 18.0 * s, w, 0.0), 13.0, 500, ink.t(0.5 * alpha), TextAlign::Left)
+    let used = choices(ui, pen, col, &items, |j| Hit::GuideSet(row, Direct::Choose(j)), ink);
+    used + footnote(pen, "You can switch any time from Settings.", below(col, used), ink)
+}
+
+fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let current = app.cover_choice();
+    let note = match ui.covers {
+        Availability::NoFfmpeg => Some("Needs ffmpeg"),
+        Availability::Missing => Some("No motion cover for this album"),
+        Availability::Loading => Some("Getting the motion cover…"),
+        Availability::Ready => None,
+    };
+    let usable = !matches!(ui.covers, Availability::NoFfmpeg | Availability::Missing);
+    let items = [
+        Choice {
+            name: "Still",
+            line: "The plain album cover beside the song details.",
+            note: None,
+            on: current == 0 || !usable,
+            usable: true,
+        },
+        Choice {
+            name: "Animated",
+            line: "The cover moves and fills its side of the window.",
+            note,
+            on: current == 1 && usable,
+            usable,
+        },
+        Choice {
+            name: "Expanded",
+            line: "Like Animated, with the window split evenly between the cover and the lyrics.",
+            note,
+            on: current == 2 && usable,
+            usable,
+        },
+    ];
+    let used = choices(ui, pen, col, &items, Hit::GuideCover, ink);
+    used + footnote(pen, "Songs without a motion cover keep the still one.", below(col, used), ink)
 }
 
 fn step_body(ui: &mut Ui, pen: &mut Pen, app: &App, step: Step, col: Col, ink: &Ink) -> f32 {
     match step {
         Step::Style => style_step(ui, pen, app, col, ink),
+        Step::Covers => covers_step(ui, pen, app, col, ink),
         _ => 0.0,
     }
 }

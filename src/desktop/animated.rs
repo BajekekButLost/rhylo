@@ -62,7 +62,17 @@ pub struct Animated {
     gated: bool,
     stopped_since: Option<Instant>,
     keep: bool,
+    no_ffmpeg: bool,
     pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Availability {
+    #[default]
+    Loading,
+    Ready,
+    NoFfmpeg,
+    Missing,
 }
 
 impl Animated {
@@ -94,6 +104,7 @@ impl Animated {
             gated: false,
             stopped_since: None,
             keep: true,
+            no_ffmpeg: false,
             notice: None,
         }
     }
@@ -360,12 +371,14 @@ impl Animated {
                 self.next = None;
             }
             self.failed = Some(want);
+            self.no_ffmpeg |= err.contains("need ffmpeg");
             if err.contains("need ffmpeg") && !self.warned {
                 self.warned = true;
                 self.notice = Some("Animated covers need ffmpeg".into());
             }
         }
-        if self.standby.as_ref().is_some_and(|s| s.player.failed().is_some()) {
+        if let Some(err) = self.standby.as_ref().and_then(|s| s.player.failed()) {
+            self.no_ffmpeg |= err.contains("need ffmpeg");
             self.standby_failed = self.standby.take().map(|s| s.want);
         }
     }
@@ -421,6 +434,21 @@ impl Animated {
 
     pub fn within_grace(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.since) < GRACE
+    }
+
+    pub fn availability(&self) -> Availability {
+        let started = |r: &Option<Running>| r.as_ref().is_some_and(|r| r.player.started());
+        if self.no_ffmpeg {
+            Availability::NoFfmpeg
+        } else if started(&self.running) || started(&self.next) || started(&self.standby) {
+            Availability::Ready
+        } else if self.looking || self.preparing.is_some() || self.standby_prep.is_some() || self.next.is_some() || self.running.is_some() || self.standby.is_some() {
+            Availability::Loading
+        } else if self.key.is_some() {
+            Availability::Missing
+        } else {
+            Availability::Loading
+        }
     }
 
     pub fn active(&self) -> Option<(f32, u64)> {

@@ -120,7 +120,7 @@ fn option(app: &App, row: &Row, cx: &Ctx, selected: bool) -> Opt {
 
 fn step_icon(step: Step) -> Icon {
     match step {
-        Step::Welcome | Step::Style => Icon::SPARKLES,
+        Step::Welcome | Step::Style | Step::Covers => Icon::SPARKLES,
         Step::Lyrminal => Icon::DATABASE,
         Step::Terminal => Icon::WINDOW,
         Step::Player => Icon::PLAYER,

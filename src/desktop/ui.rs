@@ -66,6 +66,7 @@ pub enum Hit {
     GuideBack,
     GuideJump(usize),
     GuideSet(usize, crate::ui::settings::Direct),
+    GuideCover(usize),
     Menu(usize),
     MenuButton(usize, usize),
     MenuArea,
@@ -432,6 +433,7 @@ pub struct Ui {
     pub tour: super::tour::State,
     pub scenery_light: f32,
     pub intro_hiding: bool,
+    pub covers: super::animated::Availability,
 }
 
 impl Default for Ui {
@@ -494,6 +496,7 @@ impl Default for Ui {
             tour: super::tour::State::default(),
             scenery_light: 1.0,
             intro_hiding: false,
+            covers: Default::default(),
         }
     }
 }
