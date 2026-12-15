@@ -1326,7 +1326,7 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
     let sw = pen.measure(skip_label, 13.0, 600) + 28.0 * s;
     let last = g.steps().last() == Some(&step);
     let skip_k = ui.motion.toward(motion::key("tour-skip", 0), !last, motion::OPEN * 2.0, motion::CLOSE * 2.0, motion::EASE_OUT);
-    let fold_k = ui.motion.toward(motion::key("tour-fold", 0), demo_step(step), motion::OPEN * 2.0, motion::CLOSE * 2.0, motion::EASE_OUT);
+    let fold_k = ui.motion.toward(motion::key("tour-fold-shown", 0), demo_step(step), motion::OPEN * 2.0, motion::CLOSE * 2.0, motion::EASE_OUT);
     let buttons_w = sw * skip_k + 40.0 * s * fold_k;
     let bar_y = content.y;
     let bar_x = content.x + compact * (small + 12.0 * s);
@@ -1436,7 +1436,7 @@ fn pill(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink) {
     let s = pen.scale;
     let Some(g) = app.guide.as_ref() else { return };
     let folded = g.collapsed && demo_step(g.step) && g.leaving.is_none() && ui.tour.shown.is_some_and(|v| v.collapsed);
-    let k = ui.motion.toward(motion::key("tour-pill", 0), folded && st.fold > 0.97, motion::OPEN * 2.2, motion::CLOSE, motion::EASE_OUT);
+    let k = ui.motion.toward(motion::key("tour-pill-shown", 0), folded && st.fold > 0.97, motion::OPEN * 2.2, motion::CLOSE, motion::EASE_OUT);
     if k <= 0.001 {
         return;
     }
