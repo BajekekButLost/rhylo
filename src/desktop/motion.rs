@@ -262,6 +262,7 @@ pub struct Sequence<const N: usize> {
     value: [f32; N],
     kind: [Track; N],
     plan: [f32; 3],
+    durations: [f32; 3],
     t: f32,
 }
 
@@ -273,8 +274,14 @@ impl<const N: usize> Sequence<N> {
             value: start,
             kind,
             plan: [0.0; 3],
+            durations: [SEQUENCE_EXIT, SEQUENCE_MOVE, SEQUENCE_ENTER],
             t: 0.0,
         }
+    }
+
+    pub fn paced(mut self, durations: [f32; 3]) -> Self {
+        self.durations = durations;
+        self
     }
 
     fn phase(&self, i: usize) -> usize {
@@ -301,7 +308,7 @@ impl<const N: usize> Sequence<N> {
             let span = (self.goal[i] - self.from[i]).abs();
             if span > 1e-4 {
                 let p = self.phase(i);
-                plan[p] = [SEQUENCE_EXIT, SEQUENCE_MOVE, SEQUENCE_ENTER][p];
+                plan[p] = self.durations[p];
             }
         }
         self.plan = plan;

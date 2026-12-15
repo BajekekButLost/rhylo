@@ -701,13 +701,15 @@ impl Ui {
         self.reveal.step(ctx.dt * motion::pace(app.cfg.desktop.animation_speed) as f64);
         animating |= !self.reveal.is_settled();
 
-        let header = app.cfg.appearance.show_header && app.track.is_some() && stage.as_ref().is_none_or(|st| !st.narrow || st.song_header());
-        let (tour_lyrics, tour_song) = stage.as_ref().map_or((1.0, 1.0), |st| (st.lyrics, st.song));
+        let header = app.cfg.appearance.show_header && app.track.is_some();
+        let gone = stage.as_ref().map_or(1.0, |st| st.gone);
+        let (lyrics_dx, song_dx) = stage.as_ref().map_or((0.0, 0.0), |st| (st.lyrics_dx, st.song_dx));
+        let (lyrics_on, song_on) = stage.as_ref().map_or((true, true), |st| (st.lyrics_on, st.song_on));
         let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         let mode = app.cfg.desktop.immersive_cover;
         let animated_shown = self.art.current.is_some_and(|slot| self.art.visible(slot));
         let narrow_tour = stage.as_ref().is_some_and(|st| st.narrow);
-        let song_only = stage.as_ref().is_some_and(|st| st.lyrics < 0.5);
+        let song_only = narrow_tour && !lyrics_on;
         let immersive_on = (!narrow_tour || song_only)
             && match mode {
                 ImmersiveCover::Off => false,
@@ -740,6 +742,10 @@ impl Ui {
             }
         });
         let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, SONG_SPLIT, app, ctx);
+        let stack_lyrics = match stage.as_ref().filter(|st| st.narrow) {
+            Some(st) => areas(body_of(shrunk(0.0)), false, false, SONG_SPLIT, app, ctx).0.lerp(&stack_lyrics, st.header_k),
+            None => stack_lyrics,
+        };
         let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, SONG_SPLIT, app, ctx);
         let open_lyrics = stack_lyrics.lerp(&side_lyrics, side_k);
         let lyrics_area = open_lyrics.lerp(&docked_lyrics, dock_k);
@@ -751,7 +757,7 @@ impl Ui {
         };
         let left = side_lyrics.x.min(stack_lyrics.x).min(docked_lyrics.x);
         let lyrics_render = if moving { reflow_rect(lyrics_area, goal, left) } else { lyrics_area };
-        let lyrics_shift = (1.0 - tour_lyrics) * (w - lyrics_area.x + 24.0 * s);
+        let lyrics_shift = lyrics_dx;
         let lyrics_area = Rect::new(lyrics_area.x + lyrics_shift, lyrics_area.y, lyrics_area.w, lyrics_area.h);
         let lyrics_render = Rect::new(lyrics_render.x + lyrics_shift, lyrics_render.y, lyrics_render.w, lyrics_render.h);
         let lyrics_clip = union(lyrics_area, lyrics_render);
@@ -795,14 +801,17 @@ impl Ui {
                 }
                 _ => self.draw_footer_bar(&mut pen, app, body, &ink, ctx),
             }
-            pen.layer.fade(mark, k * tour_song);
+            pen.layer.fade(mark, k * gone);
             let away = (1.0 - k) * 12.0 * s;
             let from_side = if app.cfg.desktop.song_side == SongSide::Right { away } else { -away };
             let (dx, dy) = if mode == 2 { (from_side, 0.0) } else { (0.0, if mode == 1 { -away } else { away }) };
-            let tour_away = (1.0 - tour_song) * (w + 40.0 * s);
-            pen.layer.slide(mark, (dx - tour_away, dy));
-            if tour_song < 0.5 {
+            pen.layer.slide(mark, (dx + song_dx, dy));
+            if !song_on {
                 self.hits.truncate(song_hits);
+            } else if song_dx.abs() > 0.5 {
+                for (r, _) in self.hits.iter_mut().skip(song_hits) {
+                    r.x += song_dx;
+                }
             }
         }
 
@@ -857,7 +866,7 @@ impl Ui {
                         stroke: [0.0; 4],
                         shade: [0.0; 4],
                         clip,
-                        extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in) * tour_lyrics, 0.0, 0.0],
+                        extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in) * gone, 0.0, 0.0],
                         mat: [0.0; 4],
                         edge,
                     });
@@ -877,7 +886,7 @@ impl Ui {
             app.frame.animating = out.animating;
             animating |= out.animating;
             self.lyric_marks = out.marks;
-            if tour_lyrics > 0.5 {
+            if lyrics_on {
                 for (r, time) in out.hits {
                     self.hits.push((r, Hit::Lyric(time)));
                 }
@@ -901,8 +910,8 @@ impl Ui {
             let mark = pen.layer.mark();
             let keep = self.hits.len();
             animating |= self.draw_message(&mut pen, app, lyrics_area, &ink, ctx);
-            pen.layer.fade(mark, tour_lyrics);
-            if tour_lyrics < 0.5 {
+            pen.layer.fade(mark, gone);
+            if !lyrics_on {
                 self.hits.truncate(keep);
             }
         }
