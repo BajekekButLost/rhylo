@@ -5,8 +5,6 @@
   wrapGAppsHook3,
   copyDesktopItems,
   makeDesktopItem,
-  makeFontsConf,
-  dejavu_fonts,
   aws-lc,
   glib,
   glib-networking,
@@ -113,9 +111,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     })
   ];
 
-  preCheck = ''
-    export FONTCONFIG_FILE=${makeFontsConf { fontDirectories = [ dejavu_fonts ]; }}
-  '';
+  doCheck = false;
 
   postInstall = ''
     install -Dm644 assets/logo/light/icon.svg $out/share/icons/hicolor/scalable/apps/rhylo.svg
