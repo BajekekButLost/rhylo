@@ -3,7 +3,8 @@ use super::paint::{Panel, Pen, Rect, TextAlign, rgba};
 use super::ui::{BRAND, Hit, Ink, Ui};
 use crate::app::App;
 use crate::config::WindowLayout;
-use crate::ui::onboarding::{self, Step};
+use crate::ui::onboarding::{self, Row, Step};
+use crate::ui::settings::{Direct, Kind};
 
 const LYRICS: usize = 0;
 const SONG: usize = 1;
@@ -13,7 +14,8 @@ const CARD: usize = 4;
 const LIGHT: usize = 5;
 const BAR: usize = 6;
 const HERO: usize = 7;
-const CHANNELS: usize = 8;
+const BOXED: usize = 8;
+const CHANNELS: usize = 9;
 const KINDS: [Track; CHANNELS] = [
     Track::Presence,
     Track::Presence,
@@ -22,12 +24,16 @@ const KINDS: [Track; CHANNELS] = [
     Track::Position,
     Track::Position,
     Track::Presence,
+    Track::Presence,
     Track::Position,
 ];
 const CARD_LIGHT: f32 = 0.45;
+const BAR_H: f32 = 34.0;
 const BUTTON_H: f32 = 42.0;
+const PAD: f32 = 30.0;
 const MARGIN: f32 = 16.0;
 const HERO_LOGO: f32 = 112.0;
+const PANEL_LOGO: f32 = 40.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
@@ -39,7 +45,7 @@ enum Place {
 fn place(step: Step) -> Place {
     match step {
         Step::Welcome => Place::Hero,
-        Step::Customize => Place::Side { right: false },
+        Step::Style | Step::Customize => Place::Side { right: false },
         _ => Place::Card,
     }
 }
@@ -72,7 +78,11 @@ pub struct Stage {
     pub lyrics: f32,
     pub song: f32,
     pub light: f32,
+    pub full: Rect,
     shown: f32,
+    card: f32,
+    boxed: f32,
+    bar: f32,
     hero: f32,
 }
 
@@ -92,6 +102,7 @@ fn goals(step: Step, collapsed: bool, leaving: bool, side_was: f32) -> [f32; CHA
         }
         Place::Side { right } => {
             g[PANEL] = 1.0;
+            g[BOXED] = 1.0;
             g[SIDE] = if right { 1.0 } else { 0.0 };
             g[LIGHT] = 1.0;
             g[BAR] = 1.0;
@@ -107,12 +118,15 @@ fn goals(step: Step, collapsed: bool, leaving: bool, side_was: f32) -> [f32; CHA
             g[PANEL] = 1.0;
             g[SIDE] = side_was;
             g[CARD] = 1.0;
+            g[BOXED] = 1.0;
             g[LIGHT] = CARD_LIGHT;
             g[BAR] = 1.0;
         }
     }
     if leaving {
-        g = [0.0, 0.0, 0.0, g[SIDE], g[CARD], 0.0, 0.0, g[HERO]];
+        for i in [LYRICS, SONG, PANEL, LIGHT, BAR, HERO] {
+            g[i] = 0.0;
+        }
     }
     g
 }
@@ -152,7 +166,7 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
     }
     let seq = &ui.tour.seq;
     let v = |i: usize| seq.get(i);
-    let (shown, side, card, hero) = (v(PANEL), v(SIDE), v(CARD), v(HERO));
+    let (shown, side, card, hero, boxed) = (v(PANEL), v(SIDE), v(CARD), v(HERO), v(BOXED));
     let margin = MARGIN * s;
 
     let song_w = w * split;
@@ -167,14 +181,13 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
     let cw = (w - margin * 6.0).min(620.0 * s);
     let ch = (h - margin * 6.0).min(660.0 * s);
     let card_rect = Rect::new((w - cw) / 2.0, (h - ch) / 2.0, cw, ch);
-    let hero_rect = Rect::new(0.0, 0.0, w, h);
-    let center = card_rect.lerp(&hero_rect, hero);
+    let full = Rect::new(0.0, 0.0, w, h);
+    let center = full.lerp(&card_rect, boxed);
     let wide_panel = side_rect.lerp(&center, card);
 
     let ph = narrow_panel_h(h, s);
     let bottom_y = h - ph - margin + (ph + margin * 2.0) * out * (1.0 - card);
     let bottom = Rect::new(margin, bottom_y, w - margin * 2.0, ph);
-    let full = Rect::new(0.0, 0.0, w, h);
     let narrow_panel = bottom.lerp(&full, card);
     let panel = wide_panel.lerp(&narrow_panel, narrow_k);
 
@@ -188,7 +201,11 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
         lyrics: v(LYRICS),
         song: v(SONG),
         light: v(LIGHT),
+        full,
         shown,
+        card,
+        boxed,
+        bar: v(BAR),
         hero,
     })
 }
@@ -239,18 +256,27 @@ fn skip(ui: &mut Ui, pen: &mut Pen, x: f32, y: f32, ink: &Ink, alpha: f32) {
     }
 }
 
-fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) -> Rect {
+fn hero_logo(pen: &mut Pen, app: &App, r: Rect) -> Rect {
+    hero_layout(pen, app, r).0
+}
+
+fn hero_layout(pen: &mut Pen, app: &App, r: Rect) -> (Rect, f32, f32, super::text::Shaped, super::text::Shaped) {
     let s = pen.scale;
     let col_w = (r.w - 80.0 * s).min(540.0 * s);
-    let x = r.x + (r.w - col_w) / 2.0;
-    let title = "Welcome to Rhylo";
     let line = onboarding::intro(Step::Welcome, app, true);
-    let title_shape = pen.shape(title, 34.0, 700, Some(col_w), TextAlign::Center);
+    let title_shape = pen.shape("Welcome to Rhylo", 34.0, 700, Some(col_w), TextAlign::Center);
     let line_shape = pen.shape(&line, 16.0, 500, Some(col_w), TextAlign::Center);
     let logo = HERO_LOGO * s;
     let block = logo + 30.0 * s + title_shape.height + 12.0 * s + line_shape.height + 40.0 * s + BUTTON_H * s;
     let top = r.y + ((r.h - block) * 0.46).max(24.0 * s);
-    let logo_rect = Rect::new(r.x + (r.w - logo) / 2.0, top, logo, logo);
+    (Rect::new(r.x + (r.w - logo) / 2.0, top, logo, logo), col_w, top, title_shape, line_shape)
+}
+
+fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) {
+    let s = pen.scale;
+    let (logo_rect, col_w, top, title_shape, line_shape) = hero_layout(pen, app, r);
+    let x = r.x + (r.w - col_w) / 2.0;
+    let logo = logo_rect.w;
     let mark = pen.layer.mark();
     let mut y = top + logo + 30.0 * s;
     pen.shaped(&title_shape, x, y, ink.t(0.97 * k));
@@ -266,7 +292,206 @@ fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) -> Re
     }
     pen.layer.slide(mark, (0.0, (1.0 - k) * 10.0 * s));
     skip(ui, pen, r.x + 24.0 * s, r.y + 20.0 * s, ink, k);
-    logo_rect
+}
+
+fn legacy(step: Step) -> bool {
+    !matches!(step, Step::Welcome | Step::Style)
+}
+
+fn progress(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
+    let s = pen.scale;
+    let Some(g) = app.guide.as_ref() else { return };
+    let steps: Vec<Step> = g.steps().iter().copied().filter(|st| *st != Step::Welcome).collect();
+    let offset = g.steps().len() - steps.len();
+    let n = steps.len().max(1);
+    let gap = 6.0 * s;
+    let seg_w = (r.w - gap * (n - 1) as f32) / n as f32;
+    let current = g.index();
+    for (i, st) in steps.iter().enumerate() {
+        let index = i + offset;
+        let x = r.x + i as f32 * (seg_w + gap);
+        let zone = Rect::new(x, r.y, seg_w, r.h);
+        let reachable = index <= g.seen && index != current;
+        let hot = if reachable { ui.hover("tour-progress", i, zone) } else { 0.0 };
+        let lit = ui.motion.latch(motion::key("tour-progress-lit", i), index <= current, motion::OPEN, motion::CLOSE, motion::EASE);
+        let here = ui.motion.latch(motion::key("tour-progress-here", i), index == current, motion::OPEN, motion::CLOSE, motion::EASE);
+        let bar = Rect::new(x, r.y + r.h / 2.0 - 2.5 * s, seg_w, 5.0 * s);
+        pen.panel(bar, &ink.well(bar.h / 2.0, s).faded(alpha));
+        if lit > 0.001 {
+            let fill = Rect::new(bar.x, bar.y, bar.w * lit, bar.h);
+            pen.panel(fill, &ink.gloss(rgba(ink.bright(), (0.55 + 0.35 * here + 0.1 * hot) * alpha), fill.h / 2.0, s));
+        } else if hot > 0.0 {
+            pen.panel(bar, &Panel::flat(ink.t(0.25 * hot * alpha), bar.h / 2.0));
+        }
+        if reachable && alpha > 0.5 {
+            ui.hits.push((zone, Hit::GuideJump(index)));
+        }
+        ui.tip(zone, st.title());
+    }
+}
+
+fn footer(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
+    let s = pen.scale;
+    let Some(g) = app.guide.as_ref() else { return };
+    let label = if g.next().is_none() { "Start listening" } else { "Continue" };
+    let bw = primary_width(pen, label);
+    let y = r.bottom() - BUTTON_H * s;
+    let next = Rect::new(r.right() - bw, y, bw, BUTTON_H * s);
+    button(ui, pen, next, label, true, 0, ink, alpha);
+    let live = alpha > 0.5;
+    if live {
+        ui.hits.push((next, Hit::GuideNext));
+    }
+    if g.prev().is_some() {
+        let bl = "Back";
+        let w = pen.measure(bl, 14.0, 600) + 40.0 * s;
+        let back = Rect::new(next.x - 10.0 * s - w, y, w, BUTTON_H * s);
+        button(ui, pen, back, bl, false, 1, ink, alpha);
+        if live {
+            ui.hits.push((back, Hit::GuideBack));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn card_choice(ui: &mut Ui, pen: &mut Pen, r: Rect, (name, line): (&str, &str), on: bool, id: usize, ink: &Ink, alpha: f32) {
+    let s = pen.scale;
+    let hot = ui.hover("tour-choice", id, r);
+    let down = ui.press("tour-choice", id, r);
+    let lit = ui.motion.latch(motion::key("tour-choice-on", id), on, motion::FADE, motion::FADE, motion::EASE);
+    let b = r.scale_about_center(1.0 - 0.015 * down);
+    pen.panel(b, &ink.pane(16.0 * s, s, hot).faded(alpha));
+    if lit > 0.001 {
+        pen.panel(b, &Panel {
+            border: 1.5 * s,
+            stroke: ink.a(0.9 * lit * alpha),
+            ..ink.tinted(16.0 * s, s, hot)
+        }.faded(lit * alpha));
+    }
+    let pad = 16.0 * s;
+    let dot = Rect::new(b.right() - pad - 18.0 * s, b.y + pad, 18.0 * s, 18.0 * s);
+    pen.panel(dot, &ink.well(dot.h / 2.0, s).faded(alpha));
+    if lit > 0.001 {
+        let k = dot.inset(4.0 * s).scale_about_center(0.6 + 0.4 * lit);
+        pen.panel(k, &ink.gloss(ink.a(lit * alpha), k.h / 2.0, s));
+    }
+    pen.fitted(name, b.x + pad, b.y + pad - 2.0 * s, b.w - pad * 3.0 - dot.w, 18.0, 700, ink.t(0.96 * alpha));
+    pen.paragraph(line, Rect::new(b.x + pad, b.y + pad + 30.0 * s, b.w - pad * 2.0, 0.0), 13.5, 500, ink.t(0.7 * alpha), TextAlign::Left);
+}
+
+fn choice_height(pen: &mut Pen, lines: &[&str], w: f32) -> f32 {
+    let s = pen.scale;
+    let tallest = lines.iter().map(|l| pen.shape(l, 13.5, 500, Some(w - 32.0 * s), TextAlign::Left).height).fold(0.0, f32::max);
+    tallest + 62.0 * s
+}
+
+#[derive(Clone, Copy)]
+struct Col {
+    x: f32,
+    y: f32,
+    w: f32,
+    alpha: f32,
+}
+
+fn style_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let Col { x, y, w, alpha } = col;
+    let Some(g) = app.guide.as_ref() else { return 0.0 };
+    let rows = g.rows(app);
+    let Some((row, it)) = rows.iter().enumerate().find_map(|(i, r)| match r {
+        Row::Setting(it) if it.label == "Style" => Some((i, it)),
+        _ => None,
+    }) else {
+        return 0.0;
+    };
+    let Kind::Choice { get, .. } = &it.kind else { return 0.0 };
+    let current = get(&app.cfg);
+    let options = [
+        ("Rise", "Each word lifts and glows as it's sung."),
+        ("Flow", "A soft edge sweeps along the line, and the page ripples as it scrolls."),
+    ];
+    let gap = 12.0 * s;
+    let beside = w >= 400.0 * s;
+    let cw = if beside { (w - gap) / 2.0 } else { w };
+    let ch = choice_height(pen, &options.map(|o| o.1), cw);
+    for (j, o) in options.iter().enumerate() {
+        let r = if beside { Rect::new(x + j as f32 * (cw + gap), y, cw, ch) } else { Rect::new(x, y + j as f32 * (ch + gap), cw, ch) };
+        card_choice(ui, pen, r, *o, current == j, j, ink, alpha);
+        if alpha > 0.5 {
+            ui.hits.push((r, Hit::GuideSet(row, Direct::Choose(j))));
+        }
+    }
+    let used = if beside { ch } else { ch * 2.0 + gap };
+    used + 18.0 * s + pen.paragraph("You can switch any time from Settings.", Rect::new(x, y + used + 18.0 * s, w, 0.0), 13.0, 500, ink.t(0.5 * alpha), TextAlign::Left)
+}
+
+fn step_body(ui: &mut Ui, pen: &mut Pen, app: &App, step: Step, col: Col, ink: &Ink) -> f32 {
+    match step {
+        Step::Style => style_step(ui, pen, app, col, ink),
+        _ => 0.0,
+    }
+}
+
+fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot: Rect) {
+    let s = pen.scale;
+    let Some(step) = app.guide.as_ref().map(|g| g.step) else { return };
+    let r = st.panel;
+    let alpha = st.shown;
+    let glass = 1.0 - st.card * (1.0 - st.boxed);
+    if glass > 0.001 && alpha > 0.001 {
+        pen.panel(r, &Panel {
+            shadow: 30.0 * s,
+            shadow_alpha: 0.2,
+            ..ink.panel(22.0 * s, s)
+        }.faded(alpha * glass));
+        pen.chunk();
+    }
+    let content = r.inset(PAD * s);
+    let bar_h = BAR_H * s * st.bar;
+    if st.bar > 0.001 {
+        let mark = pen.layer.mark();
+        progress(ui, pen, app, Rect::new(content.x, content.y - BAR_H * s * (1.0 - st.bar), content.w, 18.0 * s), ink, alpha * st.bar);
+        pen.layer.fade(mark, st.bar);
+    }
+    let top = content.y + bar_h;
+    let logo_here = Rect::new(content.x, top, PANEL_LOGO * s, PANEL_LOGO * s);
+    let lift = st.card * (1.0 - st.boxed);
+    let logo = logo_here.lerp(&hero_spot, lift);
+    glow(pen, logo.x + logo.w / 2.0, logo.y + logo.h / 2.0, logo.w * 0.95, st.hero * alpha);
+    ui.logo(pen, logo, alpha);
+    if glass <= 0.001 {
+        return;
+    }
+    let skip_label = "Skip tour";
+    let sw = pen.measure(skip_label, 13.0, 600) + 28.0 * s;
+    let sb = Rect::new(content.right() - sw, logo_here.y + (logo_here.h - 32.0 * s) / 2.0, sw, 32.0 * s);
+    button(ui, pen, sb, skip_label, false, 91, ink, alpha * glass);
+    if alpha * glass > 0.5 {
+        ui.hits.push((sb, Hit::GuideSkip));
+    }
+    let (sk, dir) = ui.motion.enter(motion::key("tour-step", 0), step as i64, motion::OPEN * 1.6);
+    let a = alpha * glass * sk * (1.0 - lift).powi(3);
+    let foot_h = BUTTON_H * s;
+    let view = Rect::new(r.x, top + logo_here.h + 18.0 * s, r.w, content.bottom() - foot_h - 20.0 * s - (top + logo_here.h + 18.0 * s));
+    let key = motion::key("tour-scroll", step as usize);
+    let off = ui.scroll.offset(key, view);
+    let keep = ui.hits.len();
+    pen.clip = view.clip();
+    pen.edge = ui.scroll.edges(key, 24.0 * s);
+    let mark = pen.layer.mark();
+    let mut y = view.y - off;
+    y += pen.paragraph(step.title(), Rect::new(content.x, y, content.w, 0.0), 26.0, 700, ink.t(0.97 * a), TextAlign::Left) + 8.0 * s;
+    let side = !st.narrow;
+    let intro = onboarding::intro(step, app, side);
+    y += pen.paragraph(&intro, Rect::new(content.x, y, content.w, 0.0), 15.0, 500, ink.t(0.72 * a), TextAlign::Left) + 22.0 * s;
+    y += step_body(ui, pen, app, step, Col { x: content.x, y, w: content.w, alpha: a }, ink);
+    let total = y + off - view.y + 8.0 * s;
+    pen.layer.slide(mark, ((1.0 - sk) * 14.0 * s * dir, 0.0));
+    pen.clip = super::paint::NO_CLIP;
+    pen.edge = [0.0; 2];
+    ui.scroll.extent(key, view.h, total);
+    ui.clip_hits(keep, view);
+    footer(ui, pen, app, Rect::new(content.x, view.bottom() + 20.0 * s, content.w, foot_h), ink, alpha * glass);
 }
 
 pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, st: &Stage, ink: &Ink) -> bool {
@@ -277,17 +502,23 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, st: &Stage, ink: &Ink) ->
         ui.hits.push((r, Hit::GuideArea));
         ui.guide_rect = Some(r);
     }
+    let hero_spot = hero_logo(pen, app, st.full);
     if st.hero > 0.001 {
-        let k = st.hero.powf(1.6) * alpha;
-        let logo = hero(ui, pen, app, r, ink, k);
-        glow(pen, logo.x + logo.w / 2.0, logo.y + logo.h / 2.0, logo.w * 0.95, k);
-        ui.logo(pen, logo, k);
+        hero(ui, pen, app, st.full, ink, st.hero.powf(1.6) * alpha);
     }
-    let inner = 1.0 - st.hero;
-    if step != Step::Welcome && inner > 0.001 && alpha > 0.001 {
-        let mark = pen.layer.mark();
-        super::legacy_tour::draw(ui, pen, app, r, ink);
-        pen.layer.fade(mark, alpha * inner);
+    if legacy(step) {
+        let inner = 1.0 - st.hero;
+        if inner > 0.001 && alpha > 0.001 {
+            let mark = pen.layer.mark();
+            super::legacy_tour::draw(ui, pen, app, r, ink);
+            pen.layer.fade(mark, alpha * inner);
+        }
+        if st.hero > 0.001 {
+            glow(pen, hero_spot.x + hero_spot.w / 2.0, hero_spot.y + hero_spot.h / 2.0, hero_spot.w * 0.95, st.hero * alpha);
+            ui.logo(pen, hero_spot, st.hero * alpha);
+        }
+    } else {
+        panel(ui, pen, app, st, ink, hero_spot);
     }
     ui.motion.busy
 }

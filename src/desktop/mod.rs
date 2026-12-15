@@ -912,6 +912,9 @@ impl Shell {
             Some(Hit::GuideSave) => self.app().guide_press(crossterm::event::KeyCode::Enter),
             Some(Hit::GuideNext) => self.app().guide_continue(),
             Some(Hit::GuideSkip) => self.app().leave_onboarding(true),
+            Some(Hit::GuideBack) => self.app().guide_back(),
+            Some(Hit::GuideJump(i)) => self.app().guide_jump(i),
+            Some(Hit::GuideSet(i, value)) => self.app().guide_direct(i, value),
             Some(Hit::GuideArea) if self.app().guide.as_ref().is_some_and(|g| g.editing.is_some()) => self.app().guide_press(crossterm::event::KeyCode::Enter),
             Some(Hit::Seek) => {
                 if let Some(bar) = self.ui.bar {

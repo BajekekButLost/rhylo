@@ -2549,6 +2549,36 @@ impl App {
         }
     }
 
+    pub fn guide_jump(&mut self, i: usize) {
+        let Some(g) = self.guide.as_ref() else { return };
+        if g.leaving.is_some() || i > g.seen {
+            return;
+        }
+        let Some(step) = g.steps().get(i).copied() else { return };
+        if g.editing.is_some() {
+            self.guide_press(KeyCode::Enter);
+        }
+        if self.guide.as_ref().is_some_and(|g| g.step != step) {
+            self.guide_go(step);
+        }
+    }
+
+    pub fn guide_direct(&mut self, i: usize, value: settings::Direct) {
+        self.dirty = true;
+        let Some((rows, sel, _, editing)) = self.guide_state() else { return };
+        if editing && sel != i {
+            self.guide_press(KeyCode::Enter);
+        }
+        self.guide_select(i);
+        let Some(GuideRow::Setting(it)) = rows.get(i) else { return };
+        let old = self.cfg.clone();
+        match settings::direct_item(&mut self.cfg, it, value) {
+            SettingsOutcome::Changed => self.apply_config(&old),
+            SettingsOutcome::Locked(m) => self.notify(m),
+            _ => {}
+        }
+    }
+
     pub fn leave_onboarding(&mut self, skipped: bool) {
         if !crate::front::desktop() {
             self.finish_onboarding(skipped);
@@ -2583,10 +2613,14 @@ impl App {
 
     fn guide_go(&mut self, step: Step) {
         let Some(mut g) = self.guide.take() else { return };
+        let from = g.step;
         g.go(step);
         g.selected = g.default_row(&g.rows(self));
         self.guide = Some(g);
-        self.set_demo_playing(step == Step::Customize);
+        if from == Step::Welcome && step.demo() {
+            self.restart_demo();
+        }
+        self.set_demo_playing(step.demo());
         self.dirty = true;
     }
 
