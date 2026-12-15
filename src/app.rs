@@ -2417,14 +2417,18 @@ impl App {
 impl App {
     pub fn maybe_onboard(&mut self, fresh: bool) {
         match self.state.onboarding {
-            OnboardingStatus::Started => self.start_onboarding(),
-            OnboardingStatus::Unknown if fresh => self.start_onboarding(),
-            OnboardingStatus::Unknown if self.legacy.is_some() => self.start_onboarding(),
+            OnboardingStatus::Started => self.begin_onboarding(true),
+            OnboardingStatus::Unknown if fresh => self.begin_onboarding(true),
+            OnboardingStatus::Unknown if self.legacy.is_some() => self.begin_onboarding(true),
             _ => {}
         }
     }
 
     pub fn start_onboarding(&mut self) {
+        self.begin_onboarding(false);
+    }
+
+    fn begin_onboarding(&mut self, welcome: bool) {
         self.set_overlay(Overlay::None);
         if self.state.onboarding != OnboardingStatus::Started {
             self.state.onboarding = OnboardingStatus::Started;
@@ -2432,6 +2436,9 @@ impl App {
         }
         self.toast = None;
         let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop(), self.legacy.as_ref().map(|f| f.available));
+        if !welcome {
+            guide = guide.without_welcome();
+        }
         if !self.cfg.providers.local_library.default_dir.trim().is_empty() {
             guide.stores_syncs = Some(true);
         }

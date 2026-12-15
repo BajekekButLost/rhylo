@@ -183,6 +183,16 @@ impl Onboarding {
         self.steps[0]
     }
 
+    pub fn without_welcome(mut self) -> Self {
+        self.steps.retain(|s| *s != Step::Welcome);
+        self.step = self.steps[0];
+        self
+    }
+
+    pub fn welcomed(&self) -> bool {
+        self.steps.first() == Some(&Step::Welcome)
+    }
+
     pub fn steps(&self) -> &[Step] {
         &self.steps
     }
