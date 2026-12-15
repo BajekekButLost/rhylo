@@ -298,7 +298,7 @@ fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) {
     y += line_shape.height + 40.0 * s;
     let label = "Continue";
     let bw = primary_width(pen, label);
-    let b = Rect::new(x + col_w - bw, y, bw, BUTTON_H * s);
+    let b = Rect::new(r.x + (r.w - bw) / 2.0, y, bw, BUTTON_H * s);
     button(ui, pen, b, label, true, 0, ink, k);
     if k > 0.5 {
         ui.hits.push((b, Hit::GuideNext));
@@ -632,16 +632,30 @@ fn scenery_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f
     y + settings_group(ui, pen, app, &["Motion", "Vibrance", "Dim"], below(col, y), ink)
 }
 
-const SANS: [&str; 7] = ["Inter", "Roboto", "Noto Sans", "Open Sans", "Cantarell", "Ubuntu", "Fira Sans"];
-const SERIF: [&str; 7] = ["Noto Serif", "Lora", "Merriweather", "Playfair Display", "Georgia", "DejaVu Serif", "Liberation Serif"];
-const MONO: [&str; 5] = ["JetBrains Mono", "Fira Code", "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono"];
+const SANS: [&str; 12] = ["Manrope", "Outfit", "Figtree", "Geist", "Plus Jakarta Sans", "Lexend", "Montserrat", "Nunito", "Rubik", "Work Sans", "Raleway", "Inter"];
+const SERIF: [&str; 10] = [
+    "Fraunces",
+    "Playfair Display",
+    "DM Serif Display",
+    "Noto Serif Display",
+    "Cormorant Garamond",
+    "Lora",
+    "EB Garamond",
+    "Libre Baskerville",
+    "Source Serif 4",
+    "Merriweather",
+];
 
 fn fonts(pen: &mut Pen) -> Vec<String> {
     let installed: std::collections::HashSet<String> = pen.text.system.db().faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).collect();
-    [&SANS[..], &SERIF[..], &MONO[..]]
-        .iter()
-        .filter_map(|group| group.iter().find(|f| installed.contains(**f)).map(|f| f.to_string()))
-        .collect()
+    let default = pen.text.system.db().family_name(&cosmic_text::fontdb::Family::SansSerif).to_string();
+    let mut out = vec!["Poppins".to_string()];
+    for group in [&SANS[..], &SERIF[..]] {
+        if let Some(f) = group.iter().find(|f| installed.contains(**f) && **f != default) {
+            out.push(f.to_string());
+        }
+    }
+    out
 }
 
 fn lyrics_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
