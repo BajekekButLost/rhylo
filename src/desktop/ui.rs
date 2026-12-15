@@ -1297,62 +1297,63 @@ impl Ui {
     fn draw_tour_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx, wants_big: bool) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
-        let big = self.motion.latch(motion::key("tour-big", 0), wants_big, motion::MORPH_IN * 1.6, motion::MORPH_OUT * 1.6, motion::MORPH);
+        let big = self.motion.latch(motion::key("tour-big", 0), wants_big, motion::MORPH_IN * 2.2, motion::MORPH_OUT * 2.2, motion::MORPH);
         self.avoid.push(r);
         let thumb = stacked_cover(r, s);
         let text_in = self.track_in(track);
-        if big < 0.999 {
-            let mark = pen.layer.mark();
+        let small_a = (1.0 - big / 0.45).clamp(0.0, 1.0);
+        if big <= 0.001 {
             self.cover(pen, app, thumb, ink, 0.0);
-            pen.layer.fade(mark, (1.0 - big * 1.4).max(0.0));
+        }
+        if small_a > 0.0 {
             let at = (thumb.right() + 18.0 * s, thumb.y + 2.0 * s);
-            Self::stacked_text(pen, app, track, at, r.right() - at.0, ink, (1.0 - big, text_in));
+            let mark = pen.layer.mark();
+            Self::stacked_text(pen, app, track, at, r.right() - at.0, ink, (small_a, text_in));
+            pen.layer.slide(mark, (big * 30.0 * s, 0.0));
         }
         if big > 0.001 {
             let slot = self.art.current.filter(|_| app.cfg.appearance.album_art);
-            let clip = self.clip_fade(slot);
-            let fade = clip.as_ref().map_or(0.0, |c| c.fade);
-            let aspect = clip.as_ref().map_or(1.0, |c| 1.0 + (c.aspect - 1.0) * c.fade);
-            let foot = 76.0 * s;
-            let info = 70.0 * s;
-            let top = body.y + 22.0 * s;
-            let avail_h = (body.bottom() - foot - info - top).max(80.0 * s);
-            let mut card_h = avail_h;
-            let mut card_w = card_h * aspect;
-            if card_w > body.w - 48.0 * s {
-                card_w = body.w - 48.0 * s;
-                card_h = card_w / aspect;
-            }
-            let card = Rect::new(body.x + (body.w - card_w) / 2.0, top + (avail_h - card_h) / 2.0, card_w, card_h);
-            let shown = thumb.lerp(&card, big);
-            let radius = shown.w.min(shown.h) * 0.06;
-            let mark = pen.layer.mark();
-            if let Some(slot) = slot {
-                pen.panel(shown, &Panel {
-                    shadow: 40.0 * s,
-                    shadow_alpha: 0.45 * big,
-                    ..Panel::flat([0.0; 4], radius)
-                });
-                let side = shown.w.min(shown.h);
-                let square = Rect::new(shown.x + (shown.w - side) / 2.0, shown.y + (shown.h - side) / 2.0, side, side);
-                pen.picture(square, radius, big * (1.0 - fade), 0.0, slot);
-                if let Some(c) = clip.as_ref() {
-                    if let Some((tex, aspect)) = c.under {
-                        pen.video(shown, radius, big, tex, aspect);
+            let aspect = slot
+                .and_then(|slot| self.art.clip(slot).map(|c| (c.aspect, c.shown)))
+                .map_or(1.0, |(aspect, shown)| if shown { aspect } else { 1.0 });
+            let aspect = 1.0 + (self.motion.glide(motion::key("tour-big-aspect", 0), aspect * 1000.0, false) / 1000.0 - 1.0);
+            let foot = 74.0 * s;
+            let avail_h = (body.bottom() - foot - body.y).max(80.0 * s);
+            let pic_h = avail_h.min(body.w / aspect);
+            let pic_w = pic_h * aspect;
+            let pic = Rect::new(body.x + (body.w - pic_w) / 2.0, body.y, pic_w, pic_h);
+            let shown = thumb.lerp(&pic, big);
+            let radius = thumb.w * 0.06 * (1.0 - big);
+            let side = if pic_w < body.w - 1.0 { pic_w * 0.2 } else { 0.0 };
+            let fades = [side * big, side * big, 0.0, pic_h * 0.34 * big];
+            match slot {
+                Some(slot) => {
+                    let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
+                    if k < 1.0
+                        && let Some(prev) = self.art.previous
+                    {
+                        self.immersive_layer(pen, shown, radius, 1.0 - k.powi(3), prev, fades, (0.0, 0.0));
                     }
-                    pen.video(shown, radius, big * c.fade, c.tex, c.aspect);
+                    self.immersive_layer(pen, shown, radius, k, slot, fades, (0.0, 0.0));
                 }
-            } else {
-                self.art_layer(pen, None, shown, ink, big, 1.0, 1.0);
+                None => self.art_layer(pen, None, shown, ink, 1.0, 1.0, 0.0),
             }
-            let cx = body.x + body.w / 2.0;
-            let y = card.bottom() + 16.0 * s;
-            let title = crate::title::shown(&track.title, &app.cfg);
-            let title = pen.fit(&title, 21.0, 700, body.w - 48.0 * s);
-            pen.label_mid_center(&title, cx, y + 12.0 * s, 21.0, 700, ink.t(0.97 * text_in));
-            let artists = pen.fit(&track.artists.join(", "), 15.0, 500, body.w - 48.0 * s);
-            pen.label_mid_center(&artists, cx, y + 40.0 * s, 15.0, 500, ink.t(0.72 * text_in));
-            pen.layer.fade(mark, big);
+            let text_a = ((big - 0.45) / 0.55).clamp(0.0, 1.0);
+            if text_a > 0.0 {
+                let x = body.x + 28.0 * s;
+                let width = body.w - 56.0 * s;
+                let bottom = pic.bottom().min(body.bottom() - foot) - 6.0 * s;
+                let title = crate::title::shown(&track.title, &app.cfg);
+                let title = pen.clamp_lines(&title, 27.0, 700, width, 2);
+                let artists = pen.clamp_lines(&track.artists.join(", "), 17.0, 500, width, 1);
+                let top = bottom - title.height - 4.0 * s - artists.height;
+                let mark = pen.layer.mark();
+                pen.shaped(&title, x, top, ink.t(0.98));
+                pen.shaped(&artists, x, top + title.height + 4.0 * s, ink.t(0.76));
+                let k = motion::EASE_OUT.ease(text_a);
+                pen.layer.fade(mark, k * text_in);
+                pen.layer.slide(mark, (0.0, (1.0 - k) * 14.0 * s));
+            }
         }
         self.draw_footer_bar(pen, app, body, ink, ctx);
     }
