@@ -917,6 +917,11 @@ impl Shell {
             Some(Hit::GuideJump(i)) => self.app().guide_jump(i),
             Some(Hit::GuideSet(i, value)) => self.app().guide_direct(i, value),
             Some(Hit::GuideCover(i)) => self.app().guide_cover(i),
+            Some(Hit::GuideSlider(row, track)) => {
+                self.ui.dragging = Some((row, track));
+                let f = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;
+                self.app().guide_direct(row, crate::ui::settings::Direct::Fraction(f));
+            }
             Some(Hit::GuideArea) if self.app().guide.as_ref().is_some_and(|g| g.editing.is_some()) => self.app().guide_press(crossterm::event::KeyCode::Enter),
             Some(Hit::Seek) => {
                 if let Some(bar) = self.ui.bar {
@@ -1152,7 +1157,12 @@ impl ApplicationHandler<UserEvent> for Shell {
                 }
                 if let Some((row, track)) = self.ui.dragging {
                     let f = ((p.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;
-                    self.app().settings_direct(row, crate::ui::settings::Direct::Fraction(f));
+                    let value = crate::ui::settings::Direct::Fraction(f);
+                    if self.app().guide.is_some() && matches!(self.app().overlay, Overlay::None) {
+                        self.app().guide_direct(row, value);
+                    } else {
+                        self.app().settings_direct(row, value);
+                    }
                 }
                 if let Some(at) = self.field_drag.as_ref().map(|f| f.index_at(p.0))
                     && let Some(e) = self.app().edit_mut()

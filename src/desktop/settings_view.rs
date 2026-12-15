@@ -334,35 +334,16 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             let widths: Vec<f32> = options.iter().map(|o| pen.measure(o, 13.0, 600) + 26.0 * s).collect();
             let total: f32 = widths.iter().sum::<f32>() + 8.0 * s;
             if options.len() <= 4 && total <= ctl.w {
-                segmented(ui, pen, ctl, cy, options, &widths, total, cur, i, &it.label, ink, alpha);
+                segmented(ui, pen, ctl, cy, options, &widths, total, cur, &|j| Hit::Set(i, Direct::Choose(j)), &it.label, ink, alpha);
                 ctl.right() - total
             } else {
                 let n = options.len();
                 stepper(ui, pen, ctl, cy, options[cur.min(n - 1)], i, ((cur + n - 1) % n, (cur + 1) % n), ink, alpha)
             }
         }
-        Kind::Number { min, max, get, .. } => {
-            let v = get(cfg);
-            let frac = if max > min { ((v - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
-            let text = settings::value_text(cfg, &it.kind);
-            let value_w = 74.0 * s;
-            pen.label_mid_right(&text, ctl.right(), cy, 13.0, 600, if is_sel { ink.a(alpha) } else { ink.t(0.75 * alpha) });
-            let track = Rect::new(ctl.right() - value_w - 190.0 * s, cy - 2.0 * s, 190.0 * s, 4.0 * s);
-            let zone = Rect::new(track.x - 10.0 * s, cy - 14.0 * s, track.w + 20.0 * s, 28.0 * s);
-            let hot = ui.hover("slider", i, zone);
-            let dragging = ui.dragging.is_some_and(|(row, _)| row == i);
-            let lift = ui.motion.hover(motion::key("slider-drag", i), dragging);
-            let shown = ui.motion.glide(motion::key(&it.label, 11), frac * track.w, dragging) / track.w.max(1.0);
-            let bar = Rect::new(track.x, cy - 3.5 * s, track.w, 7.0 * s);
-            pen.panel(bar, &ink.well(bar.h / 2.0, s).faded(alpha));
-            let lit = Rect::new(bar.x, bar.y, bar.w * shown, bar.h).inset(1.0 * s);
-            if lit.w > 0.5 {
-                pen.panel(lit, &ink.gloss(rgba(ink.bright(), 0.95 * alpha), lit.h / 2.0, s));
-            }
-            let k = (16.0 + 2.0 * hot + 4.0 * lift) * s;
-            pen.panel(Rect::new(track.x + track.w * shown - k / 2.0, cy - k / 2.0, k, k), &ink.knob(k / 2.0, s).faded(alpha));
-            ui.hits.push((zone, Hit::Slider(i, track)));
-            track.x - k / 2.0
+        Kind::Number { .. } => {
+            let track = Rect::new(ctl.right() - 74.0 * s - 190.0 * s, cy - 2.0 * s, 190.0 * s, 4.0 * s);
+            slider(ui, pen, cfg, it, i, track, is_sel, ink, alpha, Hit::Slider(i, track))
         }
         Kind::Text { get, placeholder, secret, .. } => {
             let r = Rect::new(ctl.right() - ctl.w.min(300.0 * s), cy - 17.0 * s, ctl.w.min(300.0 * s), 34.0 * s);
@@ -503,7 +484,33 @@ pub fn switch(ui: &mut Ui, pen: &mut Pen, r: Rect, on: bool, key: u64, ink: &Ink
 }
 
 #[allow(clippy::too_many_arguments)]
-fn segmented(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, options: &[&str], widths: &[f32], total: f32, cur: usize, row: usize, label: &str, ink: &Ink, alpha: f32) {
+pub fn slider(ui: &mut Ui, pen: &mut Pen, cfg: &crate::config::Config, it: &Item, i: usize, track: Rect, is_sel: bool, ink: &Ink, alpha: f32, hit: Hit) -> f32 {
+    let s = pen.scale;
+    let Kind::Number { min, max, get, .. } = &it.kind else { return track.x };
+    let cy = track.y + track.h / 2.0;
+    let v = get(cfg);
+    let frac = if max > min { ((v - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let text = settings::value_text(cfg, &it.kind);
+    pen.label_mid_right(&text, track.right() + 74.0 * s, cy, 13.0, 600, if is_sel { ink.a(alpha) } else { ink.t(0.75 * alpha) });
+    let zone = Rect::new(track.x - 10.0 * s, cy - 14.0 * s, track.w + 20.0 * s, 28.0 * s);
+    let hot = ui.hover("slider", i, zone);
+    let dragging = ui.dragging.is_some_and(|(row, _)| row == i);
+    let lift = ui.motion.hover(motion::key("slider-drag", i), dragging);
+    let shown = ui.motion.glide(motion::key(&it.label, 11), frac * track.w, dragging) / track.w.max(1.0);
+    let bar = Rect::new(track.x, cy - 3.5 * s, track.w, 7.0 * s);
+    pen.panel(bar, &ink.well(bar.h / 2.0, s).faded(alpha));
+    let lit = Rect::new(bar.x, bar.y, bar.w * shown, bar.h).inset(1.0 * s);
+    if lit.w > 0.5 {
+        pen.panel(lit, &ink.gloss(rgba(ink.bright(), 0.95 * alpha), lit.h / 2.0, s));
+    }
+    let k = (16.0 + 2.0 * hot + 4.0 * lift) * s;
+    pen.panel(Rect::new(track.x + track.w * shown - k / 2.0, cy - k / 2.0, k, k), &ink.knob(k / 2.0, s).faded(alpha));
+    ui.hits.push((zone, hit));
+    track.x - k / 2.0
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn segmented(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, options: &[&str], widths: &[f32], total: f32, cur: usize, hit: &dyn Fn(usize) -> Hit, label: &str, ink: &Ink, alpha: f32) {
     let s = pen.scale;
     let r = Rect::new(ctl.right() - total, cy - 17.0 * s, total, 34.0 * s);
     pen.panel(r, &ink.well(r.h / 2.0, s).faded(alpha));
@@ -529,7 +536,7 @@ fn segmented(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, options: &[&str], w
         let lit = ui.motion.latch(motion::key(label, 200 + j), on, motion::FADE, motion::FADE, motion::EASE);
         let color = mix_color(ink.t((0.65 + 0.3 * hot) * alpha), ink.on_accent(alpha), lit);
         pen.label_mid_center(o, x + w / 2.0, cy, 13.0, 600, color);
-        ui.hits.push((seg, Hit::Set(row, Direct::Choose(j))));
+        ui.hits.push((seg, hit(j)));
     }
 }
 

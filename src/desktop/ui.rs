@@ -67,6 +67,7 @@ pub enum Hit {
     GuideJump(usize),
     GuideSet(usize, crate::ui::settings::Direct),
     GuideCover(usize),
+    GuideSlider(usize, Rect),
     Menu(usize),
     MenuButton(usize, usize),
     MenuArea,
@@ -521,7 +522,7 @@ impl Ui {
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(x, y));
         let field = self.fields.iter().any(|r| r.contains(x, y));
         match hit.map(|(_, h)| h) {
-            Some(Hit::Seek | Hit::Slider(..)) => CursorIcon::Grab,
+            Some(Hit::Seek | Hit::Slider(..) | Hit::GuideSlider(..)) => CursorIcon::Grab,
             Some(Hit::Key(..) | Hit::Target(_) | Hit::Guide(_)) if field => CursorIcon::Text,
             Some(Hit::Lyric(_)) if lyric_seek => CursorIcon::Pointer,
             Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea | Hit::MenuArea | Hit::PlayerArea | Hit::CheckArea | Hit::CheckFrame) | None => CursorIcon::Default,

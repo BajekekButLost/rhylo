@@ -5,7 +5,7 @@ use super::ui::{BRAND, Hit, Ink, Ui};
 use crate::app::App;
 use crate::config::WindowLayout;
 use crate::ui::onboarding::{self, Row, Step};
-use crate::ui::settings::{Direct, Kind};
+use crate::ui::settings::{Direct, Item, Kind};
 
 const LYRICS: usize = 0;
 const SONG: usize = 1;
@@ -47,7 +47,7 @@ fn place(step: Step) -> Place {
     match step {
         Step::Welcome => Place::Hero,
         Step::Style | Step::Customize => Place::Side { right: false },
-        Step::Covers => Place::Side { right: true },
+        Step::Covers | Step::Scenery => Place::Side { right: true },
         _ => Place::Card,
     }
 }
@@ -297,7 +297,7 @@ fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) {
 }
 
 fn legacy(step: Step) -> bool {
-    !matches!(step, Step::Welcome | Step::Style | Step::Covers)
+    !matches!(step, Step::Welcome | Step::Style | Step::Covers | Step::Scenery)
 }
 
 fn progress(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
@@ -510,10 +510,102 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
     used + footnote(pen, "Songs without a motion cover keep the still one.", below(col, used), ink)
 }
 
+fn find_row(app: &App, label: &str) -> Option<(usize, Item)> {
+    let rows = app.guide.as_ref()?.rows(app);
+    rows.into_iter().enumerate().find_map(|(i, r)| match r {
+        Row::Setting(it) if it.label == label => Some((i, it)),
+        _ => None,
+    })
+}
+
+const SETTING_H: f32 = 52.0;
+
+fn setting_row(ui: &mut Ui, pen: &mut Pen, app: &App, label: &str, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let Some((i, it)) = find_row(app, label) else { return 0.0 };
+    let Col { x, y, w, alpha } = col;
+    let h = SETTING_H * s;
+    let cy = y + h / 2.0;
+    let ctl = Rect::new(x + w * 0.38, y, w * 0.62, h);
+    pen.fitted_mid(&it.label, x, cy, w * 0.36, 14.5, 600, ink.t(0.9 * alpha));
+    let live = alpha > 0.5;
+    let keep = ui.hits.len();
+    match &it.kind {
+        Kind::Number { .. } => {
+            let track_w = (ctl.w - 74.0 * s - 12.0 * s).max(60.0 * s);
+            let track = Rect::new(ctl.x + 10.0 * s, cy - 2.0 * s, track_w, 4.0 * s);
+            super::settings_view::slider(ui, pen, &app.cfg, &it, i, track, false, ink, alpha, Hit::GuideSlider(i, track));
+        }
+        Kind::Toggle { get, .. } => {
+            let on = get(&app.cfg);
+            let r = Rect::new(ctl.right() - 44.0 * s, cy - 13.0 * s, 44.0 * s, 26.0 * s);
+            super::settings_view::switch(ui, pen, r, on, motion::key(&it.label, 7), ink, alpha);
+            ui.hits.push((r, Hit::GuideSet(i, Direct::Choose(if on { 0 } else { 1 }))));
+        }
+        Kind::Choice { options, get, .. } => {
+            let widths: Vec<f32> = options.iter().map(|o| pen.measure(o, 13.0, 600) + 26.0 * s).collect();
+            let total: f32 = widths.iter().sum::<f32>() + 8.0 * s;
+            super::settings_view::segmented(ui, pen, ctl, cy, options, &widths, total, get(&app.cfg), &|j| Hit::GuideSet(i, Direct::Choose(j)), &it.label, ink, alpha);
+        }
+        _ => {}
+    }
+    if !live {
+        ui.hits.truncate(keep);
+    }
+    h
+}
+
+fn settings_group(ui: &mut Ui, pen: &mut Pen, app: &App, labels: &[&str], col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let pad = 16.0 * s;
+    let present: Vec<&str> = labels.iter().copied().filter(|l| find_row(app, l).is_some()).collect();
+    if present.is_empty() {
+        return 0.0;
+    }
+    let total = present.len() as f32 * SETTING_H * s + 8.0 * s;
+    pen.panel(Rect::new(col.x, col.y, col.w, total), &ink.pane(16.0 * s, s, 0.0).faded(col.alpha));
+    let inner = Col { x: col.x + pad, w: col.w - pad * 2.0, ..col };
+    let mut y = col.y + 4.0 * s;
+    for (n, label) in present.iter().enumerate() {
+        if n > 0 {
+            pen.fill(Rect::new(inner.x, y, inner.w, s.max(1.0)), ink.t(0.07 * col.alpha), 0.0);
+        }
+        y += setting_row(ui, pen, app, label, Col { y, ..inner }, ink);
+    }
+    total
+}
+
+fn scenery_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let Some((row, it)) = find_row(app, "Background") else { return 0.0 };
+    let Kind::Choice { get, .. } = &it.kind else { return 0.0 };
+    let current = get(&app.cfg);
+    let lines = [
+        ("Drift", "The colours float slowly behind everything."),
+        ("Still", "A calm gradient of the same colours."),
+        ("Solid", "One colour taken from the cover."),
+    ];
+    let items: Vec<Choice> = lines
+        .iter()
+        .enumerate()
+        .map(|(j, (name, line))| Choice {
+            name,
+            line,
+            note: None,
+            on: current == j,
+            usable: true,
+        })
+        .collect();
+    let used = choices(ui, pen, col, &items, |j| Hit::GuideSet(row, Direct::Choose(j)), ink);
+    let y = used + 18.0 * s;
+    y + settings_group(ui, pen, app, &["Motion", "Vibrance", "Dim"], below(col, y), ink)
+}
+
 fn step_body(ui: &mut Ui, pen: &mut Pen, app: &App, step: Step, col: Col, ink: &Ink) -> f32 {
     match step {
         Step::Style => style_step(ui, pen, app, col, ink),
         Step::Covers => covers_step(ui, pen, app, col, ink),
+        Step::Scenery => scenery_step(ui, pen, app, col, ink),
         _ => 0.0,
     }
 }
