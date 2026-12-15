@@ -155,7 +155,9 @@ pub fn extract_palette(img: &RgbaImage) -> Palette {
 }
 
 pub async fn load_artwork(client: &reqwest::Client, url: &str) -> Result<Artwork> {
-    let bytes: Vec<u8> = if let Some(path) = url.strip_prefix("file://") {
+    let bytes: Vec<u8> = if url == crate::demo::ART_URL {
+        crate::demo::cover().to_vec()
+    } else if let Some(path) = url.strip_prefix("file://") {
         let path = percent_decode(path);
         tokio::fs::read(&path).await.with_context(|| format!("reading {path}"))?
     } else if url.starts_with("http://") || url.starts_with("https://") {

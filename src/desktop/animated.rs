@@ -61,6 +61,7 @@ pub struct Animated {
     warned: bool,
     gated: bool,
     stopped_since: Option<Instant>,
+    keep: bool,
     pub notice: Option<String>,
 }
 
@@ -92,6 +93,7 @@ impl Animated {
             warned: false,
             gated: false,
             stopped_since: None,
+            keep: true,
             notice: None,
         }
     }
@@ -163,13 +165,16 @@ impl Animated {
             self.reset();
         }
         let cfg = &app.cfg.desktop.animated_covers;
+        let demo = app.demo_shown();
+        self.keep = !demo;
+        let cache = if demo { CoverCache::Stream } else { cfg.cache };
         let immersive_tall = app.cfg.desktop.expand_immersive_cover == ImmersiveCover::Off || cfg.expanded_shape == CoverShape::Tall;
         let tall = immersive && immersive_tall;
-        self.gated = cfg.immersive_only && !immersive;
+        self.gated = (cfg.immersive_only && !immersive) || (demo && !cfg.enabled);
         let album = app
             .track
             .as_ref()
-            .filter(|_| cfg.enabled && app.cfg.appearance.album_art)
+            .filter(|_| demo || (cfg.enabled && app.cfg.appearance.album_art))
             .and_then(|t| {
                 let album = t.album.clone().filter(|a| !a.trim().is_empty())?;
                 let mut artists: Vec<String> = t.album_artists.iter().chain(t.artists.iter()).filter(|a| !a.trim().is_empty()).cloned().collect();
@@ -190,7 +195,7 @@ impl Animated {
             self.since = now;
             self.looking = true;
             let title = app.track.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-            self.spawn_lookup(key, artists, album, title, cfg.lookup_days);
+            self.spawn_lookup(key, artists, album, title, cfg.lookup_days, !demo);
         }
         if let Some(found) = self.found.clone() {
             let pick = |tall: bool| {
@@ -199,12 +204,18 @@ impl Animated {
                 master.map(|master| Want {
                     master,
                     height: if tall_stream { cfg.tall_quality } else { cfg.square_quality },
-                    cache: cfg.cache,
+                    cache,
                 })
             };
             let desktop = &app.cfg.desktop;
             let may_immerse = desktop.immersive_cover != ImmersiveCover::Off && desktop.layout != WindowLayout::Stacked;
-            let (want, alt) = if self.gated {
+            let (want, alt) = if demo && self.gated {
+                (None, pick(tall))
+            } else if demo {
+                let want = pick(tall);
+                let alt = pick(!tall).filter(|a| Some(a) != want.as_ref());
+                (want, alt)
+            } else if self.gated {
                 (None, pick(immersive_tall).filter(|_| may_immerse))
             } else if cfg.immersive_only {
                 (pick(tall), None)
@@ -229,7 +240,7 @@ impl Animated {
             self.running = self.next.take();
         }
         for r in [self.running.as_ref(), self.next.as_ref()].into_iter().flatten() {
-            r.player.set_paused(paused);
+            r.player.set_paused(paused && r.player.started());
         }
         if let Some(s) = self.standby.as_ref() {
             s.player.set_paused(s.player.started());
@@ -325,7 +336,7 @@ impl Animated {
         });
     }
 
-    fn spawn_lookup(&self, key: String, artists: Vec<String>, album: String, title: String, days: u32) {
+    fn spawn_lookup(&self, key: String, artists: Vec<String>, album: String, title: String, days: u32, keep: bool) {
         let client = self.client.clone();
         let store = self.store.clone();
         let proxy = self.proxy.clone();
@@ -335,7 +346,7 @@ impl Animated {
                 album: &album,
                 title: &title,
             };
-            let result = covers::lookup(&client, &store, &q, days).await.map_err(|e| e.to_string());
+            let result = covers::lookup(&client, &store, &q, days, keep).await.map_err(|e| e.to_string());
             let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Found { key, result }));
         });
     }
@@ -354,9 +365,7 @@ impl Animated {
                 self.notice = Some("Animated covers need ffmpeg".into());
             }
         }
-        if let Some(s) = self.standby.as_ref()
-            && s.player.failed().is_some()
-        {
+        if self.standby.as_ref().is_some_and(|s| s.player.failed().is_some()) {
             self.standby_failed = self.standby.take().map(|s| s.want);
         }
     }
@@ -379,7 +388,7 @@ impl Animated {
                 match result {
                     Ok(spec) => self.next = Some(self.launch(spec, want)),
                     Err(_) => {
-                        if let Some((artists, album)) = &self.album {
+                        if let Some((artists, album)) = self.album.as_ref().filter(|_| self.keep) {
                             covers::forget(&self.store, artists, album);
                         }
                         self.failed = Some(want);

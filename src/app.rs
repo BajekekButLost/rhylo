@@ -5,6 +5,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{Config, MatchTier, PlayerMode, Preset, Renderer, VisualStyle};
+use crate::demo::{self, Demo};
 use crate::library::{self, Entry, Library, Source};
 use crate::lyrics::process::{self, ItemKind, PrepareOptions, Prepared};
 use crate::lyrics::{Lyrics, SyncKind};
@@ -145,6 +146,7 @@ pub enum LibraryDone {
 pub enum AppMsg {
     Library { seq: u64, result: Result<LibraryDone, String> },
     Resolved { generation: u64, outcome: Outcome },
+    DemoLyrics(Outcome),
     Artwork { url: String, result: Result<Artwork, String> },
     Search { generation: u64, provider: String, result: Result<Vec<Candidate>, String> },
     Fetched { generation: u64, candidate: Candidate, result: Result<Lyrics, String> },
@@ -196,6 +198,7 @@ pub struct App {
     pub legacy: Option<crate::migrate::Found>,
     settings_left: Option<(SettingsState, Instant)>,
     pub guide: Option<Onboarding>,
+    pub demo: Option<Demo>,
     pub toast: Option<(String, Instant)>,
     spicy_checks: u64,
     pub clipboard_out: Option<String>,
@@ -282,6 +285,7 @@ impl App {
             legacy: None,
             settings_left: None,
             guide: None,
+            demo: None,
             toast: None,
             spicy_checks: crate::providers::spicy_sdk::challenge_events(),
             clipboard_out: None,
@@ -499,6 +503,7 @@ impl App {
         self.update_tick(now);
         self.update_dialog_tick();
         self.guide_tick(now);
+        self.demo_tick(now);
         self.watch_config(now);
     }
 
@@ -515,6 +520,20 @@ impl App {
 
     fn start_fetch(&mut self) {
         let Some(track) = self.track.clone() else { return };
+        if let Some(d) = self.demo.as_ref() {
+            self.generation += 1;
+            self.bypass_cache = false;
+            match &d.lyrics {
+                demo::Lyrics::Ready(r) => {
+                    let resolution = (**r).clone();
+                    self.install(resolution);
+                }
+                demo::Lyrics::Pending => self.lyrics = LyricsState::Loading,
+                demo::Lyrics::Missing => self.lyrics = LyricsState::NotFound,
+            }
+            self.dirty = true;
+            return;
+        }
         if let Some((identity, resolution)) = &self.temporary
             && self.track_identity.as_ref() == Some(identity)
         {
@@ -553,6 +572,7 @@ impl App {
     fn load_artwork(&mut self) {
         let wants = crate::front::desktop() || self.cfg.appearance.album_theming || (self.cfg.appearance.album_art && self.caps.kitty_graphics);
         let Some(url) = self.track.as_ref().and_then(|t| t.art_url.clone()) else {
+            self.art_loading = None;
             if self.artwork.is_some() {
                 self.artwork = None;
                 self.retheme();
@@ -612,6 +632,20 @@ impl App {
 
     pub fn on_player(&mut self, ev: PlayerEvent) {
         self.dirty = true;
+        let ev = match (self.demo.as_mut(), ev) {
+            (Some(d), PlayerEvent::Active(s)) => {
+                d.held = s;
+                return;
+            }
+            (Some(d), PlayerEvent::Position { position, at, .. }) => {
+                if let Some(s) = d.held.as_mut() {
+                    s.position = position;
+                    s.sampled_at = at;
+                }
+                return;
+            }
+            (_, ev) => ev,
+        };
         match ev {
             PlayerEvent::Players(p) => {
                 let keep = self.guide.as_ref().and_then(|g| {
@@ -714,6 +748,7 @@ impl App {
                 }
                 self.notify_rate_limits(&outcome.rate_limits);
             }
+            AppMsg::DemoLyrics(outcome) => self.on_demo_lyrics(outcome),
             AppMsg::RateLimited(limit) => self.notify_rate_limits(&[limit]),
             AppMsg::Artwork { url, result } => {
                 if self.art_loading.as_deref() == Some(url.as_str()) {
@@ -2132,17 +2167,62 @@ impl App {
             Some(l) => position.clamp(0.0, l),
             None => position.max(0.0),
         };
-        let _ = self.player_tx.send(PlayerCommand::SetPosition(target));
+        self.command(PlayerCommand::SetPosition(target));
         self.clock.jump(target, Instant::now());
         self.follow.manual = false;
         self.dirty = true;
     }
 
+    fn command(&mut self, cmd: PlayerCommand) {
+        if self.demo.is_none() {
+            let _ = self.player_tx.send(cmd);
+            return;
+        }
+        match cmd {
+            PlayerCommand::PlayPause => {
+                let playing = !self.clock.is_playing();
+                self.set_demo_playing(playing);
+            }
+            PlayerCommand::Previous => self.restart_demo(),
+            _ => {}
+        }
+        self.dirty = true;
+    }
+
+    pub fn demo_shown(&self) -> bool {
+        self.demo.is_some()
+    }
+
+    pub fn set_demo_playing(&mut self, playing: bool) {
+        if self.demo.is_none() || self.clock.is_playing() == playing {
+            return;
+        }
+        self.clock.set_playing(playing, 1.0, Instant::now());
+        let status = if playing { Status::Playing } else { Status::Paused };
+        if let Some(s) = self.snapshot.as_mut() {
+            s.status = status;
+            s.player.status = status;
+        }
+        self.dirty = true;
+    }
+
+    pub fn restart_demo(&mut self) {
+        if self.demo.is_none() {
+            return;
+        }
+        self.clock.jump(0.0, Instant::now());
+        self.follow = Follow::default();
+        self.dirty = true;
+    }
+
     pub fn can_control(&self) -> bool {
-        self.cfg.controls.enabled && self.snapshot.as_ref().is_some_and(|s| s.caps.can_control)
+        self.demo.is_some() || (self.cfg.controls.enabled && self.snapshot.as_ref().is_some_and(|s| s.caps.can_control))
     }
 
     fn controls_allowed(&mut self) -> bool {
+        if self.demo.is_some() {
+            return true;
+        }
         if !self.cfg.controls.enabled {
             self.notify(format!("Playback controls are off: {} → Controls", crate::front::settings_entry()));
             return false;
@@ -2263,7 +2343,7 @@ impl App {
             }
             Action::PlayPause => {
                 if self.controls_allowed() {
-                    let _ = self.player_tx.send(PlayerCommand::PlayPause);
+                    self.command(PlayerCommand::PlayPause);
                 }
             }
             Action::Seek(dir) => {
@@ -2271,19 +2351,19 @@ impl App {
                     let step = self.cfg.controls.seek_step_secs as f64 * dir as f64;
                     let now = Instant::now();
                     let target = self.clock.raw(now) + step;
-                    let _ = self.player_tx.send(PlayerCommand::SeekBy(step));
+                    self.command(PlayerCommand::SeekBy(step));
                     let len = self.track.as_ref().and_then(|t| t.length).unwrap_or(f64::MAX);
                     self.clock.jump(target.clamp(0.0, len), now);
                 }
             }
             Action::Next => {
                 if self.controls_allowed() {
-                    let _ = self.player_tx.send(PlayerCommand::Next);
+                    self.command(PlayerCommand::Next);
                 }
             }
             Action::Previous => {
                 if self.controls_allowed() {
-                    let _ = self.player_tx.send(PlayerCommand::Previous);
+                    self.command(PlayerCommand::Previous);
                 }
             }
             Action::Shuffle => {
@@ -2292,7 +2372,7 @@ impl App {
                     && let Some(on) = snap.shuffle
                 {
                     snap.shuffle = Some(!on);
-                    let _ = self.player_tx.send(PlayerCommand::SetShuffle(!on));
+                    self.command(PlayerCommand::SetShuffle(!on));
                     self.dirty = true;
                 }
             }
@@ -2302,7 +2382,7 @@ impl App {
                     && let Some(mode) = snap.repeat
                 {
                     snap.repeat = Some(mode.next());
-                    let _ = self.player_tx.send(PlayerCommand::SetRepeat(mode.next()));
+                    self.command(PlayerCommand::SetRepeat(mode.next()));
                     self.dirty = true;
                 }
             }
@@ -2349,7 +2429,58 @@ impl App {
         }
         let first = guide.first();
         self.guide = Some(guide);
+        if crate::front::desktop() {
+            self.start_demo();
+        }
         self.guide_go(first);
+    }
+
+    pub fn start_demo(&mut self) {
+        if self.demo.is_some() {
+            return;
+        }
+        let held = self.snapshot.take();
+        self.demo = Some(Demo::new(held));
+        let now = Instant::now();
+        self.clock.duration = Some(demo::length());
+        self.clock.reset(0.0, now, false, 1.0);
+        self.on_track_change(Some(demo::track()));
+        self.snapshot = Some(demo::snapshot(false, 0.0));
+        self.fetch_due = None;
+        self.start_fetch();
+        let registry = self.registry.clone();
+        let cache = Cache::new(crate::config::cache_dir(), 1, false);
+        let q = demo::track().query();
+        let tx = self.msg_tx.clone();
+        tokio::spawn(async move {
+            let outcome = resolve::resolve(&registry, &cache, &q, None, true).await;
+            let _ = tx.send(AppMsg::DemoLyrics(outcome));
+        });
+    }
+
+    fn on_demo_lyrics(&mut self, outcome: Outcome) {
+        let Some(d) = self.demo.as_mut() else { return };
+        d.lyrics = match outcome.result {
+            Some(r) => demo::Lyrics::Ready(Box::new(r)),
+            None => demo::Lyrics::Missing,
+        };
+        self.fetch_due = None;
+        self.start_fetch();
+    }
+
+    pub fn end_demo(&mut self) {
+        let Some(d) = self.demo.take() else { return };
+        self.snapshot = None;
+        self.clock.reset(0.0, Instant::now(), false, 1.0);
+        self.clock.duration = None;
+        self.on_track_change(None);
+        self.on_player(PlayerEvent::Active(d.held));
+    }
+
+    fn demo_tick(&mut self, now: Instant) {
+        if self.demo.is_some() && self.clock.is_playing() && self.clock.raw(now) >= demo::length() - 0.25 {
+            self.restart_demo();
+        }
     }
 
     fn import_lyrminal(&mut self, found: &crate::migrate::Found, wanted: crate::migrate::Parts) {
@@ -2388,6 +2519,7 @@ impl App {
 
     fn finish_onboarding(&mut self, skipped: bool) {
         self.guide = None;
+        self.end_demo();
         self.state.onboarding = OnboardingStatus::Done;
         self.state.save();
         self.notify(if skipped {
@@ -2404,6 +2536,7 @@ impl App {
         g.go(step);
         g.selected = g.default_row(&g.rows(self));
         self.guide = Some(g);
+        self.set_demo_playing(step == Step::Customize);
         self.dirty = true;
     }
 
@@ -3162,5 +3295,62 @@ mod tests {
         press(&mut app, KeyCode::Esc);
         assert!(app.guide.as_ref().unwrap().editing.is_none());
         assert_eq!(step(&app), Step::Providers);
+    }
+
+    fn demo_resolution() -> Resolution {
+        let (lyrics, _) = library::parse("[00:10.00]first line\n[00:15.00]second line\n", &Source::Clipboard, None, Some(206.0)).unwrap();
+        Resolution {
+            candidate: Candidate {
+                provider: crate::providers::lrclib::ID.into(),
+                id: "1".into(),
+                title: "That's What I Like".into(),
+                artists: vec!["Bruno Mars".into()],
+                album: None,
+                duration: Some(206.0),
+                tier: None,
+                kind_hint: None,
+                note: None,
+            },
+            lyrics,
+            manual: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_demo_song_drives_only_its_own_clock_and_hands_the_player_back() {
+        let (player_tx, mut player_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (msg_tx, _msg_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(Config::default(), Config::stamp(), TermCaps::default(), player_tx, msg_tx);
+        app.on_player(snapshot());
+        assert_eq!(app.track.as_ref().map(|t| t.title.as_str()), Some("Tour Song"));
+
+        app.start_demo();
+        assert_eq!(app.track.as_ref().map(|t| t.title.as_str()), Some("That's What I Like"));
+        assert_eq!(app.track.as_ref().and_then(|t| t.art_url.as_deref()), Some(demo::ART_URL));
+        assert!(matches!(app.lyrics, LyricsState::Loading));
+        assert!(!app.clock.is_playing());
+
+        app.on_msg(AppMsg::DemoLyrics(Outcome { result: Some(demo_resolution()), rate_limits: Vec::new() }));
+        assert!(matches!(app.lyrics, LyricsState::Ready { .. }));
+        assert!(app.position(Instant::now()) < 0.05);
+
+        app.on_player(PlayerEvent::Position { position: 12.0, at: Instant::now(), seeked: false });
+        assert_eq!(app.track.as_ref().map(|t| t.title.as_str()), Some("That's What I Like"));
+
+        app.on_action(Action::PlayPause);
+        assert!(app.clock.is_playing());
+        app.on_action(Action::Seek(1));
+        app.on_action(Action::Next);
+        app.seek_fraction(0.5);
+        assert!(player_rx.try_recv().is_err());
+        app.on_action(Action::Previous);
+        assert!(app.position(Instant::now()) < 0.05);
+
+        app.end_demo();
+        assert!(app.demo.is_none());
+        assert_eq!(app.track.as_ref().map(|t| t.title.as_str()), Some("Tour Song"));
+        assert!(app.position(Instant::now()) >= 12.0);
+        assert_eq!(app.snapshot.as_ref().map(|s| s.player.identity.as_str()), Some("Test Player"));
+        assert!(app.art_loading.is_none());
     }
 }

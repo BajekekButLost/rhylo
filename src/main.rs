@@ -3,6 +3,7 @@ mod app;
 mod cli;
 mod config;
 mod covers;
+mod demo;
 mod desktop;
 mod front;
 mod ipc;
