@@ -728,7 +728,7 @@ pub fn intro(step: Step, app: &App, side: bool) -> String {
     let pixel = app.pixel_supported();
     match step {
         Step::Customize if crate::front::desktop() => format!("Start from a preset, then try the main looks while the song plays; the lyrics {place} change as you go."),
-        Step::Done if crate::front::desktop() => "You're ready. A few things worth knowing:".into(),
+        Step::Done if crate::front::desktop() => "Here's what you picked. Press Start listening to see your own music.".into(),
         Step::Welcome => "Lyrics that move with your music. Let's take a quick look around.".into(),
         Step::Style => format!("This is how the words move. Pick one and watch the lyrics {place}."),
         Step::Scenery => "The colours behind everything come from the album cover. Pick how they move.".into(),

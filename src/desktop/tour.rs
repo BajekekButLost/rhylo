@@ -304,7 +304,7 @@ fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) {
 }
 
 fn legacy(step: Step) -> bool {
-    !matches!(step, Step::Welcome | Step::Style | Step::Covers | Step::Scenery | Step::Lyrics | Step::Music)
+    !matches!(step, Step::Welcome | Step::Style | Step::Covers | Step::Scenery | Step::Lyrics | Step::Music | Step::Done)
 }
 
 fn progress(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
@@ -833,6 +833,62 @@ fn music_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32
     used + footnote(pen, "You can change all of this later in Settings.", below(col, used), ink)
 }
 
+fn summary(app: &App) -> Vec<(&'static str, String)> {
+    let cfg = &app.cfg;
+    let pick = |label: &str| find_any(app, label).map(|it| crate::ui::settings::value_text(cfg, &it.kind)).unwrap_or_default();
+    let cover = ["Still", "Animated", "Expanded"][app.cover_choice()].to_string();
+    let font = if cfg.desktop.font_family.trim().is_empty() { "Default font".to_string() } else { cfg.desktop.font_family.clone() };
+    let player = match cfg.player.mode {
+        PlayerMode::Auto => "Whatever is playing".to_string(),
+        PlayerMode::Fixed => format!("Only {}", cfg.player.target),
+    };
+    let ids = ordered_ids(cfg);
+    let on: Vec<&String> = ids.iter().filter(|id| cfg.providers.is_enabled(id)).collect();
+    let providers = match on.first() {
+        Some(first) => format!("{} on, {} first", on.len(), provider_name(first)),
+        None => "All off".to_string(),
+    };
+    let own = cfg.providers.local_library.default_dir.trim();
+    let mut rows = vec![
+        ("Style", pick("Style")),
+        ("Cover", cover),
+        ("Background", pick("Background")),
+        ("Lyrics", format!("{} · {font} · {}", pick("Lyrics size"), pick("Alignment"))),
+        ("Player", player),
+        ("Providers", providers),
+    ];
+    if !own.is_empty() {
+        rows.push(("Your syncs", own.to_string()));
+    }
+    rows
+}
+
+fn find_any(app: &App, label: &str) -> Option<Item> {
+    crate::ui::settings::sections(&app.cfg, true).into_iter().flat_map(|s| s.items).find(|i| i.label == label)
+}
+
+fn done_step(pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let a = col.alpha;
+    let row_h = 40.0 * s;
+    let rows = summary(app);
+    let total = rows.len() as f32 * row_h + 8.0 * s;
+    pen.panel(Rect::new(col.x, col.y, col.w, total), &ink.pane(16.0 * s, s, 0.0).faded(a));
+    let pad = 16.0 * s;
+    let mut y = col.y + 4.0 * s;
+    for (n, (label, value)) in rows.iter().enumerate() {
+        if n > 0 {
+            pen.fill(Rect::new(col.x + pad, y, col.w - pad * 2.0, s.max(1.0)), ink.t(0.07 * a), 0.0);
+        }
+        let cy = y + row_h / 2.0;
+        pen.label_mid(label, col.x + pad, cy, 14.0, 600, ink.t(0.62 * a));
+        let shown = pen.fit(value, 14.0, 600, col.w * 0.62);
+        pen.label_mid_right(&shown, col.x + col.w - pad, cy, 14.0, 600, ink.t(0.95 * a));
+        y += row_h;
+    }
+    total + footnote(pen, "Everything here and much more lives in Settings.", below(col, total), ink)
+}
+
 pub fn card_width(step: Step) -> f32 {
     match step {
         Step::Music => 980.0,
@@ -847,6 +903,7 @@ fn step_body(ui: &mut Ui, pen: &mut Pen, app: &App, step: Step, col: Col, ink: &
         Step::Scenery => scenery_step(ui, pen, app, col, ink),
         Step::Lyrics => lyrics_step(ui, pen, app, col, ink),
         Step::Music => music_step(ui, pen, app, col, ink),
+        Step::Done => done_step(pen, app, col, ink),
         _ => 0.0,
     }
 }
@@ -882,12 +939,16 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
     if glass <= 0.001 {
         return;
     }
-    let skip_label = "Skip tour";
-    let sw = pen.measure(skip_label, 13.0, 600) + 28.0 * s;
-    let sb = Rect::new(content.right() - sw, logo_here.y + (logo_here.h - 32.0 * s) / 2.0, sw, 32.0 * s);
-    button(ui, pen, sb, skip_label, false, 91, ink, alpha * glass);
-    if alpha * glass > 0.5 {
-        ui.hits.push((sb, Hit::GuideSkip));
+    let last = app.guide.as_ref().is_some_and(|g| g.next().is_none());
+    let skip_k = ui.motion.toward(motion::key("tour-skip", 0), !last, motion::OPEN, motion::CLOSE, motion::EASE_OUT) * alpha * glass;
+    if skip_k > 0.001 {
+        let skip_label = "Skip tour";
+        let sw = pen.measure(skip_label, 13.0, 600) + 28.0 * s;
+        let sb = Rect::new(content.right() - sw, logo_here.y + (logo_here.h - 32.0 * s) / 2.0, sw, 32.0 * s);
+        button(ui, pen, sb, skip_label, false, 91, ink, skip_k);
+        if skip_k > 0.5 {
+            ui.hits.push((sb, Hit::GuideSkip));
+        }
     }
     let (sk, dir) = ui.motion.enter(motion::key("tour-step", 0), step as i64, motion::OPEN * 1.6);
     let a = alpha * glass * sk * (1.0 - lift).powi(3);
