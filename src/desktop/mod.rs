@@ -23,6 +23,7 @@ mod scroll;
 mod settings_view;
 mod syncs_view;
 pub(crate) mod text;
+mod legacy_tour;
 mod tour;
 mod ui;
 mod update_view;
@@ -367,9 +368,10 @@ impl Shell {
     fn sync_logo(&mut self) {
         let Some(core) = self.core.as_ref() else { return };
         let app = &core.app;
-        let themed = app.cfg.appearance.album_theming && app.track.is_some() && app.artwork.is_some();
+        let welcome = app.guide.as_ref().is_some_and(|g| g.step == crate::ui::onboarding::Step::Welcome);
+        let themed = app.cfg.appearance.album_theming && app.track.is_some() && app.artwork.is_some() && !welcome;
         self.logo_themed = themed;
-        self.ui.logo = self.ui.logo.pick(self.art_lightness.filter(|_| themed));
+        self.ui.logo = if welcome { logo::Variant::Dark } else { self.ui.logo.pick(self.art_lightness.filter(|_| themed)) };
         self.logo_fade.aim(self.art_tint.filter(|_| themed).unwrap_or(logo::Tint::BRAND));
         if self.icon != Some(self.ui.logo)
             && let Some(window) = self.window.as_ref()
@@ -382,6 +384,9 @@ impl Shell {
     fn loaded(&self) -> bool {
         let Some(core) = self.core.as_ref() else { return true };
         let app = &core.app;
+        if app.guide.as_ref().is_some_and(|g| g.step == crate::ui::onboarding::Step::Welcome) {
+            return true;
+        }
         let lyrics = !matches!(app.lyrics, crate::app::LyricsState::Loading | crate::app::LyricsState::Waiting);
         let art = app.art_loading.is_none() && app.artwork.as_ref().map(|a| &a.url) == self.art_url.as_ref();
         let video = !self.animated.expecting() || self.animated.active().is_some();
@@ -389,12 +394,24 @@ impl Shell {
     }
 
     fn sync_intro(&mut self, now: Instant) {
+        if self.core.as_ref().is_some_and(|c| c.app.handoff) {
+            self.app().handoff = false;
+            self.intro = Some(intro::Intro::handoff());
+            if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
+                r.start_intro(gpu);
+            }
+        }
         let loaded = self.loaded();
         let scale = self.scale();
+        let welcome = self.core.as_ref().and_then(|c| c.app.guide.as_ref()).is_some_and(|g| g.step == crate::ui::onboarding::Step::Welcome);
+        self.ui.intro_hiding = self.intro.as_ref().is_some_and(|i| i.hides_content(now));
         let Some(intro) = self.intro.as_mut() else {
             self.frame.intro = None;
             return;
         };
+        if welcome {
+            intro.saw_player();
+        }
         if let Some(frame) = intro.tick(now, loaded)
             && let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut())
         {
@@ -410,6 +427,9 @@ impl Shell {
 
     fn redraw(&mut self) {
         let now = Instant::now();
+        if let Some(skipped) = self.ui.tour.done.take() {
+            self.app().finish_onboarding(skipped);
+        }
         self.sync_artwork();
         self.sync_video(now);
         self.ui.cover_expected = self.animated.expecting();
@@ -464,6 +484,8 @@ impl Shell {
         }
         let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
         self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
+        let light = self.ui.scenery_light.clamp(0.0, 1.0);
+        self.frame.scenery.look[1] = 1.0 - (1.0 - self.frame.scenery.look[1]) * light;
         if let Some(intro) = self.intro.as_ref() {
             let k = intro.revealed(now);
             self.frame.overlay.fade((0, 0), k * k * (3.0 - 2.0 * k));
@@ -888,6 +910,8 @@ impl Shell {
             Some(Hit::GuideKey(i, code)) => self.app().guide_key(i, code),
             Some(Hit::GuidePreset(i, preset)) => self.app().guide_preset(i, preset),
             Some(Hit::GuideSave) => self.app().guide_press(crossterm::event::KeyCode::Enter),
+            Some(Hit::GuideNext) => self.app().guide_continue(),
+            Some(Hit::GuideSkip) => self.app().leave_onboarding(true),
             Some(Hit::GuideArea) if self.app().guide.as_ref().is_some_and(|g| g.editing.is_some()) => self.app().guide_press(crossterm::event::KeyCode::Enter),
             Some(Hit::Seek) => {
                 if let Some(bar) = self.ui.bar {
@@ -1173,7 +1197,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                 }
             },
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => {
-                if !self.close_menu() && !self.close_popover() {
+                if self.app().guide.is_some() && matches!(self.app().overlay, Overlay::None) {
+                    self.app().guide_back();
+                } else if !self.close_menu() && !self.close_popover() {
                     self.app().press(crossterm::event::KeyCode::Esc);
                 }
             }

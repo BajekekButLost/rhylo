@@ -221,6 +221,7 @@ pub struct App {
     update_dialog_due: bool,
     pub restart_into: Option<std::path::PathBuf>,
     pub fullscreen_toggle: bool,
+    pub handoff: bool,
     config_stamp: Option<(std::time::SystemTime, u64)>,
     next_config_check: Instant,
     base: Config,
@@ -308,6 +309,7 @@ impl App {
             update_dialog_due: false,
             restart_into: None,
             fullscreen_toggle: false,
+            handoff: false,
             config_stamp,
             next_config_check: now + CONFIG_CHECK_EVERY,
             base,
@@ -1174,6 +1176,14 @@ impl App {
                 }
                 return;
             }
+        }
+        if crate::front::desktop() && self.guide.as_ref().is_some_and(|g| g.editing.is_none()) {
+            match key.code {
+                KeyCode::Enter => self.guide_continue(),
+                KeyCode::Char(' ') => self.on_action(Action::PlayPause),
+                _ => {}
+            }
+            return;
         }
         if self.on_guide_key(key) {
             return;
@@ -2517,9 +2527,49 @@ impl App {
         self.guide.as_ref().and_then(Onboarding::prev)
     }
 
-    fn finish_onboarding(&mut self, skipped: bool) {
+    pub fn guide_continue(&mut self) {
+        let Some((rows, _, _, _)) = self.guide_state() else { return };
+        if self.guide.as_ref().is_some_and(|g| g.leaving.is_some()) {
+            return;
+        }
+        let row = rows.iter().position(|r| matches!(r, GuideRow::Next)).or_else(|| rows.iter().position(|r| matches!(r, GuideRow::ImportNow)));
+        if let Some(i) = row {
+            self.guide_select(i);
+            self.guide_activate(&rows[i]);
+        }
+        self.dirty = true;
+    }
+
+    pub fn guide_back(&mut self) {
+        if self.guide.as_ref().is_some_and(|g| g.leaving.is_some()) {
+            return;
+        }
+        if let Some(prev) = self.guide_prev() {
+            self.guide_go(prev);
+        }
+    }
+
+    pub fn leave_onboarding(&mut self, skipped: bool) {
+        if !crate::front::desktop() {
+            self.finish_onboarding(skipped);
+            return;
+        }
+        let Some(g) = self.guide.as_mut() else { return };
+        if g.leaving.is_some() {
+            return;
+        }
+        g.leaving = Some(skipped);
+        g.editing = None;
+        self.set_demo_playing(false);
+        self.dirty = true;
+    }
+
+    pub fn finish_onboarding(&mut self, skipped: bool) {
         self.guide = None;
-        self.end_demo();
+        if self.demo.is_some() {
+            self.end_demo();
+            self.handoff = true;
+        }
         self.state.onboarding = OnboardingStatus::Done;
         self.state.save();
         self.notify(if skipped {
@@ -2610,6 +2660,9 @@ impl App {
     }
 
     fn on_guide_key(&mut self, key: KeyEvent) -> bool {
+        if self.guide.as_ref().is_some_and(|g| g.leaving.is_some()) {
+            return true;
+        }
         let Some((rows, sel, _, editing)) = self.guide_state() else { return false };
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         if editing {
@@ -2761,14 +2814,14 @@ impl App {
             }
             GuideRow::Next => match self.guide_next() {
                 Some(next) => self.guide_go(next),
-                None => self.finish_onboarding(false),
+                None => self.leave_onboarding(false),
             },
             GuideRow::Back => {
                 if let Some(prev) = self.guide_prev() {
                     self.guide_go(prev);
                 }
             }
-            GuideRow::Skip => self.finish_onboarding(true),
+            GuideRow::Skip => self.leave_onboarding(true),
         }
     }
 

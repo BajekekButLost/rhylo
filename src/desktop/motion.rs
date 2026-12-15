@@ -235,6 +235,109 @@ impl Motion {
         }
         s.position as f32
     }
+
+    pub fn sequence<const N: usize>(&mut self, seq: &mut Sequence<N>) {
+        if seq.t >= seq.total() {
+            return;
+        }
+        seq.t = (seq.t + self.dt * self.speed).min(seq.total());
+        seq.settle();
+        self.busy |= seq.t < seq.total();
+    }
+}
+
+pub const SEQUENCE_EXIT: f32 = 0.26;
+pub const SEQUENCE_MOVE: f32 = MORPH_IN;
+pub const SEQUENCE_ENTER: f32 = 0.42;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Track {
+    Presence,
+    Position,
+}
+
+pub struct Sequence<const N: usize> {
+    from: [f32; N],
+    goal: [f32; N],
+    value: [f32; N],
+    kind: [Track; N],
+    plan: [f32; 3],
+    t: f32,
+}
+
+impl<const N: usize> Sequence<N> {
+    pub fn new(start: [f32; N], kind: [Track; N]) -> Self {
+        Self {
+            from: start,
+            goal: start,
+            value: start,
+            kind,
+            plan: [0.0; 3],
+            t: 0.0,
+        }
+    }
+
+    fn phase(&self, i: usize) -> usize {
+        match self.kind[i] {
+            Track::Position => 1,
+            Track::Presence if self.goal[i] < self.from[i] => 0,
+            Track::Presence => 2,
+        }
+    }
+
+    fn total(&self) -> f32 {
+        self.plan.iter().sum()
+    }
+
+    pub fn aim(&mut self, goal: [f32; N]) {
+        if self.goal.iter().zip(goal.iter()).all(|(a, b)| (a - b).abs() < 1e-4) {
+            return;
+        }
+        self.from = self.value;
+        self.goal = goal;
+        self.t = 0.0;
+        let mut plan = [0.0; 3];
+        for i in 0..N {
+            let span = (self.goal[i] - self.from[i]).abs();
+            if span > 1e-4 {
+                let p = self.phase(i);
+                plan[p] = [SEQUENCE_EXIT, SEQUENCE_MOVE, SEQUENCE_ENTER][p];
+            }
+        }
+        self.plan = plan;
+        self.settle();
+    }
+
+    pub fn snap(&mut self, goal: [f32; N]) {
+        self.from = goal;
+        self.goal = goal;
+        self.value = goal;
+        self.plan = [0.0; 3];
+        self.t = 0.0;
+    }
+
+    fn settle(&mut self) {
+        let starts = [0.0, self.plan[0], self.plan[0] + self.plan[1]];
+        for i in 0..N {
+            let p = self.phase(i);
+            let dur = self.plan[p];
+            let local = if dur <= 0.0 { 1.0 } else { ((self.t - starts[p]) / dur).clamp(0.0, 1.0) };
+            let curve = if p == 1 { MORPH } else { EASE_OUT };
+            self.value[i] = self.from[i] + (self.goal[i] - self.from[i]) * curve.ease(local);
+        }
+    }
+
+    pub fn get(&self, i: usize) -> f32 {
+        self.value[i]
+    }
+
+    pub fn goal(&self, i: usize) -> f32 {
+        self.goal[i]
+    }
+
+    pub fn moving(&self) -> bool {
+        self.t < self.total()
+    }
 }
 
 #[cfg(test)]
@@ -337,5 +440,32 @@ mod tests {
         assert!(!m.busy);
         m.begin(1.0 / 60.0, 1.0);
         assert_eq!(m.glide(k, 80.0, true), 80.0);
+    }
+
+    #[test]
+    fn sequences_leave_then_move_then_arrive() {
+        let mut m = Motion::default();
+        let mut seq = Sequence::new([1.0, 0.0, 0.0], [Track::Presence, Track::Presence, Track::Position]);
+        seq.aim([0.0, 1.0, 1.0]);
+        let mut order = Vec::new();
+        for _ in 0..200 {
+            m.begin(1.0 / 60.0, 1.0);
+            m.sequence(&mut seq);
+            let (out, arrive, moved) = (seq.get(0), seq.get(1), seq.get(2));
+            if moved > 0.0 {
+                assert_eq!(out, 0.0);
+            }
+            if arrive > 0.0 {
+                assert_eq!(moved, 1.0);
+            }
+            order.push((out, arrive, moved));
+        }
+        assert_eq!(order.last().copied(), Some((0.0, 1.0, 1.0)));
+        assert!(!seq.moving());
+        let mut slow = Sequence::new([0.0], [Track::Presence]);
+        slow.aim([1.0]);
+        m.begin(SEQUENCE_ENTER as f64 / 2.0, 0.5);
+        m.sequence(&mut slow);
+        assert!(slow.get(0) < 0.95);
     }
 }

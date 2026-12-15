@@ -22,6 +22,7 @@ const WIDE_FROM: u16 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    Welcome,
     Lyrminal,
     Terminal,
     Player,
@@ -32,6 +33,7 @@ pub enum Step {
     Done,
 }
 
+const DESKTOP_STEPS: [Step; 6] = [Step::Welcome, Step::Customize, Step::Player, Step::Providers, Step::Library, Step::Done];
 const PIXEL_STEPS: [Step; 6] = [Step::Player, Step::Providers, Step::Library, Step::Song, Step::Customize, Step::Done];
 const CELL_STEPS: [Step; 7] = [
     Step::Terminal,
@@ -46,6 +48,7 @@ const CELL_STEPS: [Step; 7] = [
 impl Step {
     pub fn title(self) -> &'static str {
         match self {
+            Step::Welcome => "Welcome",
             Step::Lyrminal => "Coming from Lyrminal",
             Step::Terminal => "Your terminal",
             Step::Player => "Your music player",
@@ -133,14 +136,26 @@ pub struct Onboarding {
     pub pixel: bool,
     pub available: Parts,
     pub import: Parts,
+    pub leaving: Option<bool>,
+    pub collapsed: bool,
+    pub seen: usize,
     steps: Vec<Step>,
 }
 
 impl Onboarding {
     pub fn new(pixel: bool, legacy: Option<Parts>) -> Self {
-        let mut steps: Vec<Step> = if pixel { PIXEL_STEPS.to_vec() } else { CELL_STEPS.to_vec() };
+        Self::with_front(pixel, crate::front::desktop(), legacy)
+    }
+
+    pub fn with_front(pixel: bool, desktop: bool, legacy: Option<Parts>) -> Self {
+        let mut steps: Vec<Step> = match (desktop, pixel) {
+            (true, _) => DESKTOP_STEPS.to_vec(),
+            (false, true) => PIXEL_STEPS.to_vec(),
+            (false, false) => CELL_STEPS.to_vec(),
+        };
         if legacy.is_some() {
-            steps.insert(0, Step::Lyrminal);
+            let at = if desktop { 1 } else { 0 };
+            steps.insert(at, Step::Lyrminal);
         }
         let available = legacy.unwrap_or_default();
         Self {
@@ -153,6 +168,9 @@ impl Onboarding {
             auto_advance: false,
             stores_syncs: None,
             pixel,
+            leaving: None,
+            collapsed: false,
+            seen: 0,
             steps,
         }
     }
@@ -184,6 +202,7 @@ impl Onboarding {
     pub fn go(&mut self, step: Step) {
         self.auto_advance = step == Step::Song && self.index_of(step) > self.index();
         self.step = step;
+        self.seen = self.seen.max(self.index_of(step));
         self.selected = 0;
         self.editing = None;
         self.found_at = None;
@@ -204,6 +223,7 @@ impl Onboarding {
         let setting = |section: &str, label: &str| settings::find_item(cfg, self.pixel, section, label).map(Row::Setting);
         let mut rows = Vec::new();
         match self.step {
+            Step::Welcome => rows.extend([Row::Next, Row::Skip]),
             Step::Lyrminal => {
                 rows.extend(Part::ALL.into_iter().filter(|p| p.get(&self.available)).map(Row::Import));
                 rows.extend([Row::ImportNow, Row::Fresh, Row::Skip]);
@@ -378,6 +398,7 @@ pub fn row_label(row: &Row, step: Step, app: &App) -> String {
             _ => "Continue".into(),
         },
         Row::Back => "Back".into(),
+        Row::Skip if crate::front::desktop() => "Skip onboarding".into(),
         Row::Skip => "Skip the tour".into(),
     }
 }
@@ -461,6 +482,7 @@ pub fn row_desc(row: &Row, step: Step, app: &App) -> String {
         }
         Row::Fresh => "Ignore Lyrminal and set Rhylo up from the start. Settings → About → Welcome tour brings this choice back.".into(),
         Row::Next => match step {
+            Step::Welcome => "Start the tour.".into(),
             Step::Lyrminal => "Go on with the tour.".into(),
             Step::Terminal => "Go on and pick your music player.".into(),
             Step::Player if app.snapshot.is_none() && crate::front::desktop() => {
@@ -519,6 +541,7 @@ pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, St
     let mut out = Vec::new();
     let spin = spinner(app);
     match step {
+        Step::Welcome => {}
         Step::Lyrminal => {
             if let Some(g) = app.guide.as_ref() {
                 let found: Vec<&str> = Part::ALL.into_iter().filter(|p| p.get(&g.available)).map(part_label).collect();
@@ -648,6 +671,7 @@ pub fn intro(step: Step, app: &App, side: bool) -> String {
     match step {
         Step::Customize if crate::front::desktop() => format!("Start from a preset, then try the main looks while the song plays; the lyrics {place} change as you go."),
         Step::Done if crate::front::desktop() => "You're ready. A few things worth knowing:".into(),
+        Step::Welcome => "Lyrics that move with your music. Let's take a quick look around.".into(),
         Step::Lyrminal => "Rhylo is the new name of Lyrminal, and your Lyrminal files are still here. Bring over what you want to keep, or start from scratch. Either way, Lyrminal's own files are left as they are.".into(),
         Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Rhylo draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),
         Step::Customize if !pixel => format!("Try the looks while the song plays; the lyrics {place} change as you go. Everything is drawn with text, so your terminal's font shapes the look. ←→ changes the selected setting."),

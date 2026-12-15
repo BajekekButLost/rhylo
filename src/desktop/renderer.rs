@@ -212,6 +212,7 @@ pub struct IntroDraw {
     pub wave: f32,
     pub glow: f32,
     pub logo: Option<IntroLogo>,
+    pub dark: bool,
 }
 
 #[repr(C)]
@@ -1056,7 +1057,7 @@ fn intro_uniform(d: &IntroDraw, size: (u32, u32), dim: f32) -> IntroUniform {
         None => ([0.0; 4], [0.0; 4]),
     };
     IntroUniform {
-        screen: [size.0 as f32, size.1 as f32, dim, 0.0],
+        screen: [size.0 as f32, size.1 as f32, dim, if d.dark { 1.0 } else { 0.0 }],
         reveal: [d.center[0], d.center[1], d.radius, d.edge],
         wave: [d.wave, d.glow, 0.0, 0.0],
         logo,

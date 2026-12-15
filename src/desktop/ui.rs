@@ -12,7 +12,7 @@ use super::scroll::Scrolls;
 use super::text::Text;
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState, Overlay};
-use crate::config::{ClickSeek, HoverHighlight, ImmersiveCover, SongSide, ToastPosition, VisualStyle, WindowLayout};
+use crate::config::{ClickSeek, HoverHighlight, ImmersiveCover, SongSide, ToastPosition, VisualStyle};
 use crate::render::effects::bloom;
 use crate::player::{Repeat, Status};
 use crate::ui::draw::{Target, credit_source, fmt_time, header_source};
@@ -61,6 +61,8 @@ pub enum Hit {
     GuideKey(usize, crossterm::event::KeyCode),
     GuidePreset(usize, crate::config::Preset),
     GuideSave,
+    GuideNext,
+    GuideSkip,
     Menu(usize),
     MenuButton(usize, usize),
     MenuArea,
@@ -424,6 +426,9 @@ pub struct Ui {
     pub cover_expected: bool,
     pub check: Option<std::sync::Arc<crate::providers::spicy_sdk::ChallengeFrame>>,
     pub check_frame: Option<(Rect, (u32, u32))>,
+    pub tour: super::tour::State,
+    pub scenery_light: f32,
+    pub intro_hiding: bool,
 }
 
 impl Default for Ui {
@@ -483,6 +488,9 @@ impl Default for Ui {
             cover_expected: false,
             check: None,
             check_frame: None,
+            tour: super::tour::State::default(),
+            scenery_light: 1.0,
+            intro_hiding: false,
         }
     }
 }
@@ -646,16 +654,23 @@ impl Ui {
         self.dock = Rect::new(mix(w - dock_full, 0.0), mix(0.0, h - dock_tall), mix(dock_full, w), mix(h, dock_tall));
         self.dock_k = self.motion.toward(motion::key("settings-docked", 0), self.docked, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         let dock_k = self.motion.toward(motion::key("settings-dock", 0), self.docked && settings_open, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
-        let side = app.guide.is_none()
-            && match app.cfg.desktop.layout {
-                WindowLayout::Side => w > 620.0 * s,
-                WindowLayout::Stacked => false,
-                WindowLayout::Auto => w > 1080.0 * s,
-            };
-        let guide_w = if app.guide.is_some() { (w * 0.44).clamp(420.0 * s, 600.0 * s).min(w * 0.62) } else { 0.0 };
-        let shrunk = |k: f32| Rect::new(guide_w, 0.0, w - guide_w - dock_full * k * (1.0 - below), h - dock_tall * k * below);
+        if app.guide.is_none() {
+            self.tour = super::tour::State::default();
+        }
+        let split_now = SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * self.split_k;
+        let stage = super::tour::stage(self, app, (w, h), s, split_now);
+        self.scenery_light = stage.as_ref().map_or(1.0, |st| st.light);
+        let side = match stage.as_ref() {
+            Some(st) => !st.narrow,
+            None => super::tour::wide_layout(app, w, s),
+        };
+        let top = stage.as_ref().map(|st| st.top);
+        let shrunk = |k: f32| {
+            let base = Rect::new(0.0, 0.0, w - dock_full * k * (1.0 - below), h - dock_tall * k * below);
+            top.map_or(base, |t| Rect::new(base.x, base.y, base.w, base.h.min(t.h)))
+        };
         let content = shrunk(dock_k);
-        let status_shown = app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open);
+        let status_shown = app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open) && app.guide.is_none() && !self.intro_hiding;
         self.status_in = 1.0 - self.motion.latch(motion::key("status-hidden", 0), !status_shown, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         if !status_shown || overlay_open || app.guide.is_some() {
             self.popover.open = false;
@@ -678,7 +693,8 @@ impl Ui {
         self.reveal.step(ctx.dt * motion::pace(app.cfg.desktop.animation_speed) as f64);
         animating |= !self.reveal.is_settled();
 
-        let header = app.cfg.appearance.show_header && app.track.is_some();
+        let header = app.cfg.appearance.show_header && app.track.is_some() && stage.as_ref().is_none_or(|st| !st.narrow || st.song_header());
+        let (tour_lyrics, tour_song) = stage.as_ref().map_or((1.0, 1.0), |st| (st.lyrics, st.song));
         let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         let mode = app.cfg.desktop.immersive_cover;
         let animated_shown = self.art.current.is_some_and(|slot| self.art.visible(slot));
@@ -716,6 +732,9 @@ impl Ui {
         };
         let left = side_lyrics.x.min(stack_lyrics.x).min(docked_lyrics.x);
         let lyrics_render = if moving { reflow_rect(lyrics_area, goal, left) } else { lyrics_area };
+        let lyrics_shift = (1.0 - tour_lyrics) * (w - lyrics_area.x + 24.0 * s);
+        let lyrics_area = Rect::new(lyrics_area.x + lyrics_shift, lyrics_area.y, lyrics_area.w, lyrics_area.h);
+        let lyrics_render = Rect::new(lyrics_render.x + lyrics_shift, lyrics_render.y, lyrics_render.w, lyrics_render.h);
         let lyrics_clip = union(lyrics_area, lyrics_render);
         let reflow = moving || self.dock_moving;
         self.dock_moving = moving;
@@ -739,6 +758,7 @@ impl Ui {
             self.song_right = side_k > 0.5 && side_info.is_some() && app.cfg.desktop.song_side == SongSide::Right;
             let (k, _) = self.motion.enter(motion::key("layout", 0), mode.min(1), motion::OPEN * 1.4);
             self.layout_in = k;
+            let song_hits = self.hits.len();
             let p = 1.0 - side_k * (1.0 - dock_k);
             match (side_info, stack_info, docked_info) {
                 (Some((from, _)), Some((stack, _)), Some((docked, _))) => {
@@ -752,10 +772,15 @@ impl Ui {
                 }
                 _ => self.draw_footer_bar(&mut pen, app, body, &ink, ctx),
             }
-            pen.layer.fade(mark, k);
+            pen.layer.fade(mark, k * tour_song);
             let away = (1.0 - k) * 12.0 * s;
             let from_side = if app.cfg.desktop.song_side == SongSide::Right { away } else { -away };
-            pen.layer.slide(mark, if mode == 2 { (from_side, 0.0) } else { (0.0, if mode == 1 { -away } else { away }) });
+            let (dx, dy) = if mode == 2 { (from_side, 0.0) } else { (0.0, if mode == 1 { -away } else { away }) };
+            let tour_away = (1.0 - tour_song) * w * 0.5;
+            pen.layer.slide(mark, (dx - tour_away, dy));
+            if tour_song < 0.5 {
+                self.hits.truncate(song_hits);
+            }
         }
 
         if let LyricsState::Ready { prepared, id, .. } = &app.lyrics {
@@ -809,7 +834,7 @@ impl Ui {
                         stroke: [0.0; 4],
                         shade: [0.0; 4],
                         clip,
-                        extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in), 0.0, 0.0],
+                        extra: [2.0, alpha * (0.2 + 0.8 * self.layout_in) * tour_lyrics, 0.0, 0.0],
                         mat: [0.0; 4],
                         edge,
                     });
@@ -829,14 +854,16 @@ impl Ui {
             app.frame.animating = out.animating;
             animating |= out.animating;
             self.lyric_marks = out.marks;
-            for (r, time) in out.hits {
-                self.hits.push((r, Hit::Lyric(time)));
-            }
-            for (r, url) in out.links {
-                self.hits.push((r, Hit::Link(url)));
-            }
-            for (r, name) in out.tips {
-                self.tip(r, &name);
+            if tour_lyrics > 0.5 {
+                for (r, time) in out.hits {
+                    self.hits.push((r, Hit::Lyric(time)));
+                }
+                for (r, url) in out.links {
+                    self.hits.push((r, Hit::Link(url)));
+                }
+                for (r, name) in out.tips {
+                    self.tip(r, &name);
+                }
             }
         } else {
             self.last_item = None;
@@ -848,7 +875,13 @@ impl Ui {
                 family: &ctx.family,
                 scale: s,
             };
+            let mark = pen.layer.mark();
+            let keep = self.hits.len();
             animating |= self.draw_message(&mut pen, app, lyrics_area, &ink, ctx);
+            pen.layer.fade(mark, tour_lyrics);
+            if tour_lyrics < 0.5 {
+                self.hits.truncate(keep);
+            }
         }
 
         if status_h > 0.5 {
@@ -863,6 +896,20 @@ impl Ui {
             self.draw_status(&mut pen, app, Rect::new(content.x, h - status_h, content.w, status_h), &ink, ctx);
         }
 
+        if let Some(st) = stage.as_ref() {
+            let mut pen = Pen {
+                text,
+                layer: &mut frame.scene,
+                clip: NO_CLIP,
+                edge: [0.0; 2],
+                family: &ctx.family,
+                scale: s,
+            };
+            pen.chunk();
+            animating |= super::tour::draw(self, &mut pen, app, st, &ink);
+            pen.chunk();
+        }
+
         let settings_shown = settings_open || matches!(app.closing, Some(Overlay::Settings(_)));
         let docked_view = if settings_shown { self.dock_k } else { 0.0 };
         frame.blur = 0.0;
@@ -870,9 +917,6 @@ impl Ui {
         if modal > 0.001 {
             frame.blur = app.cfg.desktop.glass_blur.clamp(0.0, 1.0).max(0.05) * modal.min(1.0);
             frame.dim = 1.0 - 0.28 * modal.min(1.0) * (1.0 - docked_view);
-        }
-        if app.guide.is_some() {
-            frame.blur = frame.blur.max(app.cfg.desktop.glass_blur.clamp(0.05, 1.0));
         }
         {
             let mut pen = Pen {
@@ -883,13 +927,6 @@ impl Ui {
                 family: &ctx.family,
                 scale: s,
             };
-            if app.guide.is_some() {
-                let r = Rect::new(0.0, 0.0, guide_w, h);
-                self.guide_rect = Some(r);
-                self.hits.push((r, Hit::GuideArea));
-                animating |= super::tour::draw(self, &mut pen, app, r, &ink);
-                pen.chunk();
-            }
             if modal > 0.001 {
                 let full = Rect::new(0.0, 0.0, w, h);
                 let k = modal.min(1.0) * (1.0 - docked_view);

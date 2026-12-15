@@ -86,6 +86,7 @@ pub struct Intro {
     video: bool,
     player_seen: bool,
     reveal_at: Option<Instant>,
+    dark: bool,
 }
 
 impl Intro {
@@ -101,6 +102,22 @@ impl Intro {
             video: false,
             player_seen: false,
             reveal_at: None,
+            dark: false,
+        }
+    }
+
+    pub fn handoff() -> Self {
+        Self {
+            created: Instant::now(),
+            decoder: None,
+            start: None,
+            shown: None,
+            queued: None,
+            decoded: 0,
+            video: false,
+            player_seen: true,
+            reveal_at: None,
+            dark: true,
         }
     }
 
@@ -202,6 +219,7 @@ impl Intro {
             wave: WAVE * scale * (1.0 - p),
             glow: GLOW * (1.0 - p),
             logo: logo.filter(|l| l.opacity > 0.002),
+            dark: self.dark,
         }
     }
 }
