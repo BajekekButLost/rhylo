@@ -15,6 +15,33 @@ use crate::ui::draw::{Target, UiHits, panel, panel_ink, row_rect, spinner, trunc
 use crate::ui::settings::{self, Item, Kind};
 
 const WIDE_FROM: u16 = 100;
+pub const TOUR: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Greeting {
+    #[default]
+    New,
+    Lyrminal,
+    Again,
+}
+
+impl Greeting {
+    pub fn title(self) -> &'static str {
+        match self {
+            Greeting::New => "Welcome to Rhylo",
+            Greeting::Lyrminal => "Coming from Lyrminal",
+            Greeting::Again => "Welcome to Rhylo\u{2026} again?",
+        }
+    }
+
+    pub fn line(self) -> &'static str {
+        match self {
+            Greeting::New => "Lyrics that move with your music. Let's take a quick look around.",
+            Greeting::Lyrminal => "Lyrminal is Rhylo now. Bring your settings and lyrics along, then take a quick look around.",
+            Greeting::Again => "Rhylo has a new tour, with a song to try every look on. Take a quick look around, or skip it.",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -57,6 +84,7 @@ impl Step {
             Step::Scenery => "The background",
             Step::Lyrics => "The words",
             Step::Music => "Your music",
+            Step::Lyrminal if crate::front::desktop() => "Bring your Lyrminal setup",
             Step::Lyrminal => "Coming from Lyrminal",
             Step::Terminal => "Your terminal",
             Step::Player => "Your music player",
@@ -145,6 +173,7 @@ pub struct Onboarding {
     pub leaving: Option<bool>,
     pub collapsed: bool,
     pub seen: usize,
+    pub greeting: Greeting,
     steps: Vec<Step>,
 }
 
@@ -175,6 +204,7 @@ impl Onboarding {
             leaving: None,
             collapsed: false,
             seen: 0,
+            greeting: if legacy.is_some() { Greeting::Lyrminal } else { Greeting::New },
             steps,
         }
     }
@@ -688,6 +718,7 @@ pub fn intro(step: Step, app: &App, side: bool) -> String {
         Step::Lyrics => format!("A few quick tweaks for the lyrics {place}."),
         Step::Music => "Now the practical part. Rhylo follows a music player and looks up lyrics for whatever it plays.".into(),
         Step::Covers => format!("This is where your cover lives, {}. Pick how it shows.", if side { "on the left" } else { "above" }),
+        Step::Lyrminal if crate::front::desktop() => "Your Lyrminal files are still here. Bring over what you want to keep, or start from scratch. Either way, Lyrminal's own files are left as they are.".into(),
         Step::Lyrminal => "Rhylo is the new name of Lyrminal, and your Lyrminal files are still here. Bring over what you want to keep, or start from scratch. Either way, Lyrminal's own files are left as they are.".into(),
         Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Rhylo draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),
         Step::Customize if !pixel => format!("Start with the looks. If a song is playing, the lyrics {place} change as you go. Everything is drawn with text, so your terminal's font shapes the look. ←→ changes the selected setting."),
@@ -1071,5 +1102,13 @@ mod tests {
         g.go(Step::Scenery);
         g.go(Step::Style);
         assert_eq!(g.seen, 3);
+    }
+
+    #[test]
+    fn lyrminal_users_get_their_own_welcome() {
+        assert_eq!(Onboarding::with_front(true, true, None).greeting, Greeting::New);
+        let legacy = Parts { config: true, ..Parts::default() };
+        assert_eq!(Onboarding::with_front(true, true, Some(legacy)).greeting, Greeting::Lyrminal);
+        assert!(Greeting::Again.title().ends_with("again?"));
     }
 }

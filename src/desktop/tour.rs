@@ -466,12 +466,16 @@ fn hero_logo(pen: &mut Pen, app: &App, r: Rect) -> Rect {
     hero_layout(pen, app, r).0
 }
 
+fn greeting(app: &App) -> onboarding::Greeting {
+    app.guide.as_ref().map_or(onboarding::Greeting::New, |g| g.greeting)
+}
+
 fn hero_layout(pen: &mut Pen, app: &App, r: Rect) -> (Rect, f32, f32, super::text::Shaped, super::text::Shaped) {
     let s = pen.scale;
     let col_w = (r.w - 80.0 * s).min(540.0 * s);
-    let line = onboarding::intro(Step::Welcome, app, true);
-    let title_shape = pen.shape("Welcome to Rhylo", 34.0, 700, Some(col_w), TextAlign::Center);
-    let line_shape = pen.shape(&line, 16.0, 500, Some(col_w), TextAlign::Center);
+    let greeting = greeting(app);
+    let title_shape = pen.shape(greeting.title(), 34.0, 700, Some(col_w), TextAlign::Center);
+    let line_shape = pen.shape(greeting.line(), 16.0, 500, Some(col_w), TextAlign::Center);
     let logo = HERO_LOGO * s;
     let block = logo + 30.0 * s + title_shape.height + 12.0 * s + line_shape.height + 40.0 * s + BUTTON_H * s;
     let top = r.y + ((r.h - block) * 0.46).max(24.0 * s);
@@ -510,15 +514,30 @@ fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, p: f32, rise:
     y += line_shape.height + 40.0 * s;
     let label = "Continue";
     let bw = primary_width(pen, label);
-    let b = Rect::new(r.x + (r.w - bw) / 2.0, y, bw, BUTTON_H * s);
+    let again = greeting(app) == onboarding::Greeting::Again;
+    let skip_label = "Skip tour";
+    let sw = pen.measure(skip_label, 14.0, 600) + 40.0 * s;
+    let gap = 12.0 * s;
+    let row_w = if again { sw + gap + bw } else { bw };
+    let start = r.x + (r.w - row_w) / 2.0;
+    let b = Rect::new(start + row_w - bw, y, bw, BUTTON_H * s);
     let k = stagger(p, 2);
     let mark = pen.layer.mark();
+    if again {
+        let sb = Rect::new(start, y, sw, BUTTON_H * s);
+        button(ui, pen, sb, skip_label, false, 90, ink, k);
+        if k > 0.5 {
+            ui.hits.push((sb, Hit::GuideSkip));
+        }
+    }
     button(ui, pen, b, label, true, 0, ink, k);
     drifted(pen, mark, k, drift);
     if k > 0.5 {
         ui.hits.push((b, Hit::GuideNext));
     }
-    skip(ui, pen, r.x + 24.0 * s, r.y + 20.0 * s, ink, stagger(p, 3));
+    if !again {
+        skip(ui, pen, r.x + 24.0 * s, r.y + 20.0 * s, ink, stagger(p, 3));
+    }
 }
 
 fn progress(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
