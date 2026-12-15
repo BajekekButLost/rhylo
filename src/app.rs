@@ -2417,25 +2417,29 @@ impl App {
 impl App {
     pub fn maybe_onboard(&mut self, fresh: bool) {
         match self.state.onboarding {
-            OnboardingStatus::Started => self.begin_onboarding(true),
-            OnboardingStatus::Unknown if fresh => self.begin_onboarding(true),
-            OnboardingStatus::Unknown if self.legacy.is_some() => self.begin_onboarding(true),
+            OnboardingStatus::Started => self.begin_onboarding(true, false),
+            OnboardingStatus::Unknown if fresh => self.begin_onboarding(true, false),
+            OnboardingStatus::Unknown if self.legacy.is_some() => self.begin_onboarding(true, false),
+            OnboardingStatus::Done if crate::front::desktop() && self.state.tour < crate::ui::onboarding::TOUR => self.begin_onboarding(true, true),
             _ => {}
         }
     }
 
     pub fn start_onboarding(&mut self) {
-        self.begin_onboarding(false);
+        self.begin_onboarding(false, false);
     }
 
-    fn begin_onboarding(&mut self, welcome: bool) {
+    fn begin_onboarding(&mut self, welcome: bool, again: bool) {
         self.set_overlay(Overlay::None);
-        if self.state.onboarding != OnboardingStatus::Started {
+        if !again && self.state.onboarding != OnboardingStatus::Started {
             self.state.onboarding = OnboardingStatus::Started;
             self.state.save();
         }
         self.toast = None;
         let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop(), self.legacy.as_ref().map(|f| f.available));
+        if again && guide.greeting == crate::ui::onboarding::Greeting::New {
+            guide.greeting = crate::ui::onboarding::Greeting::Again;
+        }
         if !welcome {
             guide = guide.without_welcome();
         }
@@ -2641,6 +2645,9 @@ impl App {
         self.end_demo();
         self.handoff = crate::front::desktop();
         self.state.onboarding = OnboardingStatus::Done;
+        if crate::front::desktop() {
+            self.state.tour = crate::ui::onboarding::TOUR;
+        }
         self.state.save();
         self.notify(if skipped {
             "Tour skipped · Settings → About → Welcome tour brings it back"
