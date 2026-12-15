@@ -918,7 +918,6 @@ impl Shell {
             Some(Hit::GuideBack) => self.app().guide_back(),
             Some(Hit::GuideJump(i)) => self.app().guide_jump(i),
             Some(Hit::GuideSet(i, value)) => self.app().guide_direct(i, value),
-            Some(Hit::GuideCover(i)) => self.app().guide_cover(i),
             Some(Hit::GuideFont(name)) => self.app().guide_font(name),
             Some(Hit::GuideFold(folded)) => self.app().guide_fold(folded),
             Some(Hit::GuideSlider(row, track)) => {

@@ -231,7 +231,12 @@ impl Onboarding {
                 rows.extend(setting("Appearance", "Style"));
                 rows.extend([Row::Next, Row::Back, Row::Skip]);
             }
-            Step::Covers => rows.extend([Row::Next, Row::Back, Row::Skip]),
+            Step::Covers => {
+                rows.extend(setting(settings::ANIMATED_COVERS_SECTION, "Animated covers"));
+                rows.extend(setting("Scenery", "Immersive album cover"));
+                rows.extend(setting("Scenery", "Expand immersive cover"));
+                rows.extend([Row::Next, Row::Back, Row::Skip]);
+            }
             Step::Scenery => {
                 for label in ["Background", "Motion", "Vibrance", "Dim"] {
                     rows.extend(setting("Scenery", label));

@@ -536,8 +536,67 @@ fn style_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32
     used + footnote(pen, "You can switch any time from Settings.", below(col, used), ink)
 }
 
+struct Described<'a> {
+    label: &'a str,
+    title: &'a str,
+    line: &'a str,
+    note: Option<&'a str>,
+    usable: bool,
+}
+
+fn described_row(ui: &mut Ui, pen: &mut Pen, app: &App, d: &Described, col: Col, ink: &Ink) -> f32 {
+    let s = pen.scale;
+    let Some((i, it)) = find_row(app, d.label) else { return 0.0 };
+    let Col { x, y, w, alpha } = col;
+    let a = if d.usable { alpha } else { alpha * 0.5 };
+    let live = alpha > 0.5 && d.usable;
+    let stacked = w < 560.0 * s;
+    let text_w = if stacked { w } else { w * 0.5 };
+    pen.label(d.title, x, y, 15.0, 700, ink.t(0.95 * a));
+    let line_h = pen.paragraph(d.line, Rect::new(x, y + 24.0 * s, text_w, 0.0), 13.0, 500, ink.t(0.62 * a), TextAlign::Left);
+    let mut text_h = 24.0 * s + line_h;
+    if let Some(note) = d.note {
+        let nw = pen.measure(note, 12.0, 600) + 18.0 * s;
+        let chip = Rect::new(x, y + text_h + 8.0 * s, nw, 22.0 * s);
+        pen.panel(chip, &ink.well(chip.h / 2.0, s).faded(alpha));
+        pen.label_mid(note, chip.x + 9.0 * s, chip.y + chip.h / 2.0, 12.0, 600, ink.t(0.85 * alpha));
+        text_h += 30.0 * s;
+    }
+    let ctl_y = if stacked { y + text_h + 12.0 * s } else { y };
+    let ctl_h = 34.0 * s;
+    let cy = if stacked { ctl_y + ctl_h / 2.0 } else { y + (text_h.max(ctl_h)) / 2.0 };
+    let keep = ui.hits.len();
+    match &it.kind {
+        Kind::Toggle { get, .. } => {
+            let on = get(&app.cfg);
+            let r = Rect::new(if stacked { x } else { x + w - 44.0 * s }, cy - 13.0 * s, 44.0 * s, 26.0 * s);
+            super::settings_view::switch(ui, pen, r, on, motion::key(d.label, 7), ink, a);
+            ui.hits.push((r, Hit::GuideSet(i, Direct::Choose(if on { 0 } else { 1 }))));
+        }
+        Kind::Choice { options, get, .. } => {
+            let shown: Vec<&str> = options
+                .iter()
+                .map(|o| match *o {
+                    "Off" => "Never",
+                    "On" => "Always",
+                    other => other,
+                })
+                .collect();
+            let widths: Vec<f32> = shown.iter().map(|o| pen.measure(o, 13.0, 600) + 26.0 * s).collect();
+            let total: f32 = widths.iter().sum::<f32>() + 8.0 * s;
+            let ctl = if stacked { Rect::new(x, ctl_y, total, ctl_h) } else { Rect::new(x + w - total, y, total, ctl_h) };
+            super::settings_view::segmented(ui, pen, ctl, cy, &shown, &widths, total, get(&app.cfg), &|j| Hit::GuideSet(i, Direct::Choose(j)), d.label, ink, a);
+        }
+        _ => {}
+    }
+    if !live {
+        ui.hits.truncate(keep);
+    }
+    if stacked { text_h + 12.0 * s + ctl_h } else { text_h.max(ctl_h) }
+}
+
 fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
-    let current = app.cover_choice();
+    let s = pen.scale;
     let note = match ui.covers {
         Availability::NoFfmpeg => Some("Needs ffmpeg"),
         Availability::Missing => Some("Not available right now"),
@@ -545,31 +604,39 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
         Availability::Ready => None,
     };
     let usable = !matches!(ui.covers, Availability::NoFfmpeg | Availability::Missing);
-    let items = [
-        Choice {
-            name: "Still",
-            line: "The plain album cover beside the song details.",
+    let rows = [
+        Described {
+            label: "Animated covers",
+            title: "Animated covers",
+            line: "Play the album's motion artwork when it has one.",
+            note,
+            usable,
+        },
+        Described {
+            label: "Immersive album cover",
+            title: "Fill the side",
+            line: "The cover fills its side of the window and the song details rest on it.",
             note: None,
-            on: current == 0 || !usable,
             usable: true,
         },
-        Choice {
-            name: "Animated",
-            line: "The cover moves and fills its side of the window.",
-            note,
-            on: current == 1 && usable,
-            usable,
-        },
-        Choice {
-            name: "Expanded",
-            line: "Like Animated, with the window split evenly between the cover and the lyrics.",
-            note,
-            on: current == 2 && usable,
-            usable,
+        Described {
+            label: "Expand immersive cover",
+            title: "Even split",
+            line: "While it fills the side, the cover gets half the window instead of 40%.",
+            note: None,
+            usable: true,
         },
     ];
-    let used = choices(ui, pen, col, &items, Hit::GuideCover, ink);
-    used + footnote(pen, "Songs without a motion cover keep the still one.", below(col, used), ink)
+    let mut y = col.y;
+    for (n, d) in rows.iter().enumerate() {
+        if n > 0 {
+            pen.fill(Rect::new(col.x, y + 10.0 * s, col.w, s.max(1.0)), ink.t(0.08 * col.alpha), 0.0);
+            y += 21.0 * s;
+        }
+        y += described_row(ui, pen, app, d, Col { y, ..col }, ink);
+    }
+    let used = y - col.y;
+    used + footnote(pen, "\u{201c}Animated only\u{201d} applies to songs that have motion artwork. The rest keep the still cover.", below(col, used), ink)
 }
 
 fn find_row(app: &App, label: &str) -> Option<(usize, Item)> {
@@ -905,7 +972,14 @@ fn music_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32
 fn summary(app: &App) -> Vec<(&'static str, String)> {
     let cfg = &app.cfg;
     let pick = |label: &str| find_any(app, label).map(|it| crate::ui::settings::value_text(cfg, &it.kind)).unwrap_or_default();
-    let cover = ["Still", "Animated", "Expanded"][app.cover_choice()].to_string();
+    let d = &cfg.desktop;
+    let mut cover = if d.animated_covers.enabled { "Animated" } else { "Still" }.to_string();
+    if d.immersive_cover != crate::config::ImmersiveCover::Off {
+        cover.push_str(" · fills the side");
+    }
+    if d.expand_immersive_cover != crate::config::ImmersiveCover::Off {
+        cover.push_str(" · even split");
+    }
     let font = if cfg.desktop.font_family.trim().is_empty() { "Default font".to_string() } else { cfg.desktop.font_family.clone() };
     let player = match cfg.player.mode {
         PlayerMode::Auto => "Whatever is playing".to_string(),

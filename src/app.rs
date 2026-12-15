@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{Config, ImmersiveCover, MatchTier, PlayerMode, Renderer, VisualStyle};
+use crate::config::{Config, MatchTier, PlayerMode, Renderer, VisualStyle};
 use crate::demo::{self, Demo};
 use crate::library::{self, Entry, Library, Source};
 use crate::lyrics::process::{self, ItemKind, PrepareOptions, Prepared};
@@ -2578,27 +2578,6 @@ impl App {
             SettingsOutcome::Locked(m) => self.notify(m),
             _ => {}
         }
-    }
-
-    pub fn cover_choice(&self) -> usize {
-        let d = &self.cfg.desktop;
-        match (d.animated_covers.enabled, d.immersive_cover, d.expand_immersive_cover) {
-            (false, _, _) | (true, ImmersiveCover::Off, _) => 0,
-            (true, _, ImmersiveCover::Off) => 1,
-            _ => 2,
-        }
-    }
-
-    pub fn guide_cover(&mut self, choice: usize) {
-        let old = self.cfg.clone();
-        let d = &mut self.cfg.desktop;
-        d.animated_covers.enabled = choice > 0;
-        if choice > 0 && d.immersive_cover == ImmersiveCover::Off {
-            d.immersive_cover = ImmersiveCover::Animated;
-        }
-        d.expand_immersive_cover = if choice == 2 { ImmersiveCover::Animated } else { ImmersiveCover::Off };
-        self.apply_config(&old);
-        self.dirty = true;
     }
 
     pub fn guide_fold(&mut self, folded: bool) {

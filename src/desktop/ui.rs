@@ -65,7 +65,6 @@ pub enum Hit {
     GuideBack,
     GuideJump(usize),
     GuideSet(usize, crate::ui::settings::Direct),
-    GuideCover(usize),
     GuideSlider(usize, Rect),
     GuideFont(String),
     GuideFold(bool),
