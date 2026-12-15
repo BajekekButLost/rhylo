@@ -93,7 +93,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - **Per-track timing offsets**, set live while the song plays and remembered for next time.
 - **Playback controls**: play/pause, seek, skip, shuffle and repeat (when the player supports them), scrub the progress bar and click a lyric to jump to it. Turn them off to keep Rhylo read-only.
 - **Mouse support in the terminal**: wheel scrolling and clicking through lyrics, dialogs and settings. The terminal stays keyboard-first; the window is made for the mouse.
-- **In-app settings** for everything, plus a short welcome tour on first launch.
+- **In-app settings** for everything, plus a guided welcome tour on first launch.
 - **Cached lyrics**, so repeat plays need no requests.
 - **In-app updates**: get told about new releases and install them without leaving Rhylo.
 - **Command line**: change settings, providers and the local library from a shell, show what's playing in a status bar, start with temporary settings and update, all with `rhylo <command>`. See [CLI.md](CLI.md).
@@ -172,16 +172,19 @@ From a shell, `rhylo update` does the same, and `rhylo update --from-source` bui
 
 1. Start your music player and play something.
 2. Run `rhylo` to open the window, or `rhylo tui` to stay in the terminal.
-3. On the first launch, a short welcome tour docks next to the lyrics and walks you through:
-   - in `rhylo tui`, what your terminal can show, when it has no kitty graphics (with a warning if tmux, screen or missing truecolor is in the way),
-   - choosing a player,
-   - ordering the lyrics providers and, optionally, adding your own Spicy Lyrics key,
-   - picking a folder for your own syncs,
-   - playing a song,
-   - changing the look live, starting from a look preset,
-   - the most useful keys.
+3. On the first launch, a welcome tour walks you through Rhylo.
+   - In the window, it plays a demo song ("That's What I Like" by Bruno Mars) so you can try every look on real lyrics. Your own player is left alone until you finish, and nothing from the demo is cached. The tour sits beside the part of the window it's talking about and pushes the song and lyrics aside as it moves. It covers:
+     - the lyric style (Rise or Flow),
+     - the album cover: animated covers and how much of the window the cover fills,
+     - the background (Drift, Still or Solid) with its motion, vibrance and dim,
+     - the lyrics: size, font, alignment, glow and depth of field,
+     - your music: the player to follow, the lyrics providers and a folder for your own syncs,
+     - a summary of what you picked, then Start listening.
 
-   You can skip it at any time and run it again from Settings → About → Welcome tour.
+     Collapse the tour to watch the demo for a moment, or click a step in the progress bar to go back to it.
+   - In `rhylo tui`, it covers what your terminal can show when it has no kitty graphics (with a warning if tmux, screen or missing truecolor is in the way), the main looks starting from a look preset, choosing a player, ordering the lyrics providers and, optionally, adding your own Spicy Lyrics key, a folder for your own syncs and the most useful keys.
+
+   Coming from Lyrminal, the tour starts by offering to bring over your settings, sync choices and library. When an update brings a new tour, the window shows it once more, with Skip tour right next to Continue. You can skip it at any time and run it again from Settings → About → Welcome tour.
 4. In the window, click Settings in the status bar (or press `Esc` or `Ctrl+,`) and right-click for more; `F11` switches to fullscreen. In the terminal, press `Esc` for settings and `?` for every key.
 
 ## Command line
@@ -346,7 +349,7 @@ In Settings → Scenery:
 | Motion | How fast the colours drift in `drift` (0 to 3×, 1× by default). The drift rests while the music is paused |
 | Vibrance | How saturated the album colours are. 0 turns them grey |
 | Dim | Darkens the background so the lyrics stand out |
-| Glass blur | How strongly the frosted glass (settings, dialogs, menus, tooltips, the tour) blurs what is behind it |
+| Glass blur | How strongly the frosted glass (settings, dialogs, menus, tooltips) blurs what is behind it |
 | Window opacity | Below 1 the window turns see-through, and compositors such as Hyprland blur whatever is behind it |
 | Immersive album cover | In the side by side layout the cover fills its whole side of the window and melts into the background, with the song details resting on it. `off`, `animated only` (the default, only for albums with an animated cover) or `on` |
 | Expand immersive cover | While the immersive album cover shows, the window splits evenly between the cover and the lyrics instead of 40/60, giving the cover more room. `off` (the default), `animated only` (only for albums with an animated cover) or `on` |

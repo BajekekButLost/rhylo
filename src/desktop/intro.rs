@@ -13,6 +13,9 @@ const FPS: f64 = 60.0;
 const REVEAL_AT: Duration = Duration::from_millis(750);
 const REVEAL: Duration = Duration::from_millis(800);
 const EXIT: Duration = Duration::from_millis(400);
+pub const TOUR_STRETCH: f32 = 1.6;
+const HANDOFF_STRETCH: f32 = 1.5;
+const HANDOFF_LIMIT: Duration = Duration::from_millis(900);
 const FIRST_FRAME_WAIT: Duration = Duration::from_millis(700);
 const READY_LIMIT: Duration = Duration::from_secs(4);
 const LOGO_SIZE: f32 = 220.0;
@@ -86,10 +89,14 @@ pub struct Intro {
     video: bool,
     player_seen: bool,
     reveal_at: Option<Instant>,
+    dark: bool,
+    wave: bool,
+    stretch: f32,
+    limit: Duration,
 }
 
 impl Intro {
-    pub fn new(scale: f32) -> Self {
+    pub fn new(scale: f32, stretch: f32, wave: bool) -> Self {
         let px = (((LOGO_SIZE * scale).round() as u32).clamp(64, 1080) + 1) & !1;
         Self {
             created: Instant::now(),
@@ -101,7 +108,33 @@ impl Intro {
             video: false,
             player_seen: false,
             reveal_at: None,
+            dark: false,
+            wave,
+            stretch,
+            limit: READY_LIMIT,
         }
+    }
+
+    pub fn handoff() -> Self {
+        Self {
+            created: Instant::now(),
+            decoder: None,
+            start: None,
+            shown: None,
+            queued: None,
+            decoded: 0,
+            video: false,
+            player_seen: true,
+            reveal_at: None,
+            dark: true,
+            wave: true,
+            stretch: HANDOFF_STRETCH,
+            limit: HANDOFF_LIMIT,
+        }
+    }
+
+    fn scaled(&self, d: Duration) -> Duration {
+        d.mul_f32(self.stretch)
     }
 
     pub fn saw_player(&mut self) {
@@ -140,7 +173,7 @@ impl Intro {
                 self.decoder = None;
             }
         } else if let Some(start) = self.start {
-            let due = (now.saturating_duration_since(start).as_secs_f64() * FPS).floor() as u64;
+            let due = (now.saturating_duration_since(start).as_secs_f64() * FPS / self.stretch as f64).floor() as u64;
             while self.shown.is_none_or(|s| s < due) {
                 let Some((index, frame)) = self.next_decoded() else { break };
                 if index > due {
@@ -153,9 +186,9 @@ impl Intro {
         }
         if let (Some(start), None) = (self.start, self.reveal_at) {
             let elapsed = now.saturating_duration_since(start);
-            let earliest = if self.video { REVEAL_AT } else { Duration::ZERO };
+            let earliest = if self.video { self.scaled(REVEAL_AT) } else { Duration::ZERO };
             let ready = loaded && self.player_seen;
-            if (ready && elapsed >= earliest) || elapsed >= READY_LIMIT.max(earliest) {
+            if (ready && elapsed >= earliest) || elapsed >= self.limit.max(earliest) {
                 self.reveal_at = Some(now);
             }
         }
@@ -171,11 +204,15 @@ impl Intro {
     }
 
     pub fn finished(&self, now: Instant) -> bool {
-        self.since_reveal(now).is_some_and(|t| t >= REVEAL.max(EXIT).as_secs_f32())
+        let span = if self.wave { REVEAL.max(EXIT) } else { EXIT };
+        self.since_reveal(now).is_some_and(|t| t >= self.scaled(span).as_secs_f32())
     }
 
     pub fn revealed(&self, now: Instant) -> f32 {
-        self.since_reveal(now).map_or(0.0, |t| (t / REVEAL.as_secs_f32()).clamp(0.0, 1.0))
+        if !self.wave {
+            return if self.reveal_at.is_some() { 1.0 } else { 0.0 };
+        }
+        self.since_reveal(now).map_or(0.0, |t| (t / self.scaled(REVEAL).as_secs_f32()).clamp(0.0, 1.0))
     }
 
     pub fn draw(&self, now: Instant, (w, h): (f32, f32), scale: f32) -> IntroDraw {
@@ -187,7 +224,7 @@ impl Intro {
         let logo = self.video.then(|| {
             let exit = self
                 .since_reveal(now)
-                .map_or(0.0, |t| (t / EXIT.as_secs_f32()).clamp(0.0, 1.0));
+                .map_or(0.0, |t| (t / self.scaled(EXIT).as_secs_f32()).clamp(0.0, 1.0));
             let size = (LOGO_SIZE * scale).min(w.min(h) * LOGO_SHARE);
             IntroLogo {
                 rect: [center[0] - size * 0.5, center[1] - size * 0.5, size, size],
@@ -195,13 +232,15 @@ impl Intro {
                 blur: EXIT_BLUR * scale * exit * exit,
             }
         });
+        let calm = if self.wave { 1.0 - p } else { 0.0 };
         IntroDraw {
             center,
             radius,
             edge,
-            wave: WAVE * scale * (1.0 - p),
-            glow: GLOW * (1.0 - p),
+            wave: WAVE * scale * calm,
+            glow: GLOW * calm,
             logo: logo.filter(|l| l.opacity > 0.002),
+            dark: self.dark,
         }
     }
 }

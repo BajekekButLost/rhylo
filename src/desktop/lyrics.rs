@@ -92,6 +92,7 @@ pub struct LyricsView {
     loading: Option<std::thread::JoinHandle<Fonts>>,
     pub image: Option<Image>,
     pub placed: Option<(Rect, f32)>,
+    pub inset: Option<f32>,
     style: Option<VisualStyle>,
     fade: Fade,
     last_hash: Option<u64>,
@@ -194,6 +195,7 @@ impl LyricsView {
         let fading = blend_fade(&mut self.fade, &mut self.image, input);
         let placed = Rect::new(area.x.round(), area.y.round(), canvas.w as f32, canvas.h as f32);
         self.placed = Some((placed, input.reveal.clamp(0.0, 1.0)));
+        self.inset = Some(out.content_x);
         let info = out.info;
         let still = if input.playing || fading {
             self.last_hash = None;

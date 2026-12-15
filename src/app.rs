@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{Config, MatchTier, PlayerMode, Preset, Renderer, VisualStyle};
+use crate::config::{Config, MatchTier, PlayerMode, Renderer, VisualStyle};
+use crate::demo::{self, Demo};
 use crate::library::{self, Entry, Library, Source};
 use crate::lyrics::process::{self, ItemKind, PrepareOptions, Prepared};
 use crate::lyrics::{Lyrics, SyncKind};
@@ -22,7 +23,7 @@ use crate::theme::{Artwork, Theme};
 use crate::ui::draw::{Target, UiHits};
 use crate::ui::keys::{self, Action};
 use crate::ui::library::{self as library_ui, ImportRequest, LibraryDialog};
-use crate::ui::onboarding::{self, Onboarding, Row as GuideRow, Step};
+use crate::ui::onboarding::{Onboarding, Row as GuideRow, Step};
 use crate::ui::settings::{self, Kind, SettingsAction, SettingsOutcome, SettingsState};
 use crate::ui::textedit::{Edit, TextEdit};
 use crate::update::{self, Release, Status as UpdateStatus};
@@ -145,6 +146,7 @@ pub enum LibraryDone {
 pub enum AppMsg {
     Library { seq: u64, result: Result<LibraryDone, String> },
     Resolved { generation: u64, outcome: Outcome },
+    DemoLyrics(Outcome),
     Artwork { url: String, result: Result<Artwork, String> },
     Search { generation: u64, provider: String, result: Result<Vec<Candidate>, String> },
     Fetched { generation: u64, candidate: Candidate, result: Result<Lyrics, String> },
@@ -196,6 +198,7 @@ pub struct App {
     pub legacy: Option<crate::migrate::Found>,
     settings_left: Option<(SettingsState, Instant)>,
     pub guide: Option<Onboarding>,
+    pub demo: Option<Demo>,
     pub toast: Option<(String, Instant)>,
     spicy_checks: u64,
     pub clipboard_out: Option<String>,
@@ -218,6 +221,7 @@ pub struct App {
     update_dialog_due: bool,
     pub restart_into: Option<std::path::PathBuf>,
     pub fullscreen_toggle: bool,
+    pub handoff: bool,
     config_stamp: Option<(std::time::SystemTime, u64)>,
     next_config_check: Instant,
     base: Config,
@@ -282,6 +286,7 @@ impl App {
             legacy: None,
             settings_left: None,
             guide: None,
+            demo: None,
             toast: None,
             spicy_checks: crate::providers::spicy_sdk::challenge_events(),
             clipboard_out: None,
@@ -304,6 +309,7 @@ impl App {
             update_dialog_due: false,
             restart_into: None,
             fullscreen_toggle: false,
+            handoff: false,
             config_stamp,
             next_config_check: now + CONFIG_CHECK_EVERY,
             base,
@@ -498,14 +504,13 @@ impl App {
         }
         self.update_tick(now);
         self.update_dialog_tick();
-        self.guide_tick(now);
+        self.demo_tick(now);
         self.watch_config(now);
     }
 
     pub fn needs_animation(&self) -> bool {
         self.dirty
             || self.frame.animating
-            || self.guide.as_ref().is_some_and(|g| g.found_at.is_some())
             || self.cell.is_animating()
             || (self.clock.is_playing() && matches!(self.lyrics, LyricsState::Ready { .. }))
             || matches!(self.lyrics, LyricsState::Loading | LyricsState::Waiting)
@@ -515,6 +520,20 @@ impl App {
 
     fn start_fetch(&mut self) {
         let Some(track) = self.track.clone() else { return };
+        if let Some(d) = self.demo.as_ref() {
+            self.generation += 1;
+            self.bypass_cache = false;
+            match &d.lyrics {
+                demo::Lyrics::Ready(r) => {
+                    let resolution = (**r).clone();
+                    self.install(resolution);
+                }
+                demo::Lyrics::Pending => self.lyrics = LyricsState::Loading,
+                demo::Lyrics::Missing => self.lyrics = LyricsState::NotFound,
+            }
+            self.dirty = true;
+            return;
+        }
         if let Some((identity, resolution)) = &self.temporary
             && self.track_identity.as_ref() == Some(identity)
         {
@@ -553,6 +572,7 @@ impl App {
     fn load_artwork(&mut self) {
         let wants = crate::front::desktop() || self.cfg.appearance.album_theming || (self.cfg.appearance.album_art && self.caps.kitty_graphics);
         let Some(url) = self.track.as_ref().and_then(|t| t.art_url.clone()) else {
+            self.art_loading = None;
             if self.artwork.is_some() {
                 self.artwork = None;
                 self.retheme();
@@ -612,6 +632,20 @@ impl App {
 
     pub fn on_player(&mut self, ev: PlayerEvent) {
         self.dirty = true;
+        let ev = match (self.demo.as_mut(), ev) {
+            (Some(d), PlayerEvent::Active(s)) => {
+                d.held = s;
+                return;
+            }
+            (Some(d), PlayerEvent::Position { position, at, .. }) => {
+                if let Some(s) = d.held.as_mut() {
+                    s.position = position;
+                    s.sampled_at = at;
+                }
+                return;
+            }
+            (_, ev) => ev,
+        };
         match ev {
             PlayerEvent::Players(p) => {
                 let keep = self.guide.as_ref().and_then(|g| {
@@ -714,6 +748,7 @@ impl App {
                 }
                 self.notify_rate_limits(&outcome.rate_limits);
             }
+            AppMsg::DemoLyrics(outcome) => self.on_demo_lyrics(outcome),
             AppMsg::RateLimited(limit) => self.notify_rate_limits(&[limit]),
             AppMsg::Artwork { url, result } => {
                 if self.art_loading.as_deref() == Some(url.as_str()) {
@@ -1139,6 +1174,14 @@ impl App {
                 }
                 return;
             }
+        }
+        if crate::front::desktop() && self.guide.as_ref().is_some_and(|g| g.editing.is_none()) {
+            match key.code {
+                KeyCode::Enter => self.guide_continue(),
+                KeyCode::Char(' ') => self.on_action(Action::PlayPause),
+                _ => {}
+            }
+            return;
         }
         if self.on_guide_key(key) {
             return;
@@ -2132,17 +2175,62 @@ impl App {
             Some(l) => position.clamp(0.0, l),
             None => position.max(0.0),
         };
-        let _ = self.player_tx.send(PlayerCommand::SetPosition(target));
+        self.command(PlayerCommand::SetPosition(target));
         self.clock.jump(target, Instant::now());
         self.follow.manual = false;
         self.dirty = true;
     }
 
+    fn command(&mut self, cmd: PlayerCommand) {
+        if self.demo.is_none() {
+            let _ = self.player_tx.send(cmd);
+            return;
+        }
+        match cmd {
+            PlayerCommand::PlayPause => {
+                let playing = !self.clock.is_playing();
+                self.set_demo_playing(playing);
+            }
+            PlayerCommand::Previous => self.restart_demo(),
+            _ => {}
+        }
+        self.dirty = true;
+    }
+
+    pub fn demo_shown(&self) -> bool {
+        self.demo.is_some()
+    }
+
+    pub fn set_demo_playing(&mut self, playing: bool) {
+        if self.demo.is_none() || self.clock.is_playing() == playing {
+            return;
+        }
+        self.clock.set_playing(playing, 1.0, Instant::now());
+        let status = if playing { Status::Playing } else { Status::Paused };
+        if let Some(s) = self.snapshot.as_mut() {
+            s.status = status;
+            s.player.status = status;
+        }
+        self.dirty = true;
+    }
+
+    pub fn restart_demo(&mut self) {
+        if self.demo.is_none() {
+            return;
+        }
+        self.clock.jump(0.0, Instant::now());
+        self.follow = Follow::default();
+        self.dirty = true;
+    }
+
     pub fn can_control(&self) -> bool {
-        self.cfg.controls.enabled && self.snapshot.as_ref().is_some_and(|s| s.caps.can_control)
+        self.demo.is_some() || (self.cfg.controls.enabled && self.snapshot.as_ref().is_some_and(|s| s.caps.can_control))
     }
 
     fn controls_allowed(&mut self) -> bool {
+        if self.demo.is_some() {
+            return true;
+        }
         if !self.cfg.controls.enabled {
             self.notify(format!("Playback controls are off: {} → Controls", crate::front::settings_entry()));
             return false;
@@ -2263,7 +2351,7 @@ impl App {
             }
             Action::PlayPause => {
                 if self.controls_allowed() {
-                    let _ = self.player_tx.send(PlayerCommand::PlayPause);
+                    self.command(PlayerCommand::PlayPause);
                 }
             }
             Action::Seek(dir) => {
@@ -2271,19 +2359,19 @@ impl App {
                     let step = self.cfg.controls.seek_step_secs as f64 * dir as f64;
                     let now = Instant::now();
                     let target = self.clock.raw(now) + step;
-                    let _ = self.player_tx.send(PlayerCommand::SeekBy(step));
+                    self.command(PlayerCommand::SeekBy(step));
                     let len = self.track.as_ref().and_then(|t| t.length).unwrap_or(f64::MAX);
                     self.clock.jump(target.clamp(0.0, len), now);
                 }
             }
             Action::Next => {
                 if self.controls_allowed() {
-                    let _ = self.player_tx.send(PlayerCommand::Next);
+                    self.command(PlayerCommand::Next);
                 }
             }
             Action::Previous => {
                 if self.controls_allowed() {
-                    let _ = self.player_tx.send(PlayerCommand::Previous);
+                    self.command(PlayerCommand::Previous);
                 }
             }
             Action::Shuffle => {
@@ -2292,7 +2380,7 @@ impl App {
                     && let Some(on) = snap.shuffle
                 {
                     snap.shuffle = Some(!on);
-                    let _ = self.player_tx.send(PlayerCommand::SetShuffle(!on));
+                    self.command(PlayerCommand::SetShuffle(!on));
                     self.dirty = true;
                 }
             }
@@ -2302,7 +2390,7 @@ impl App {
                     && let Some(mode) = snap.repeat
                 {
                     snap.repeat = Some(mode.next());
-                    let _ = self.player_tx.send(PlayerCommand::SetRepeat(mode.next()));
+                    self.command(PlayerCommand::SetRepeat(mode.next()));
                     self.dirty = true;
                 }
             }
@@ -2329,27 +2417,93 @@ impl App {
 impl App {
     pub fn maybe_onboard(&mut self, fresh: bool) {
         match self.state.onboarding {
-            OnboardingStatus::Started => self.start_onboarding(),
-            OnboardingStatus::Unknown if fresh => self.start_onboarding(),
-            OnboardingStatus::Unknown if self.legacy.is_some() => self.start_onboarding(),
+            OnboardingStatus::Started => self.begin_onboarding(true, false),
+            OnboardingStatus::Unknown if fresh => self.begin_onboarding(true, false),
+            OnboardingStatus::Unknown if self.legacy.is_some() => self.begin_onboarding(true, false),
+            OnboardingStatus::Done if crate::front::desktop() && self.state.tour < crate::ui::onboarding::TOUR => self.begin_onboarding(true, true),
             _ => {}
         }
     }
 
     pub fn start_onboarding(&mut self) {
+        self.begin_onboarding(false, false);
+    }
+
+    fn begin_onboarding(&mut self, welcome: bool, again: bool) {
         self.set_overlay(Overlay::None);
-        if self.state.onboarding != OnboardingStatus::Started {
+        if !again && self.state.onboarding != OnboardingStatus::Started {
             self.state.onboarding = OnboardingStatus::Started;
             self.state.save();
         }
         self.toast = None;
-        let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop(), self.legacy.as_ref().map(|f| f.available));
+        let legacy = self.legacy.as_ref().filter(|_| !again).map(|f| f.available);
+        let mut guide = Onboarding::new(self.pixel_supported() || crate::front::desktop(), legacy);
+        if again {
+            guide.greeting = crate::ui::onboarding::Greeting::Again;
+        }
+        if !welcome {
+            guide = guide.without_welcome();
+        }
         if !self.cfg.providers.local_library.default_dir.trim().is_empty() {
             guide.stores_syncs = Some(true);
         }
         let first = guide.first();
         self.guide = Some(guide);
+        if crate::front::desktop() {
+            self.start_demo();
+        }
         self.guide_go(first);
+    }
+
+    pub fn start_demo(&mut self) {
+        if self.demo.is_some() {
+            return;
+        }
+        let held = self.snapshot.take();
+        self.demo = Some(Demo::new(held));
+        let now = Instant::now();
+        self.clock.duration = Some(demo::length());
+        self.clock.reset(0.0, now, false, 1.0);
+        self.on_track_change(Some(demo::track()));
+        self.snapshot = Some(demo::snapshot(false, 0.0));
+        self.fetch_due = None;
+        self.start_fetch();
+        let registry = self.registry.clone();
+        let cache = Cache::new(crate::config::cache_dir(), 1, false);
+        let q = demo::track().query();
+        let tx = self.msg_tx.clone();
+        tokio::spawn(async move {
+            let outcome = resolve::resolve(&registry, &cache, &q, None, true).await;
+            let _ = tx.send(AppMsg::DemoLyrics(outcome));
+        });
+    }
+
+    fn on_demo_lyrics(&mut self, outcome: Outcome) {
+        let Some(d) = self.demo.as_mut() else { return };
+        d.lyrics = match outcome.result {
+            Some(r) => demo::Lyrics::Ready(Box::new(r)),
+            None => demo::Lyrics::Missing,
+        };
+        self.fetch_due = None;
+        self.start_fetch();
+    }
+
+    pub fn end_demo(&mut self) {
+        let Some(d) = self.demo.take() else { return };
+        self.snapshot = None;
+        self.clock.reset(0.0, Instant::now(), false, 1.0);
+        self.clock.duration = None;
+        self.on_track_change(None);
+        self.on_player(PlayerEvent::Active(d.held));
+        if matches!(self.lyrics, LyricsState::Waiting) {
+            self.fetch_due = Some(Instant::now());
+        }
+    }
+
+    fn demo_tick(&mut self, now: Instant) {
+        if self.demo.is_some() && self.clock.is_playing() && self.clock.raw(now) >= demo::length() - 0.25 {
+            self.restart_demo();
+        }
     }
 
     fn import_lyrminal(&mut self, found: &crate::migrate::Found, wanted: crate::migrate::Parts) {
@@ -2386,59 +2540,136 @@ impl App {
         self.guide.as_ref().and_then(Onboarding::prev)
     }
 
-    fn finish_onboarding(&mut self, skipped: bool) {
+    pub fn guide_continue(&mut self) {
+        let Some((rows, _, _, _)) = self.guide_state() else { return };
+        if self.guide.as_ref().is_some_and(|g| g.leaving.is_some()) {
+            return;
+        }
+        let row = rows.iter().position(|r| matches!(r, GuideRow::Next)).or_else(|| rows.iter().position(|r| matches!(r, GuideRow::ImportNow)));
+        if let Some(i) = row {
+            self.guide_select(i);
+            self.guide_activate(&rows[i]);
+        }
+        self.dirty = true;
+    }
+
+    pub fn guide_back(&mut self) {
+        if self.guide.as_ref().is_some_and(|g| g.leaving.is_some()) {
+            return;
+        }
+        if let Some(prev) = self.guide_prev() {
+            self.guide_go(prev);
+        }
+    }
+
+    pub fn guide_jump(&mut self, i: usize) {
+        let Some(g) = self.guide.as_ref() else { return };
+        if g.leaving.is_some() || i > g.seen {
+            return;
+        }
+        let Some(step) = g.steps().get(i).copied() else { return };
+        if g.editing.is_some() {
+            self.guide_press(KeyCode::Enter);
+        }
+        if self.guide.as_ref().is_some_and(|g| g.step != step) {
+            self.guide_go(step);
+        }
+    }
+
+    pub fn guide_direct(&mut self, i: usize, value: settings::Direct) {
+        self.dirty = true;
+        let Some((rows, sel, _, editing)) = self.guide_state() else { return };
+        if editing && sel != i {
+            self.guide_press(KeyCode::Enter);
+        }
+        self.guide_select(i);
+        let Some(GuideRow::Setting(it)) = rows.get(i) else { return };
+        let old = self.cfg.clone();
+        match settings::direct_item(&mut self.cfg, it, value) {
+            SettingsOutcome::Changed => self.apply_config(&old),
+            SettingsOutcome::Locked(m) => self.notify(m),
+            _ => {}
+        }
+    }
+
+    pub fn guide_fold(&mut self, folded: bool) {
+        if let Some(g) = self.guide.as_mut().filter(|g| g.leaving.is_none()) {
+            g.collapsed = folded && g.step.demo();
+            if folded {
+                g.editing = None;
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub fn guide_font(&mut self, name: String) {
+        let old = self.cfg.clone();
+        self.cfg.desktop.font_family = name;
+        if self.cfg.desktop.font_family != old.desktop.font_family {
+            self.apply_config(&old);
+        }
+        self.dirty = true;
+    }
+
+    pub fn leave_onboarding(&mut self, skipped: bool) {
+        if !crate::front::desktop() {
+            self.finish_onboarding(skipped);
+            return;
+        }
+        let Some(g) = self.guide.as_mut() else { return };
+        if g.leaving.is_some() {
+            return;
+        }
+        g.leaving = Some(skipped);
+        g.editing = None;
+        self.set_demo_playing(false);
+        self.warm_held_lyrics();
+        self.dirty = true;
+    }
+
+    fn warm_held_lyrics(&self) {
+        let Some(track) = self.demo.as_ref().and_then(|d| d.held.as_ref()).and_then(|s| s.track.clone()) else { return };
+        let q = track.query();
+        if !q.is_searchable() && q.spotify_id.is_none() {
+            return;
+        }
+        let registry = self.registry.clone();
+        let cache = self.cache.clone();
+        let choice = self.state.choices.get(&q.key()).cloned();
+        tokio::spawn(async move {
+            let _ = resolve::resolve(&registry, &cache, &q, choice, false).await;
+        });
+    }
+
+    pub fn finish_onboarding(&mut self, skipped: bool) {
         self.guide = None;
+        self.end_demo();
+        self.handoff = crate::front::desktop();
         self.state.onboarding = OnboardingStatus::Done;
+        if crate::front::desktop() {
+            self.state.tour = crate::ui::onboarding::TOUR;
+        }
         self.state.save();
         self.notify(if skipped {
             "Tour skipped · Settings → About → Welcome tour brings it back"
         } else if crate::front::desktop() {
-            "Enjoy the music"
+            "Enjoy using Rhylo"
         } else {
-            "Enjoy the music · ? shows every key"
+            "Enjoy using Rhylo · ? shows every key"
         });
     }
 
     fn guide_go(&mut self, step: Step) {
         let Some(mut g) = self.guide.take() else { return };
+        let from = g.step;
         g.go(step);
         g.selected = g.default_row(&g.rows(self));
         self.guide = Some(g);
+        if from == Step::Welcome && step.demo() {
+            self.restart_demo();
+        }
+        self.set_demo_playing(step.demo());
         self.dirty = true;
-    }
-
-    fn guide_tick(&mut self, now: Instant) {
-        let synced = matches!(&self.lyrics, LyricsState::Ready { prepared, .. } if prepared.lyrics.kind != SyncKind::Static);
-        let idle = matches!(self.overlay, Overlay::None);
-        let Some(g) = self.guide.as_mut() else { return };
-        if g.step != Step::Song || !g.auto_advance {
-            return;
-        }
-        if !synced {
-            if g.found_at.take().is_some() {
-                self.dirty = true;
-            }
-            return;
-        }
-        let at = *g.found_at.get_or_insert(now);
-        if idle && g.editing.is_none() && now.saturating_duration_since(at) >= onboarding::ADVANCE_AFTER {
-            self.guide_go(Step::Customize);
-        }
-    }
-
-    pub fn guide_preset(&mut self, i: usize, preset: Preset) {
-        self.dirty = true;
-        let Some((rows, sel, _, editing)) = self.guide_state() else { return };
-        if !matches!(rows.get(i).and_then(|r| r.kind()), Some(Kind::Preset { .. })) {
-            return;
-        }
-        if editing && sel != i {
-            self.guide_press(KeyCode::Enter);
-        }
-        self.guide_select(i);
-        let old = self.cfg.clone();
-        preset.apply(&mut self.cfg);
-        self.apply_config(&old);
     }
 
     fn guide_state(&self) -> Option<(Vec<GuideRow>, usize, Step, bool)> {
@@ -2477,6 +2708,9 @@ impl App {
     }
 
     fn on_guide_key(&mut self, key: KeyEvent) -> bool {
+        if self.guide.as_ref().is_some_and(|g| g.leaving.is_some()) {
+            return true;
+        }
         let Some((rows, sel, _, editing)) = self.guide_state() else { return false };
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         if editing {
@@ -2605,6 +2839,28 @@ impl App {
                     }
                 }
             }
+            GuideRow::OwnSyncs => {
+                let Some(mut g) = self.guide.take() else { return };
+                let on = g.stores_syncs != Some(true);
+                g.stores_syncs = Some(on);
+                if on {
+                    let rows = g.rows(self);
+                    if let Some(i) = rows.iter().position(GuideRow::is_folder) {
+                        g.selected = i;
+                        let current = self.cfg.providers.local_library.default_dir.clone();
+                        g.editing = Some(TextEdit::new(if current.is_empty() { "~/".into() } else { current }));
+                    }
+                    self.guide = Some(g);
+                } else {
+                    g.editing = None;
+                    self.guide = Some(g);
+                    if !self.cfg.providers.local_library.default_dir.is_empty() {
+                        let old = self.cfg.clone();
+                        self.cfg.providers.local_library.default_dir.clear();
+                        self.apply_config(&old);
+                    }
+                }
+            }
             GuideRow::Import(part) => {
                 if let Some(g) = self.guide.as_mut() {
                     part.flip(&mut g.import);
@@ -2628,14 +2884,14 @@ impl App {
             }
             GuideRow::Next => match self.guide_next() {
                 Some(next) => self.guide_go(next),
-                None => self.finish_onboarding(false),
+                None => self.leave_onboarding(false),
             },
             GuideRow::Back => {
                 if let Some(prev) = self.guide_prev() {
                     self.guide_go(prev);
                 }
             }
-            GuideRow::Skip => self.finish_onboarding(true),
+            GuideRow::Skip => self.leave_onboarding(true),
         }
     }
 
@@ -2846,37 +3102,19 @@ mod tests {
         let shown = screen(&mut app, 160, 40);
         assert!(shown.iter().any(|l| l.contains("Your terminal")));
         assert!(shown.iter().any(|l| l.contains("Continue with the text look")));
-        assert!(shown.iter().any(|l| l.contains(" 1 / 7 ")));
+        assert!(shown.iter().any(|l| l.contains(" 1 / 6 ")));
         press(&mut app, KeyCode::Enter);
-        assert_eq!(step(&app), Step::Player);
+        assert_eq!(step(&app), Step::Customize);
         press(&mut app, KeyCode::Esc);
         assert_eq!(step(&app), Step::Terminal);
     }
 
     #[tokio::test]
-    async fn tour_walks_from_the_player_to_the_looks() {
+    async fn tour_starts_with_the_looks_and_ends_with_the_music_setup() {
         let mut app = app();
         app.on_player(snapshot());
-        let wide = screen(&mut app, 160, 40);
-        assert!(wide[0].starts_with("╭ Welcome to Rhylo"));
-        assert!(wide.iter().any(|l| l.contains("✓ Following Test Player")));
-        let narrow = screen(&mut app, 80, 40);
-        assert!(narrow[0].starts_with("╭ Welcome to Rhylo"));
-        assert!(narrow[17].starts_with("╰"));
-
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(step(&app), Step::Providers);
-        press(&mut app, KeyCode::Esc);
-        assert_eq!(step(&app), Step::Player);
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(step(&app), Step::Library);
-        let shown = screen(&mut app, 160, 40);
-        assert!(shown.iter().any(|l| l.contains("Your own syncs")));
-        assert!(shown.iter().any(|l| l.contains("Yes, I keep sync files")));
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(step(&app), Step::Song);
+        app.guide = Some(Onboarding::new(true, None));
+        assert_eq!(app.guide.as_ref().unwrap().steps(), [Step::Customize, Step::Player, Step::Providers, Step::Library, Step::Done]);
 
         let (lyrics, _) = library::parse("[00:01.00]first line\n[00:05.00]second line\n", &Source::Clipboard, None, Some(30.0)).unwrap();
         app.show_now(Resolution {
@@ -2894,14 +3132,11 @@ mod tests {
             lyrics,
             manual: false,
         });
-        let now = Instant::now();
-        app.tick(now);
-        assert_eq!(step(&app), Step::Song);
-        assert!(screen(&mut app, 160, 40).iter().any(|l| l.contains("✓ Line sync from LRCLIB")));
-        app.tick(now + onboarding::ADVANCE_AFTER);
-        assert_eq!(step(&app), Step::Customize);
+        app.guide_go(Step::Customize);
         assert_eq!(app.guide.as_ref().unwrap().selected, 0);
         let looks = screen(&mut app, 160, 40);
+        assert!(looks[0].starts_with("╭ Welcome to Rhylo"));
+        assert!(looks.iter().any(|l| l.contains(" 1 / 5 ")));
         assert!(looks.iter().any(|l| l.contains("Tip: the Spicy Lyrics preset")));
         assert!(looks.iter().any(|l| l.contains("› Preset") && l.contains("‹ Rhylo ›")));
         assert!(looks.iter().any(|l| l[l.char_indices().nth(60).unwrap().0..].contains("first line")));
@@ -2911,12 +3146,28 @@ mod tests {
         press(&mut app, KeyCode::Char('x'));
         press(&mut app, KeyCode::Down);
         assert_eq!(app.guide.as_ref().unwrap().selected, 1);
+        assert_eq!(app.guide.as_ref().unwrap().next(), Some(Step::Player));
 
+        app.guide_go(Step::Player);
+        let wide = screen(&mut app, 160, 40);
+        assert!(wide.iter().any(|l| l.contains("✓ Following Test Player")));
+        let narrow = screen(&mut app, 80, 40);
+        assert!(narrow[0].starts_with("╭ Welcome to Rhylo"));
+        assert!(narrow[17].starts_with("╰"));
         press(&mut app, KeyCode::Esc);
-        assert_eq!(step(&app), Step::Song);
-        app.tick(now + onboarding::ADVANCE_AFTER * 2);
-        app.tick(now + onboarding::ADVANCE_AFTER * 4);
-        assert_eq!(step(&app), Step::Song);
+        assert_eq!(step(&app), Step::Customize);
+        app.guide_go(Step::Player);
+
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(step(&app), Step::Providers);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(step(&app), Step::Library);
+        let shown = screen(&mut app, 160, 40);
+        assert!(shown.iter().any(|l| l.contains("Your own syncs")));
+        assert!(shown.iter().any(|l| l.contains("Yes, I keep sync files")));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(step(&app), Step::Done);
     }
 
     #[tokio::test]
@@ -3162,5 +3413,62 @@ mod tests {
         press(&mut app, KeyCode::Esc);
         assert!(app.guide.as_ref().unwrap().editing.is_none());
         assert_eq!(step(&app), Step::Providers);
+    }
+
+    fn demo_resolution() -> Resolution {
+        let (lyrics, _) = library::parse("[00:10.00]first line\n[00:15.00]second line\n", &Source::Clipboard, None, Some(206.0)).unwrap();
+        Resolution {
+            candidate: Candidate {
+                provider: crate::providers::lrclib::ID.into(),
+                id: "1".into(),
+                title: "That's What I Like".into(),
+                artists: vec!["Bruno Mars".into()],
+                album: None,
+                duration: Some(206.0),
+                tier: None,
+                kind_hint: None,
+                note: None,
+            },
+            lyrics,
+            manual: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_demo_song_drives_only_its_own_clock_and_hands_the_player_back() {
+        let (player_tx, mut player_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (msg_tx, _msg_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(Config::default(), Config::stamp(), TermCaps::default(), player_tx, msg_tx);
+        app.on_player(snapshot());
+        assert_eq!(app.track.as_ref().map(|t| t.title.as_str()), Some("Tour Song"));
+
+        app.start_demo();
+        assert_eq!(app.track.as_ref().map(|t| t.title.as_str()), Some("That's What I Like"));
+        assert_eq!(app.track.as_ref().and_then(|t| t.art_url.as_deref()), Some(demo::ART_URL));
+        assert!(matches!(app.lyrics, LyricsState::Loading));
+        assert!(!app.clock.is_playing());
+
+        app.on_msg(AppMsg::DemoLyrics(Outcome { result: Some(demo_resolution()), rate_limits: Vec::new() }));
+        assert!(matches!(app.lyrics, LyricsState::Ready { .. }));
+        assert!(app.position(Instant::now()) < 0.05);
+
+        app.on_player(PlayerEvent::Position { position: 12.0, at: Instant::now(), seeked: false });
+        assert_eq!(app.track.as_ref().map(|t| t.title.as_str()), Some("That's What I Like"));
+
+        app.on_action(Action::PlayPause);
+        assert!(app.clock.is_playing());
+        app.on_action(Action::Seek(1));
+        app.on_action(Action::Next);
+        app.seek_fraction(0.5);
+        assert!(player_rx.try_recv().is_err());
+        app.on_action(Action::Previous);
+        assert!(app.position(Instant::now()) < 0.05);
+
+        app.end_demo();
+        assert!(app.demo.is_none());
+        assert_eq!(app.track.as_ref().map(|t| t.title.as_str()), Some("Tour Song"));
+        assert!(app.position(Instant::now()) >= 12.0);
+        assert_eq!(app.snapshot.as_ref().map(|s| s.player.identity.as_str()), Some("Test Player"));
+        assert!(app.art_loading.is_none());
     }
 }

@@ -1884,10 +1884,14 @@ pub fn set_direct(state: &mut SettingsState, cfg: &mut Config, row: usize, value
     state.item = row;
     state.editing = None;
     state.confirm = None;
-    if let Some(out) = locked(crate::overrides::item_lock(current)) {
+    direct_item(cfg, current, value)
+}
+
+pub fn direct_item(cfg: &mut Config, item: &Item, value: Direct) -> SettingsOutcome {
+    if let Some(out) = locked(crate::overrides::item_lock(item)) {
         return out;
     }
-    match (&current.kind, value) {
+    match (&item.kind, value) {
         (Kind::Choice { options, get, set }, Direct::Choose(i)) if i < options.len() => {
             if get(cfg) == i {
                 return SettingsOutcome::None;
