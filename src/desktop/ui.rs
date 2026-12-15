@@ -68,6 +68,7 @@ pub enum Hit {
     GuideSlider(usize, Rect),
     GuideFont(String),
     GuideFold(bool),
+    GuidePreview(bool),
     Menu(usize),
     MenuButton(usize, usize),
     MenuArea,
@@ -709,7 +710,7 @@ impl Ui {
         let animated_shown = self.art.current.is_some_and(|slot| self.art.visible(slot));
         let narrow_tour = stage.as_ref().is_some_and(|st| st.narrow);
         let song_only = narrow_tour && !lyrics_on;
-        let immersive_on = (!narrow_tour || song_only)
+        let immersive_on = !narrow_tour
             && match mode {
                 ImmersiveCover::Off => false,
                 ImmersiveCover::On => true,
@@ -720,7 +721,7 @@ impl Ui {
             ImmersiveCover::On => true,
             ImmersiveCover::Animated => animated_shown || (self.split_k > 0.0 && self.cover_expected),
         };
-        self.wants_immersive = (side || (narrow_tour && song_only)) && mode != ImmersiveCover::Off;
+        self.wants_immersive = (side && mode != ImmersiveCover::Off) || (song_only && self.tour.big);
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
         let expanded = immersive_on && expand && app.cfg.appearance.album_art && self.art.current().is_some();
@@ -731,15 +732,7 @@ impl Ui {
         let split_at = |k: f32| SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * k;
         let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, split_at(split_k), app, ctx);
         let side_goal = if split_moving { areas(body_of(shrunk(0.0)), true, header, split_at(if expanded { 1.0 } else { 0.0 }), app, ctx).0 } else { side_lyrics };
-        self.immersive = (self.immersive_k > 0.0).then(|| {
-            let full = body_of(shrunk(0.0));
-            if narrow_tour {
-                let strip = full.w * (0.45 + 2.5 * (split_at(split_k) - SONG_SPLIT));
-                Rect::new(full.right() - strip, full.y, strip, (full.h - 70.0 * s).max(1.0))
-            } else {
-                song_half(full, split_at(split_k), app, h)
-            }
-        });
+        self.immersive = (self.immersive_k > 0.0).then(|| song_half(body_of(shrunk(0.0)), split_at(split_k), app, h));
         let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, SONG_SPLIT, app, ctx);
         let stack_lyrics = match stage.as_ref().filter(|st| st.narrow) {
             Some(st) => areas(body_of(shrunk(0.0)), false, false, SONG_SPLIT, app, ctx).0.lerp(&stack_lyrics, st.header_k),
@@ -789,7 +782,7 @@ impl Ui {
                     let to = stack.lerp(&docked, dock_k);
                     if p >= 1.0 {
                         if narrow_tour {
-                            self.draw_tour_stacked(&mut pen, app, to, body, &ink, ctx);
+                            self.draw_tour_stacked(&mut pen, app, to, body, &ink, ctx, song_only && self.tour.big);
                         } else {
                             self.draw_stacked(&mut pen, app, to, body, &ink, ctx);
                         }
@@ -1291,26 +1284,67 @@ impl Ui {
         self.draw_footer_bar(pen, app, body, ink, ctx);
     }
 
-    fn draw_tour_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_tour_stacked(&mut self, pen: &mut Pen, app: &App, r: Rect, body: Rect, ink: &Ink, ctx: &Ctx, wants_big: bool) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
-        let k = if app.cfg.appearance.album_art && self.art.current().is_some() { self.immersive_k } else { 0.0 };
-        if let Some(full) = self.immersive.filter(|_| k > 0.0) {
-            let mark = pen.layer.mark();
-            let vignette = self.motion.toward(motion::key("immersive-vignette", 0), app.cfg.desktop.immersive_vignette, motion::OPEN, motion::CLOSE, motion::EASE);
-            self.immersive_cover(pen, full, [full.w * 0.55, 0.0, 0.0, full.h * 0.3], (0.0, vignette));
-            pen.layer.fade(mark, k);
-        }
+        let big = self.motion.latch(motion::key("tour-big", 0), wants_big, motion::MORPH_IN * 1.6, motion::MORPH_OUT * 1.6, motion::MORPH);
         self.avoid.push(r);
-        let cover = stacked_cover(r, s);
-        if k < 1.0 {
-            let mark = pen.layer.mark();
-            self.cover(pen, app, cover, ink, 0.0);
-            pen.layer.fade(mark, 1.0 - k);
-        }
-        let at = (cover.x + (cover.w + 18.0 * s) * (1.0 - k), cover.y + 2.0 * s);
+        let thumb = stacked_cover(r, s);
         let text_in = self.track_in(track);
-        Self::stacked_text(pen, app, track, at, r.right() - at.0, ink, (1.0, text_in));
+        if big < 0.999 {
+            let mark = pen.layer.mark();
+            self.cover(pen, app, thumb, ink, 0.0);
+            pen.layer.fade(mark, (1.0 - big * 1.4).max(0.0));
+            let at = (thumb.right() + 18.0 * s, thumb.y + 2.0 * s);
+            Self::stacked_text(pen, app, track, at, r.right() - at.0, ink, (1.0 - big, text_in));
+        }
+        if big > 0.001 {
+            let slot = self.art.current.filter(|_| app.cfg.appearance.album_art);
+            let clip = self.clip_fade(slot);
+            let fade = clip.as_ref().map_or(0.0, |c| c.fade);
+            let aspect = clip.as_ref().map_or(1.0, |c| 1.0 + (c.aspect - 1.0) * c.fade);
+            let foot = 76.0 * s;
+            let info = 70.0 * s;
+            let top = body.y + 22.0 * s;
+            let avail_h = (body.bottom() - foot - info - top).max(80.0 * s);
+            let mut card_h = avail_h;
+            let mut card_w = card_h * aspect;
+            if card_w > body.w - 48.0 * s {
+                card_w = body.w - 48.0 * s;
+                card_h = card_w / aspect;
+            }
+            let card = Rect::new(body.x + (body.w - card_w) / 2.0, top + (avail_h - card_h) / 2.0, card_w, card_h);
+            let shown = thumb.lerp(&card, big);
+            let radius = shown.w.min(shown.h) * 0.06;
+            let mark = pen.layer.mark();
+            if let Some(slot) = slot {
+                pen.panel(shown, &Panel {
+                    shadow: 40.0 * s,
+                    shadow_alpha: 0.45 * big,
+                    ..Panel::flat([0.0; 4], radius)
+                });
+                let side = shown.w.min(shown.h);
+                let square = Rect::new(shown.x + (shown.w - side) / 2.0, shown.y + (shown.h - side) / 2.0, side, side);
+                pen.picture(square, radius, big * (1.0 - fade), 0.0, slot);
+                if let Some(c) = clip.as_ref() {
+                    if let Some((tex, aspect)) = c.under {
+                        pen.video(shown, radius, big, tex, aspect);
+                    }
+                    pen.video(shown, radius, big * c.fade, c.tex, c.aspect);
+                }
+            } else {
+                self.art_layer(pen, None, shown, ink, big, 1.0, 1.0);
+            }
+            let cx = body.x + body.w / 2.0;
+            let y = card.bottom() + 16.0 * s;
+            let title = crate::title::shown(&track.title, &app.cfg);
+            let title = pen.fit(&title, 21.0, 700, body.w - 48.0 * s);
+            pen.label_mid_center(&title, cx, y + 12.0 * s, 21.0, 700, ink.t(0.97 * text_in));
+            let artists = pen.fit(&track.artists.join(", "), 15.0, 500, body.w - 48.0 * s);
+            pen.label_mid_center(&artists, cx, y + 40.0 * s, 15.0, 500, ink.t(0.72 * text_in));
+            pen.layer.fade(mark, big);
+        }
         self.draw_footer_bar(pen, app, body, ink, ctx);
     }
 

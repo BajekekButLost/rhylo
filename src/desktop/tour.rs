@@ -61,6 +61,8 @@ pub struct State {
     started: bool,
     content_h: f32,
     dropped: bool,
+    narrow: bool,
+    pub big: bool,
     pub drop: bool,
     pub done: Option<bool>,
 }
@@ -72,6 +74,8 @@ impl Default for State {
             started: false,
             content_h: 0.0,
             dropped: false,
+            narrow: false,
+            big: true,
             drop: false,
             done: None,
         }
@@ -222,6 +226,7 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
     }
     ui.motion.sequence(&mut ui.tour.seq);
     let narrow_k = ui.motion.latch(motion::key("tour-narrow", 0), !wide, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
+    ui.tour.narrow = !wide;
     if leaving.is_some() && ui.tour.seq.get(GONE) < 0.02 && !ui.tour.dropped {
         ui.tour.dropped = true;
         ui.tour.drop = true;
@@ -628,6 +633,23 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
         },
     ];
     let mut y = col.y;
+    if ui.tour.narrow {
+        pen.label("Preview", col.x, y, 15.0, 700, ink.t(0.95 * col.alpha));
+        pen.paragraph("Try the cover big or as a small header above.", Rect::new(col.x, y + 24.0 * s, col.w * 0.55, 0.0), 13.0, 500, ink.t(0.62 * col.alpha), TextAlign::Left);
+        let options = ["Big", "Header"];
+        let widths: Vec<f32> = options.iter().map(|o| pen.measure(o, 13.0, 600) + 30.0 * s).collect();
+        let total: f32 = widths.iter().sum::<f32>() + 8.0 * s;
+        let ctl = Rect::new(col.x + col.w - total, y, total, 34.0 * s);
+        let cur = if ui.tour.big { 0 } else { 1 };
+        let keep = ui.hits.len();
+        super::settings_view::segmented(ui, pen, ctl, y + 17.0 * s, &options, &widths, total, cur, &|j| Hit::GuidePreview(j == 0), "tour-preview", ink, col.alpha);
+        if col.alpha <= 0.5 {
+            ui.hits.truncate(keep);
+        }
+        y += 52.0 * s;
+        pen.fill(Rect::new(col.x, y + 10.0 * s, col.w, s.max(1.0)), ink.t(0.08 * col.alpha), 0.0);
+        y += 21.0 * s;
+    }
     for (n, d) in rows.iter().enumerate() {
         if n > 0 {
             pen.fill(Rect::new(col.x, y + 10.0 * s, col.w, s.max(1.0)), ink.t(0.08 * col.alpha), 0.0);
@@ -636,7 +658,12 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
         y += described_row(ui, pen, app, d, Col { y, ..col }, ink);
     }
     let used = y - col.y;
-    used + footnote(pen, "\u{201c}Animated only\u{201d} applies to songs that have motion artwork. The rest keep the still cover.", below(col, used), ink)
+    let note = if ui.tour.narrow {
+        "Fill the side and Even split apply when the window is wide enough to put the song beside the lyrics."
+    } else {
+        "\u{201c}Animated only\u{201d} applies to songs that have motion artwork. The rest keep the still cover."
+    };
+    used + footnote(pen, note, below(col, used), ink)
 }
 
 fn find_row(app: &App, label: &str) -> Option<(usize, Item)> {
@@ -1135,7 +1162,7 @@ fn panel(ui: &mut Ui, pen: &mut Pen, app: &App, st: &Stage, ink: &Ink, hero_spot
     let row_y = top + (PANEL_LOGO * s - 32.0 * s) / 2.0;
     let compact_y = bar_y + 9.0 * s - 16.0 * s;
     let button_y = row_y + (compact_y - row_y) * compact;
-    let logo_row = (PANEL_LOGO + 18.0) * s * (1.0 - compact) + 10.0 * s * compact;
+    let logo_row = (PANEL_LOGO + 18.0) * s * (1.0 - compact) + (BAR_H + 6.0) * s * compact;
     let logo_at = |c: Rect, t: f32| Rect::new(c.x, t + (bar_y + 9.0 * s - small / 2.0 - t) * compact, small, small);
     let logo_here = logo_at(content, top);
     let logo_goal = logo_at(goal_content, goal_content.y + BAR_H * s * (1.0 - compact));
