@@ -1320,12 +1320,10 @@ impl Ui {
             let foot = 74.0 * s;
             let avail_h = (body.bottom() - foot - body.y).max(80.0 * s);
             let pic_h = avail_h.min(body.w / aspect);
-            let pic_w = pic_h * aspect;
-            let pic = Rect::new(body.x + (body.w - pic_w) / 2.0, body.y, pic_w, pic_h);
+            let pic = Rect::new(body.x, body.y, body.w, pic_h);
             let shown = thumb.lerp(&pic, big);
             let radius = thumb.w * 0.06 * (1.0 - big);
-            let side = if pic_w < body.w - 1.0 { pic_w * 0.2 } else { 0.0 };
-            let fades = [side * big, side * big, 0.0, pic_h * 0.34 * big];
+            let fades = [0.0, 0.0, 0.0, pic_h * 0.34 * big];
             match slot {
                 Some(slot) => {
                     let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
