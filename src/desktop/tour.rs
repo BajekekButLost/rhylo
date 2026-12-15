@@ -35,6 +35,8 @@ const FADE_IN: f32 = 0.62;
 const FADE_OUT: f32 = 0.3;
 const DRIFT: f32 = 22.0;
 const ENTRY_POP: f32 = 0.7;
+const OVERSHOOT: f32 = 0.3;
+const RIGHT_INSET: f32 = 24.0;
 const LINEAR: motion::Bezier = motion::Bezier::new(0.0, 0.0, 1.0, 1.0);
 const BAR_H: f32 = 34.0;
 const BUTTON_H: f32 = 42.0;
@@ -96,7 +98,6 @@ pub struct State {
     drift: (f32, f32),
     ghost: Option<Ghost>,
     entering: bool,
-    pub big: bool,
     pub drop: bool,
     pub done: Option<bool>,
 }
@@ -117,7 +118,6 @@ impl Default for State {
             drift: (0.0, 1.0),
             ghost: None,
             entering: false,
-            big: true,
             drop: false,
             done: None,
         }
@@ -213,6 +213,7 @@ struct Space {
     s: f32,
     split: f32,
     narrow_k: f32,
+    lyric_left: f32,
 }
 
 fn geometry(sp: &Space, v: &[f32; CHANNELS]) -> Geo {
@@ -230,11 +231,14 @@ fn geometry(sp: &Space, v: &[f32; CHANNELS]) -> Geo {
     let pull = 1.0 - side * (1.0 - card);
     let x0 = -song_w * pull * (1.0 - fold);
     let strip = Rect::new(x0 + song_w, 0.0, pw, h);
-    let side_frame = Rect::new(strip.x + margin, margin, side_w * (1.0 - card) + w * card - margin * 2.0, h - margin * 2.0);
+    let lead = (sp.lyric_left - song_w - pad_of(0.0, 0.0, s)).max(margin);
+    let inset_l = margin + (lead - margin) * side;
+    let inset_r = margin + (RIGHT_INSET * s - margin) * side;
+    let side_frame = Rect::new(strip.x + inset_l, margin, side_w * (1.0 - card) + w * card - inset_l - inset_r, h - margin * 2.0);
     let full = Rect::new(0.0, 0.0, w, h);
     let centered = full.lerp(&card_rect, boxed);
     let wide_frame = side_frame.lerp(&centered, card);
-    let wide_song_dx = x0;
+    let wide_song_dx = x0 - song_w * OVERSHOOT * pull * (1.0 - fold);
     let wide_lyrics_dx = x0 + song_w + pw - song_w;
 
     let ph = narrow_panel_h(h, s);
@@ -270,7 +274,7 @@ fn narrow_panel_h(h: f32, s: f32) -> f32 {
     (h * 0.5).clamp(270.0 * s, 470.0 * s).min((h - 150.0 * s).max(200.0 * s))
 }
 
-pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> Option<Stage> {
+pub fn stage(ui: &mut Ui, app: &App, (w, h): (f32, f32), s: f32, (split, lyric_left): (f32, f32)) -> Option<Stage> {
     let g = app.guide.as_ref()?;
     let want = View {
         step: g.step,
@@ -344,7 +348,7 @@ pub fn stage(ui: &mut Ui, app: &App,(w, h): (f32, f32), s: f32, split: f32) -> O
     }
     let narrow_k = ui.motion.latch(motion::key("tour-narrow", 0), !wide, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
     ui.tour.narrow = !wide;
-    let space = Space { w, h, s, split, narrow_k };
+    let space = Space { w, h, s, split, narrow_k, lyric_left };
     let seq = &ui.tour.seq;
     let values: [f32; CHANNELS] = std::array::from_fn(|i| seq.get(i));
     let geo = geometry(&space, &values);
@@ -742,6 +746,7 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
         Availability::Ready => None,
     };
     let usable = !matches!(ui.covers, Availability::NoFfmpeg | Availability::Missing);
+    let narrow = ui.tour.narrow;
     let rows = [
         Described {
             label: "Animated covers",
@@ -752,8 +757,12 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
         },
         Described {
             label: "Immersive album cover",
-            title: "Fill the side",
-            line: "The cover fills its side of the window and the song details rest on it.",
+            title: if narrow { "Immersive album cover" } else { "Fill the side" },
+            line: if narrow {
+                "The cover fills the top of the window and the song details rest on it. When it's off, the cover is a small header."
+            } else {
+                "The cover fills its side of the window and the song details rest on it."
+            },
             note: None,
             usable: true,
         },
@@ -766,23 +775,6 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
         },
     ];
     let mut y = col.y;
-    if ui.tour.narrow {
-        pen.label("Preview", col.x, y, 15.0, 700, ink.t(0.95 * col.alpha));
-        pen.paragraph("Try the cover big or as a small header above.", Rect::new(col.x, y + 24.0 * s, col.w * 0.55, 0.0), 13.0, 500, ink.t(0.62 * col.alpha), TextAlign::Left);
-        let options = ["Big", "Header"];
-        let widths: Vec<f32> = options.iter().map(|o| pen.measure(o, 13.0, 600) + 30.0 * s).collect();
-        let total: f32 = widths.iter().sum::<f32>() + 8.0 * s;
-        let ctl = Rect::new(col.x + col.w - total, y, total, 34.0 * s);
-        let cur = if ui.tour.big { 0 } else { 1 };
-        let keep = ui.hits.len();
-        super::settings_view::segmented(ui, pen, ctl, y + 17.0 * s, &options, &widths, total, cur, &|j| Hit::GuidePreview(j == 0), "tour-preview", ink, col.alpha);
-        if col.alpha <= 0.5 {
-            ui.hits.truncate(keep);
-        }
-        y += 52.0 * s;
-        pen.fill(Rect::new(col.x, y + 10.0 * s, col.w, s.max(1.0)), ink.t(0.08 * col.alpha), 0.0);
-        y += 21.0 * s;
-    }
     for (n, d) in rows.iter().enumerate() {
         if n > 0 {
             pen.fill(Rect::new(col.x, y + 10.0 * s, col.w, s.max(1.0)), ink.t(0.08 * col.alpha), 0.0);
@@ -791,8 +783,8 @@ fn covers_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f3
         y += described_row(ui, pen, app, d, Col { y, ..col }, ink);
     }
     let used = y - col.y;
-    let note = if ui.tour.narrow {
-        "Fill the side and Even split apply when the window is wide enough to put the song beside the lyrics."
+    let note = if narrow {
+        "Even split applies when the window is wide enough to put the song beside the lyrics."
     } else {
         "\u{201c}Animated only\u{201d} applies to songs that have motion artwork. The rest keep the still cover."
     };

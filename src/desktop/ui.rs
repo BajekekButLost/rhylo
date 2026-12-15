@@ -68,7 +68,6 @@ pub enum Hit {
     GuideSlider(usize, Rect),
     GuideFont(String),
     GuideFold(bool),
-    GuidePreview(bool),
     Menu(usize),
     MenuButton(usize, usize),
     MenuArea,
@@ -675,7 +674,8 @@ impl Ui {
             self.tour = super::tour::State::default();
         }
         let split_now = SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * self.split_k;
-        let stage = super::tour::stage(self, app, (w, h), s, split_now);
+        let lyric_left = w * split_now + if ctx.fullscreen { 72.0 } else { 40.0 } * s + self.lyrics.inset.unwrap_or(0.0);
+        let stage = super::tour::stage(self, app, (w, h), s, (split_now, lyric_left));
         self.scenery_light = stage.as_ref().map_or(1.0, |st| st.light);
         let side = match stage.as_ref() {
             Some(st) => !st.narrow,
@@ -730,7 +730,14 @@ impl Ui {
             ImmersiveCover::On => true,
             ImmersiveCover::Animated => animated_shown || (self.split_k > 0.0 && self.cover_expected),
         };
-        self.wants_immersive = (side && mode != ImmersiveCover::Off) || (song_only && self.tour.big);
+        let tour_big = song_only
+            && app.cfg.appearance.album_art
+            && match mode {
+                ImmersiveCover::Off => false,
+                ImmersiveCover::On => true,
+                ImmersiveCover::Animated => animated_shown || self.cover_expected,
+            };
+        self.wants_immersive = (side && mode != ImmersiveCover::Off) || (song_only && mode != ImmersiveCover::Off);
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
         let expanded = immersive_on && expand && app.cfg.appearance.album_art && self.art.current().is_some();
@@ -791,7 +798,7 @@ impl Ui {
                     let to = stack.lerp(&docked, dock_k);
                     if p >= 1.0 {
                         if narrow_tour {
-                            self.draw_tour_stacked(&mut pen, app, to, body, &ink, ctx, song_only && self.tour.big);
+                            self.draw_tour_stacked(&mut pen, app, to, body, &ink, ctx, tour_big);
                         } else {
                             self.draw_stacked(&mut pen, app, to, body, &ink, ctx);
                         }
