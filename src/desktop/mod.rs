@@ -917,6 +917,7 @@ impl Shell {
             Some(Hit::GuideJump(i)) => self.app().guide_jump(i),
             Some(Hit::GuideSet(i, value)) => self.app().guide_direct(i, value),
             Some(Hit::GuideCover(i)) => self.app().guide_cover(i),
+            Some(Hit::GuideFont(name)) => self.app().guide_font(name),
             Some(Hit::GuideSlider(row, track)) => {
                 self.ui.dragging = Some((row, track));
                 let f = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;

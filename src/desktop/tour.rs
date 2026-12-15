@@ -46,7 +46,7 @@ enum Place {
 fn place(step: Step) -> Place {
     match step {
         Step::Welcome => Place::Hero,
-        Step::Style | Step::Customize => Place::Side { right: false },
+        Step::Style | Step::Lyrics => Place::Side { right: false },
         Step::Covers | Step::Scenery => Place::Side { right: true },
         _ => Place::Card,
     }
@@ -297,7 +297,7 @@ fn hero(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, k: f32) {
 }
 
 fn legacy(step: Step) -> bool {
-    !matches!(step, Step::Welcome | Step::Style | Step::Covers | Step::Scenery)
+    !matches!(step, Step::Welcome | Step::Style | Step::Covers | Step::Scenery | Step::Lyrics)
 }
 
 fn progress(ui: &mut Ui, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, alpha: f32) {
@@ -547,6 +547,26 @@ fn setting_row(ui: &mut Ui, pen: &mut Pen, app: &App, label: &str, col: Col, ink
             let total: f32 = widths.iter().sum::<f32>() + 8.0 * s;
             super::settings_view::segmented(ui, pen, ctl, cy, options, &widths, total, get(&app.cfg), &|j| Hit::GuideSet(i, Direct::Choose(j)), &it.label, ink, alpha);
         }
+        Kind::Text { get, .. } => {
+            let current = get(&app.cfg);
+            let mut names = fonts(pen);
+            if !current.is_empty() && !names.contains(&current) {
+                names.push(current.clone());
+            }
+            let mut shown: Vec<String> = vec!["Default".into()];
+            shown.extend(names.iter().cloned());
+            let mut widths: Vec<f32> = shown.iter().map(|o| pen.measure(o, 13.0, 600) + 26.0 * s).collect();
+            while widths.iter().sum::<f32>() + 8.0 * s > ctl.w && shown.len() > 2 {
+                let drop = shown.iter().rposition(|n| *n != current && n != "Default").unwrap_or(shown.len() - 1);
+                shown.remove(drop);
+                widths.remove(drop);
+            }
+            let total: f32 = widths.iter().sum::<f32>() + 8.0 * s;
+            let cur = shown.iter().position(|n| *n == current).unwrap_or(0);
+            let labels: Vec<&str> = shown.iter().map(String::as_str).collect();
+            let picks: Vec<String> = shown.iter().map(|n| if n == "Default" { String::new() } else { n.clone() }).collect();
+            super::settings_view::segmented(ui, pen, ctl, cy, &labels, &widths, total, cur, &|j| Hit::GuideFont(picks[j].clone()), &it.label, ink, alpha);
+        }
         _ => {}
     }
     if !live {
@@ -601,11 +621,29 @@ fn scenery_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f
     y + settings_group(ui, pen, app, &["Motion", "Vibrance", "Dim"], below(col, y), ink)
 }
 
+const SANS: [&str; 7] = ["Inter", "Roboto", "Noto Sans", "Open Sans", "Cantarell", "Ubuntu", "Fira Sans"];
+const SERIF: [&str; 7] = ["Noto Serif", "Lora", "Merriweather", "Playfair Display", "Georgia", "DejaVu Serif", "Liberation Serif"];
+const MONO: [&str; 5] = ["JetBrains Mono", "Fira Code", "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono"];
+
+fn fonts(pen: &mut Pen) -> Vec<String> {
+    let installed: std::collections::HashSet<String> = pen.text.system.db().faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).collect();
+    [&SANS[..], &SERIF[..], &MONO[..]]
+        .iter()
+        .filter_map(|group| group.iter().find(|f| installed.contains(**f)).map(|f| f.to_string()))
+        .collect()
+}
+
+fn lyrics_step(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 {
+    let used = settings_group(ui, pen, app, &["Lyrics size", "Lyrics font", "Alignment", "Glow", "Depth of field"], col, ink);
+    used + footnote(pen, "Everything else, from line spacing to translations, lives in Settings.", below(col, used), ink)
+}
+
 fn step_body(ui: &mut Ui, pen: &mut Pen, app: &App, step: Step, col: Col, ink: &Ink) -> f32 {
     match step {
         Step::Style => style_step(ui, pen, app, col, ink),
         Step::Covers => covers_step(ui, pen, app, col, ink),
         Step::Scenery => scenery_step(ui, pen, app, col, ink),
+        Step::Lyrics => lyrics_step(ui, pen, app, col, ink),
         _ => 0.0,
     }
 }

@@ -2600,6 +2600,15 @@ impl App {
         self.dirty = true;
     }
 
+    pub fn guide_font(&mut self, name: String) {
+        let old = self.cfg.clone();
+        self.cfg.desktop.font_family = name;
+        if self.cfg.desktop.font_family != old.desktop.font_family {
+            self.apply_config(&old);
+        }
+        self.dirty = true;
+    }
+
     pub fn leave_onboarding(&mut self, skipped: bool) {
         if !crate::front::desktop() {
             self.finish_onboarding(skipped);

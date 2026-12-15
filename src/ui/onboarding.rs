@@ -26,6 +26,7 @@ pub enum Step {
     Style,
     Covers,
     Scenery,
+    Lyrics,
     Lyrminal,
     Terminal,
     Player,
@@ -36,7 +37,7 @@ pub enum Step {
     Done,
 }
 
-const DESKTOP_STEPS: [Step; 9] = [Step::Welcome, Step::Style, Step::Covers, Step::Scenery, Step::Customize, Step::Player, Step::Providers, Step::Library, Step::Done];
+const DESKTOP_STEPS: [Step; 9] = [Step::Welcome, Step::Style, Step::Covers, Step::Scenery, Step::Lyrics, Step::Player, Step::Providers, Step::Library, Step::Done];
 const PIXEL_STEPS: [Step; 6] = [Step::Player, Step::Providers, Step::Library, Step::Song, Step::Customize, Step::Done];
 const CELL_STEPS: [Step; 7] = [
     Step::Terminal,
@@ -50,7 +51,7 @@ const CELL_STEPS: [Step; 7] = [
 
 impl Step {
     pub fn demo(self) -> bool {
-        matches!(self, Step::Style | Step::Covers | Step::Scenery | Step::Customize)
+        matches!(self, Step::Style | Step::Covers | Step::Scenery | Step::Lyrics)
     }
 
     pub fn title(self) -> &'static str {
@@ -59,6 +60,7 @@ impl Step {
             Step::Style => "Pick a style",
             Step::Covers => "Your album cover",
             Step::Scenery => "The background",
+            Step::Lyrics => "The words",
             Step::Lyrminal => "Coming from Lyrminal",
             Step::Terminal => "Your terminal",
             Step::Player => "Your music player",
@@ -242,6 +244,18 @@ impl Onboarding {
             Step::Scenery => {
                 for label in ["Background", "Motion", "Vibrance", "Dim"] {
                     rows.extend(setting("Scenery", label));
+                }
+                rows.extend([Row::Next, Row::Back, Row::Skip]);
+            }
+            Step::Lyrics => {
+                for (section, label) in [
+                    ("Window", "Lyrics size"),
+                    ("Window", "Lyrics font"),
+                    ("Appearance", "Alignment"),
+                    ("Appearance", "Glow"),
+                    ("Window", "Depth of field"),
+                ] {
+                    rows.extend(setting(section, label));
                 }
                 rows.extend([Row::Next, Row::Back, Row::Skip]);
             }
@@ -507,6 +521,7 @@ pub fn row_desc(row: &Row, step: Step, app: &App) -> String {
             Step::Style => "Go on to the album cover.".into(),
             Step::Covers => "Go on to the background.".into(),
             Step::Scenery => "Go on to the lyrics.".into(),
+            Step::Lyrics => "Go on to your music.".into(),
             Step::Lyrminal => "Go on with the tour.".into(),
             Step::Terminal => "Go on and pick your music player.".into(),
             Step::Player if app.snapshot.is_none() && crate::front::desktop() => {
@@ -565,7 +580,7 @@ pub fn status(step: Step, app: &App, found_at: Option<Instant>) -> Vec<(Tone, St
     let mut out = Vec::new();
     let spin = spinner(app);
     match step {
-        Step::Welcome | Step::Style | Step::Covers | Step::Scenery => {}
+        Step::Welcome | Step::Style | Step::Covers | Step::Scenery | Step::Lyrics => {}
         Step::Lyrminal => {
             if let Some(g) = app.guide.as_ref() {
                 let found: Vec<&str> = Part::ALL.into_iter().filter(|p| p.get(&g.available)).map(part_label).collect();
@@ -698,6 +713,7 @@ pub fn intro(step: Step, app: &App, side: bool) -> String {
         Step::Welcome => "Lyrics that move with your music. Let's take a quick look around.".into(),
         Step::Style => format!("This is how the words move. Pick one and watch the lyrics {place}."),
         Step::Scenery => "The colours behind everything come from the album cover. Pick how they move.".into(),
+        Step::Lyrics => format!("A few quick tweaks for the lyrics {place}."),
         Step::Covers => format!("This is where your cover lives, {}. Pick how it shows.", if side { "on the left" } else { "above" }),
         Step::Lyrminal => "Rhylo is the new name of Lyrminal, and your Lyrminal files are still here. Bring over what you want to keep, or start from scratch. Either way, Lyrminal's own files are left as they are.".into(),
         Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Rhylo draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),
