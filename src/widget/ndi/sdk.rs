@@ -1,0 +1,164 @@
+use std::ffi::{CStr, CString, c_char, c_float, c_int, c_void};
+use std::path::PathBuf;
+use std::ptr;
+
+use anyhow::{Result, anyhow};
+
+const FOURCC_BGRA: u32 = u32::from_le_bytes(*b"BGRA");
+const PROGRESSIVE: c_int = 1;
+const SYNTHESIZE_TIMECODE: i64 = i64::MAX;
+
+#[repr(C)]
+struct SendCreate {
+    name: *const c_char,
+    groups: *const c_char,
+    clock_video: bool,
+    clock_audio: bool,
+}
+
+#[repr(C)]
+struct VideoFrame {
+    xres: c_int,
+    yres: c_int,
+    fourcc: u32,
+    frame_rate_n: c_int,
+    frame_rate_d: c_int,
+    picture_aspect_ratio: c_float,
+    frame_format_type: c_int,
+    timecode: i64,
+    data: *const u8,
+    line_stride: c_int,
+    metadata: *const c_char,
+    timestamp: i64,
+}
+
+type Instance = *mut c_void;
+
+struct Api {
+    initialize: unsafe extern "C" fn() -> bool,
+    destroy: unsafe extern "C" fn(),
+    send_create: unsafe extern "C" fn(*const SendCreate) -> Instance,
+    send_destroy: unsafe extern "C" fn(Instance),
+    send_video_async: unsafe extern "C" fn(Instance, *const VideoFrame),
+    connections: unsafe extern "C" fn(Instance, u32) -> c_int,
+}
+
+fn candidates() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for (var, file) in [("NDI_RUNTIME_DIR_V6", "libndi.so.6"), ("NDI_RUNTIME_DIR_V5", "libndi.so.5")] {
+        if let Some(dir) = std::env::var_os(var) {
+            out.push(PathBuf::from(dir).join(file));
+        }
+    }
+    out.extend(["libndi.so.6", "libndi.so.5", "libndi.so"].map(PathBuf::from));
+    out
+}
+
+unsafe fn symbol<T: Copy>(lib: *mut c_void, name: &CStr) -> Result<T> {
+    let f = unsafe { libc::dlsym(lib, name.as_ptr()) };
+    if f.is_null() {
+        return Err(anyhow!("the NDI runtime has no {}; it may be too old, NDI 5 or newer is needed", name.to_string_lossy()));
+    }
+    Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&f) })
+}
+
+impl Api {
+    fn load() -> Result<Self> {
+        let lib = candidates()
+            .into_iter()
+            .filter_map(|p| CString::new(p.into_os_string().into_encoded_bytes()).ok())
+            .map(|p| unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) })
+            .find(|h| !h.is_null())
+            .ok_or_else(|| {
+                anyhow!("--ndi needs the NDI runtime (libndi.so.6), which isn't installed or isn't on the library path; get it from ndi.video or your distribution (e.g. ndi-sdk on the AUR), or point NDI_RUNTIME_DIR_V6 at its folder")
+            })?;
+        unsafe {
+            Ok(Self {
+                initialize: symbol(lib, c"NDIlib_initialize")?,
+                destroy: symbol(lib, c"NDIlib_destroy")?,
+                send_create: symbol(lib, c"NDIlib_send_create")?,
+                send_destroy: symbol(lib, c"NDIlib_send_destroy")?,
+                send_video_async: symbol(lib, c"NDIlib_send_send_video_async_v2")?,
+                connections: symbol(lib, c"NDIlib_send_get_no_connections")?,
+            })
+        }
+    }
+}
+
+pub struct Sender {
+    api: Api,
+    instance: Instance,
+    frames: [Vec<u8>; 2],
+    back: usize,
+    rate: (c_int, c_int),
+}
+
+impl Sender {
+    pub fn new(source: &str, fps: f32) -> Result<Self> {
+        let api = Api::load()?;
+        if !unsafe { (api.initialize)() } {
+            return Err(anyhow!("the NDI runtime refused to start; it needs a CPU with SSE4.2"));
+        }
+        let name = CString::new(source).map_err(|_| anyhow!("the NDI source name can't contain a NUL character"))?;
+        let create = SendCreate {
+            name: name.as_ptr(),
+            groups: ptr::null(),
+            clock_video: false,
+            clock_audio: false,
+        };
+        let instance = unsafe { (api.send_create)(&create) };
+        if instance.is_null() {
+            unsafe { (api.destroy)() };
+            return Err(anyhow!("the NDI runtime couldn't create the source “{source}”"));
+        }
+        let mut sender = Self {
+            api,
+            instance,
+            frames: [Vec::new(), Vec::new()],
+            back: 0,
+            rate: (60, 1),
+        };
+        sender.set_fps(fps);
+        Ok(sender)
+    }
+
+    pub fn set_fps(&mut self, fps: f32) {
+        self.rate = ((fps as f64 * 1000.0).round() as c_int, 1000);
+    }
+
+    pub fn connections(&self) -> u32 {
+        unsafe { (self.api.connections)(self.instance, 0) }.max(0) as u32
+    }
+
+    pub fn send(&mut self, width: u32, height: u32, fill: impl FnOnce(&mut [u8])) {
+        let frame = &mut self.frames[self.back];
+        frame.resize(width as usize * height as usize * 4, 0);
+        fill(frame);
+        let video = VideoFrame {
+            xres: width as c_int,
+            yres: height as c_int,
+            fourcc: FOURCC_BGRA,
+            frame_rate_n: self.rate.0,
+            frame_rate_d: self.rate.1,
+            picture_aspect_ratio: 0.0,
+            frame_format_type: PROGRESSIVE,
+            timecode: SYNTHESIZE_TIMECODE,
+            data: frame.as_ptr(),
+            line_stride: (width * 4) as c_int,
+            metadata: ptr::null(),
+            timestamp: 0,
+        };
+        unsafe { (self.api.send_video_async)(self.instance, &video) };
+        self.back ^= 1;
+    }
+}
+
+impl Drop for Sender {
+    fn drop(&mut self) {
+        unsafe {
+            (self.api.send_video_async)(self.instance, ptr::null());
+            (self.api.send_destroy)(self.instance);
+            (self.api.destroy)();
+        }
+    }
+}

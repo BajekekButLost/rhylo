@@ -7,7 +7,7 @@ use winit::window::Window;
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 pub struct Gpu {
-    pub surface: wgpu::Surface<'static>,
+    pub surface: Option<wgpu::Surface<'static>>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub config: wgpu::SurfaceConfiguration,
@@ -36,12 +36,7 @@ impl Gpu {
             }))
             .context("no graphics adapter can draw to this window")?,
         };
-        let (device, queue) = futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("rhylo"),
-            required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
-            ..Default::default()
-        }))
-        .context("opening the graphics device")?;
+        let (device, queue) = open_device(&adapter)?;
         let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats
@@ -67,11 +62,40 @@ impl Gpu {
         let info = adapter.get_info();
         Ok(Self {
             adapter: format!("{} · {:?}", info.name, info.backend),
-            surface,
+            surface: Some(surface),
             device,
             queue,
             config,
             translucent: alpha == wgpu::CompositeAlphaMode::PreMultiplied,
+        })
+    }
+
+    pub fn headless(size: (u32, u32), format: wgpu::TextureFormat) -> Result<Self> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            ..Default::default()
+        }))
+        .context("no graphics adapter is available")?;
+        let (device, queue) = open_device(&adapter)?;
+        let info = adapter.get_info();
+        Ok(Self {
+            adapter: format!("{} · {:?}", info.name, info.backend),
+            surface: None,
+            device,
+            queue,
+            config: wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                format,
+                color_space: Default::default(),
+                width: size.0.max(1),
+                height: size.1.max(1),
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,
+                view_formats: Vec::new(),
+            },
+            translucent: true,
         })
     }
 
@@ -82,16 +106,35 @@ impl Gpu {
         }
         self.config.width = w;
         self.config.height = h;
-        self.surface.configure(&self.device, &self.config);
+        if let Some(s) = self.surface.as_ref() {
+            s.configure(&self.device, &self.config);
+        }
     }
 
-    pub fn reconfigure(&self) {
-        self.surface.configure(&self.device, &self.config);
+    pub fn acquire(&self) -> Option<wgpu::SurfaceTexture> {
+        let surface = self.surface.as_ref()?;
+        match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                surface.configure(&self.device, &self.config);
+                None
+            }
+            _ => None,
+        }
     }
 
     pub fn size(&self) -> (u32, u32) {
         (self.config.width, self.config.height)
     }
+}
+
+fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
+    futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("rhylo"),
+        required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+        ..Default::default()
+    }))
+    .context("opening the graphics device")
 }
 
 fn display_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface) -> Option<wgpu::Adapter> {
