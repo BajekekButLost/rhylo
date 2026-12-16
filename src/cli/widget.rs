@@ -167,7 +167,7 @@ pub struct Ndi {
         help = "Stream the widget as an NDI source instead of showing it on screen; needs the NDI runtime (libndi) but no Wayland session. Placement options are ignored [default source name: Rhylo, or Rhylo NAME with --name]"
     )]
     pub ndi: Option<String>,
-    #[arg(long, value_name = "FPS", help = "Frames per second sent while the lyrics move, 1 to 240; nothing is sent while they stand still [default: 60]")]
+    #[arg(long, value_name = "FPS", help = "Frames per second sent while a song plays, 1 to 240; while paused only about 2 frames a second go out [default: 60]")]
     pub ndi_fps: Option<String>,
     #[arg(long, value_name = "MULTIPLE", help = "Stream at this multiple of --size, 0.25 to 4, like a display scale: 2 sends a 900x200 widget as 1800x400 with everything twice as big [default: 1]")]
     pub ndi_scale: Option<String>,

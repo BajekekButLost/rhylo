@@ -388,14 +388,14 @@ These are for setups without a shell talking to the socket. To soften only where
 | Option | What it does |
 | --- | --- |
 | `--ndi [SOURCE]` | Stream the widget as an NDI source instead of showing it on screen. Receivers list it as `HOST (SOURCE)`. Without a name it is `Rhylo`, or `Rhylo NAME` with `--name` |
-| `--ndi-fps <FPS>` | Frames per second sent while the lyrics move, 1 to 240. Default `60` |
+| `--ndi-fps <FPS>` | Frames per second sent while a song plays, 1 to 240. Default `60` |
 | `--ndi-scale <MULTIPLE>` | Stream at this multiple of `--size`, 0.25 to 4, like a display scale: `2` sends a 900x200 widget as 1800x400 with everything twice as big. Default `1` |
 
 The stream has a real alpha channel, so with `--background none` receivers that keep alpha can lay the lyrics over their own picture. Rendering happens off screen on the GPU, so it runs without a Wayland session or a compositor, but it still needs the D-Bus session bus to see the players.
 
 It needs the NDI runtime, `libndi.so.6` (NDI 5 works too), which Rhylo loads when the widget starts. Install it from [ndi.video](https://ndi.video) or your distribution, e.g. `ndi-sdk` on the AUR. When it isn't on the library path, point `NDI_RUNTIME_DIR_V6` at its folder.
 
-`--size` needs a fixed width and height, and `--output`, `--layer`, `--anchor` and `--margin` are ignored. Nothing is drawn or sent while no receiver is connected or the lyrics stand still; receivers keep showing the last frame, and a receiver that connects gets one right away. `ndi` can't change while the widget runs, but `size`, `ndi-fps` and `ndi-scale` can, over the socket.
+`--size` needs a fixed width and height, and `--output`, `--layer`, `--anchor` and `--margin` are ignored. Nothing is drawn or sent while no receiver is connected. While a song plays, frames go out at `--ndi-fps`; while it's paused, a connected receiver still gets about 2 frames a second. A receiver that connects gets a frame right away. `ndi` can't change while the widget runs, but `size`, `ndi-fps` and `ndi-scale` can, over the socket.
 
 ### Settings for this widget
 
