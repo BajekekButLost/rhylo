@@ -27,9 +27,10 @@ struct Ndi {
 }
 
 pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
-    let sender = Sender::new(&source, opts.ndi_fps)?;
     let size = opts.ndi_size();
+    let fps = opts.ndi_fps;
     let (core, events) = Core::start(opts, launch)?;
+    let sender = Sender::new(&source, fps)?;
     let capture = Capture::new(size)?;
     let mut event_loop: EventLoop<Ndi> = EventLoop::try_new().context("starting the event loop")?;
     event_loop
