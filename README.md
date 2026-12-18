@@ -463,6 +463,7 @@ In Settings → Window:
 | Notification position | Where short messages appear: `top`, `bottom` (the default) or a corner. They move aside so they never cover the controls |
 | Style switch | Shows a Rise / Flow switch in the status bar (off by default) |
 | Background vocals button | Shows a button in the status bar that hides or shows background vocals when the song has them (off by default) |
+| Volume slider | Shows a volume slider with the playback controls, under them in the side by side layout and next to the progress bar when stacked (on by default). It only appears when the player lets Rhylo change its volume |
 | Lyrics size | Size of the lyrics in points (40 by default). The interface follows your display scale |
 | Font / Font weight | Font family and weight of the lyrics and the interface. An empty font picks a clean sans-serif font that is installed |
 | Depth of field | Lines further from the one being sung drift slightly out of focus |
