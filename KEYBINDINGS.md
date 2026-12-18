@@ -95,8 +95,11 @@ These need Settings → Controls → Playback controls, which is on by default. 
 | `Space` | Play / pause |
 | `h` `l` / `←` `→` | Seek backward / forward |
 | `n` `N` | Next / previous track |
+| `-` `+` | Volume down / up by 5%, when the player exposes its volume |
+| `M` | Mute / unmute |
 | `Enter` | While scrolling, jump to the line under the cursor (terminal only) |
 | Click the progress bar | Seek; drag along it to scrub |
+| Click the volume slider | Set the volume; drag along it or scroll over it to adjust, click its speaker icon to mute (desktop only) |
 | Click a lyric | Jump to that line or word |
 
 ## Mouse in the terminal

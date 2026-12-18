@@ -186,6 +186,7 @@ pub struct Snapshot {
     pub caps: Capabilities,
     pub shuffle: Option<bool>,
     pub repeat: Option<Repeat>,
+    pub volume: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -194,6 +195,7 @@ pub enum PlayerEvent {
     Players(Vec<PlayerInfo>),
     Active(Option<Snapshot>),
     Position { position: f64, at: Instant, seeked: bool },
+    Volume(f64),
     Error(String),
 }
 
@@ -207,6 +209,7 @@ pub enum PlayerCommand {
     SetPosition(f64),
     SetShuffle(bool),
     SetRepeat(Repeat),
+    SetVolume(f64),
 }
 
 pub fn choose<'a>(players: &'a [PlayerInfo], cfg: &PlayerConfig, current: Option<&str>) -> Option<&'a PlayerInfo> {
@@ -351,6 +354,7 @@ mod tests {
                 }
                 PlayerEvent::Active(None) => println!("active none"),
                 PlayerEvent::Position { position, seeked, .. } => println!("position {position:.3} seeked={seeked}"),
+                PlayerEvent::Volume(v) => println!("volume {v:.2}"),
                 PlayerEvent::Error(e) => println!("error {e}"),
             }
         }

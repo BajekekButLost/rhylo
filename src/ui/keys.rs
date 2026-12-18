@@ -29,6 +29,8 @@ pub enum Action {
     Previous,
     Shuffle,
     Repeat,
+    Volume(i8),
+    Mute,
     SeekToCursor,
     Fullscreen,
 }
@@ -95,6 +97,8 @@ pub const HELP: &[BindingGroup] = &[
             Binding { keys: "Space", desc: "Play / pause" },
             Binding { keys: "h l  ← →", desc: "Seek backward / forward" },
             Binding { keys: "n N", desc: "Next / previous track" },
+            Binding { keys: "- +", desc: "Volume down / up" },
+            Binding { keys: "M", desc: "Mute / unmute" },
             Binding { keys: "Enter", desc: "Jump to the line under the cursor while scrolling" },
             Binding { keys: "Click bar", desc: "Seek; drag along the progress bar to scrub" },
             Binding { keys: "Click lyric", desc: "Jump to that line or word (Settings → Scrolling)" },
@@ -163,6 +167,9 @@ fn terminal(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('l') | KeyCode::Right => Action::Seek(1),
         KeyCode::Char('n') => Action::Next,
         KeyCode::Char('N') => Action::Previous,
+        KeyCode::Char('-') => Action::Volume(-1),
+        KeyCode::Char('+') => Action::Volume(1),
+        KeyCode::Char('M') => Action::Mute,
         KeyCode::Enter => Action::SeekToCursor,
         _ => return None,
     })
