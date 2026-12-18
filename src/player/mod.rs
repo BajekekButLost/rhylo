@@ -186,6 +186,7 @@ pub struct Snapshot {
     pub caps: Capabilities,
     pub shuffle: Option<bool>,
     pub repeat: Option<Repeat>,
+    pub volume: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -207,6 +208,7 @@ pub enum PlayerCommand {
     SetPosition(f64),
     SetShuffle(bool),
     SetRepeat(Repeat),
+    SetVolume(f64),
 }
 
 pub fn choose<'a>(players: &'a [PlayerInfo], cfg: &PlayerConfig, current: Option<&str>) -> Option<&'a PlayerInfo> {

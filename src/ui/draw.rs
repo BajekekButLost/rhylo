@@ -1581,6 +1581,7 @@ mod tests {
                 caps: Default::default(),
                 shuffle: None,
                 repeat: None,
+                volume: None,
             }))
         };
         app.on_player(snapshot(track.clone()));

@@ -36,6 +36,8 @@ const SYNC_CACHE_FOR: Duration = Duration::from_secs(300);
 type SyncCache = (String, Instant, Vec<(String, Vec<Candidate>)>);
 const MOUSE_SCROLL_ROWS: f64 = 4.0;
 const CONFIG_CHECK_EVERY: Duration = Duration::from_secs(1);
+const VOLUME_HOLD: Duration = Duration::from_millis(800);
+pub const VOLUME_STEP: f64 = 0.05;
 
 pub enum LyricsState {
     NoPlayer,
@@ -211,6 +213,8 @@ pub struct App {
     pub dirty: bool,
     pub progress_bar: Option<(u16, u16, u16)>,
     pub scrub: Option<f64>,
+    volume_hold: Option<(f64, Instant)>,
+    unmuted: Option<f64>,
     pub ui: UiHits,
     pub update: UpdateStatus,
     pub covers_usage: Option<u64>,
@@ -300,6 +304,8 @@ impl App {
             dirty: true,
             progress_bar: None,
             scrub: None,
+            volume_hold: None,
+            unmuted: None,
             ui: UiHits::default(),
             update: UpdateStatus::Idle,
             covers_usage: None,
@@ -724,6 +730,14 @@ impl App {
                             self.load_artwork();
                         }
                     }
+                }
+                let mut s = s;
+                if let Some((v, at)) = self.volume_hold
+                    && !changed_player
+                    && at.elapsed() < VOLUME_HOLD
+                    && s.volume.is_some()
+                {
+                    s.volume = Some(v);
                 }
                 self.snapshot = Some(s);
             }
@@ -2241,6 +2255,60 @@ impl App {
         self.dirty = true;
     }
 
+    pub fn volume(&self) -> Option<f64> {
+        self.snapshot.as_ref().and_then(|s| s.volume)
+    }
+
+    fn volume_control(&mut self, announce: bool) -> Option<f64> {
+        if !self.controls_allowed() {
+            return None;
+        }
+        let current = self.volume();
+        if current.is_none() && announce {
+            let name = self.snapshot.as_ref().map(|s| s.player.display_name()).unwrap_or_default();
+            self.notify(format!("{name} does not expose its volume"));
+        }
+        current
+    }
+
+    pub fn set_volume(&mut self, value: f64, announce: bool) {
+        let Some(current) = self.volume_control(announce) else { return };
+        let value = (value.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        if value > 0.0 {
+            self.unmuted = None;
+        } else if current > 0.0 {
+            self.unmuted = Some(current);
+        }
+        if let Some(s) = self.snapshot.as_mut() {
+            s.volume = Some(value);
+        }
+        self.volume_hold = Some((value, Instant::now()));
+        if (value - current).abs() > f64::EPSILON {
+            self.command(PlayerCommand::SetVolume(value));
+        }
+        if announce {
+            self.notify(if value > 0.0 { format!("Volume {}%", (value * 100.0).round()) } else { "Muted".into() });
+        }
+        self.dirty = true;
+    }
+
+    pub fn nudge_volume(&mut self, steps: f64, announce: bool) {
+        if let Some(current) = self.volume_control(announce) {
+            self.set_volume(current + steps * VOLUME_STEP, announce);
+        }
+    }
+
+    pub fn toggle_mute(&mut self, announce: bool) {
+        match self.volume_control(announce) {
+            Some(v) if v > 0.0 => self.set_volume(0.0, announce),
+            Some(_) => {
+                let back = self.unmuted.filter(|v| *v > 0.0).unwrap_or(0.5);
+                self.set_volume(back, announce);
+            }
+            None => {}
+        }
+    }
+
     pub fn can_control(&self) -> bool {
         self.demo.is_some() || (self.cfg.controls.enabled && self.snapshot.as_ref().is_some_and(|s| s.caps.can_control))
     }
@@ -3066,6 +3134,7 @@ mod tests {
             caps: Default::default(),
             shuffle: None,
             repeat: None,
+            volume: None,
         }))
     }
 

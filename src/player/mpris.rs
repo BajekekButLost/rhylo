@@ -51,6 +51,10 @@ trait Player {
     fn loop_status(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn set_loop_status(&self, value: &str) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn volume(&self) -> zbus::Result<f64>;
+    #[zbus(property)]
+    fn set_volume(&self, value: f64) -> zbus::Result<()>;
 
     #[zbus(signal)]
     fn seeked(&self, position: i64) -> zbus::Result<()>;
@@ -261,6 +265,7 @@ async fn snapshot(player: &PlayerProxy<'_>, info: &PlayerInfo) -> Snapshot {
         caps,
         shuffle: player.shuffle().await.ok(),
         repeat: player.loop_status().await.ok().as_deref().and_then(Repeat::parse),
+        volume: player.volume().await.ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)),
     }
 }
 
@@ -556,6 +561,7 @@ async fn control(sel: &Selected, cmd: PlayerCommand) -> zbus::Result<()> {
         }
         PlayerCommand::SetShuffle(on) => sel.player.set_shuffle(on).await,
         PlayerCommand::SetRepeat(mode) => sel.player.set_loop_status(mode.as_str()).await,
+        PlayerCommand::SetVolume(v) => sel.player.set_volume(v.clamp(0.0, 1.0)).await,
         PlayerCommand::Reconfigure(_) => Ok(()),
     }
 }

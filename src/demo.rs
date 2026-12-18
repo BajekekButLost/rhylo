@@ -65,6 +65,7 @@ pub fn snapshot(playing: bool, position: f64) -> Snapshot {
         },
         shuffle: None,
         repeat: None,
+        volume: None,
     }
 }
 
