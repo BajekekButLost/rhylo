@@ -265,13 +265,19 @@ A waybar module, for example:
 
 ## `rhylo update`
 
-Checks GitHub for a newer release and installs it over the running binary, the same way as the in-app updater. The download is checked with `--version` before it replaces anything. It asks before installing.
+Checks GitHub for a newer release and installs it the same way as the in-app updater. It asks before installing.
+
+What it installs depends on how Rhylo was installed:
+
+- **Install script or prebuilt binary**: downloads the new binary and installs it over the running one. The download is checked with `--version` before it replaces anything.
+- **`.deb`, `.rpm` or pacman package from GitHub**: downloads the new package and installs it with `apt-get`, `dnf` (or `rpm`) or `pacman` through `sudo`, which may ask for your password.
+- **Anything else** (Fedora COPR, Flatpak, AppImage, Nix, other package managers): installs nothing. It prints the new version, how to update that kind of install, and, where there is one, the command to run (such as `sudo dnf upgrade --refresh rhylo`) and the file to download, then exits with 1. It exits with 0 when Rhylo is up to date.
 
 | Option | What it does |
 | --- | --- |
 | `-y`, `--yes` | Install without asking. Needed when stdin isn't a terminal |
 | `--check` | Only check. Exits with 0 when up to date, 1 when a new release is out and 2 when the check fails |
-| `--from-source` | Build the release on this machine with `cargo` instead of downloading the prebuilt binary. Needs `cargo` and `tar`. Used automatically when there's no prebuilt binary for your system |
+| `--from-source` | Build the release on this machine with `cargo` instead of downloading the prebuilt binary. Needs `cargo` and `tar`. Used automatically when there's no prebuilt binary for your system. Only for copies from the install script or a prebuilt binary |
 | `--version <vX.Y.Z>` | Install this release instead of the latest, even an older one |
 | `--force` | Install even when that version is already installed |
 

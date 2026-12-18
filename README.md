@@ -110,13 +110,15 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 
 ## Installation
 
+Every release ships prebuilt binaries, `.deb`, `.rpm` and pacman packages, a Flatpak bundle and an AppImage, all for Linux x86_64 and aarch64. Pick whichever suits your system; [Updating](#updating) explains how each one gets new versions.
+
 ### Install script
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BajekekButLost/rhylo/main/install.sh | sh
 ```
 
-It downloads the latest release to `~/.local/bin/rhylo`. Where there's no prebuilt binary (anything other than Linux x86_64), it builds from source with `cargo` instead. Run the same command again to update, or [update from inside the app](#updating).
+It downloads the latest release to `~/.local/bin/rhylo` and adds Rhylo to your app launcher with its icon. Where there's no prebuilt binary (anything other than Linux x86_64 and aarch64), it builds from source with `cargo` instead. Run the same command again to update, or [update from inside the app](#updating).
 
 Pass options after `sh -s --`:
 
@@ -130,12 +132,78 @@ curl -fsSL https://raw.githubusercontent.com/BajekekButLost/rhylo/main/install.s
 | `-d`, `--dir <path>` | Install somewhere other than `~/.local/bin` |
 | `-s`, `--from-source` | Build with `cargo` even when a prebuilt binary exists |
 | `-f`, `--force` | Reinstall even if that version is already installed |
+| `--no-desktop` | Skip the app launcher entry and icon |
 
 `RHYLO_VERSION` and `RHYLO_INSTALL_DIR` work the same as `--version` and `--dir`.
 
+### Packages
+
+Download the package for your system from the [latest release](https://github.com/BajekekButLost/rhylo/releases/latest). The commands below use x86_64; on ARM, take the `aarch64` file instead. The packages need glibc 2.35 or newer (Debian 12, Ubuntu 22.04, Fedora 36 and later) and list the optional extras (WebKitGTK, `ffmpeg`, `wl-clipboard`) as recommended packages, or optional dependencies on Arch, which `pacman` doesn't install for you.
+
+| System | File | Install with |
+| --- | --- | --- |
+| Debian, Ubuntu | `rhylo-vX.Y.Z-x86_64.deb` | `sudo apt install ./rhylo-v*-x86_64.deb` |
+| Fedora | `rhylo-vX.Y.Z-x86_64.rpm` | `sudo dnf install ./rhylo-v*-x86_64.rpm` |
+| Arch | `rhylo-vX.Y.Z-x86_64.pkg.tar.zst` | `sudo pacman -U rhylo-v*-x86_64.pkg.tar.zst` |
+
+`SHA256SUMS` in the same release lists the checksum of every file.
+
+### Fedora COPR
+
+```sh
+sudo dnf copr enable bajekek/rhylo
+sudo dnf install rhylo
+```
+
+Rhylo is built from source for every release, and `dnf upgrade` keeps it up to date.
+
+### Flatpak
+
+```sh
+flatpak install --user rhylo-v*-x86_64.flatpak
+flatpak run com.Bajekek.Rhylo
+```
+
+The bundle runs on the GNOME runtime from Flathub, which Flatpak offers to install with it. It comes with `ffmpeg` and the clipboard tools, and it can read (but not write) files in your home folder, so local syncs outside it can't be imported.
+
+### AppImage
+
+```sh
+chmod +x rhylo-v*-x86_64.AppImage
+./rhylo-v*-x86_64.AppImage
+```
+
+### Nix
+
+Rhylo has a flake for x86_64 and aarch64 Linux:
+
+```sh
+nix run github:BajekekButLost/rhylo
+nix profile install github:BajekekButLost/rhylo
+```
+
+On NixOS, add the flake as an input and turn on its module:
+
+```nix
+{
+  inputs.rhylo.url = "github:BajekekButLost/rhylo";
+
+  outputs = { nixpkgs, rhylo, ... }: {
+    nixosConfigurations.my-machine = nixpkgs.lib.nixosSystem {
+      modules = [
+        rhylo.nixosModules.default
+        { programs.rhylo.enable = true; }
+      ];
+    };
+  };
+}
+```
+
+There's also `rhylo.overlays.default`, which adds `pkgs.rhylo`, and `nix develop` opens a shell with everything needed to build it.
+
 ### Prebuilt binary
 
-Download `rhylo-vX.Y.Z-x86_64-linux` from the [latest release](https://github.com/BajekekButLost/rhylo/releases/latest), then:
+Download `rhylo-vX.Y.Z-x86_64-linux` (or `-aarch64-linux`) from the [latest release](https://github.com/BajekekButLost/rhylo/releases/latest), then:
 
 ```sh
 chmod +x rhylo-v*-x86_64-linux
@@ -143,7 +211,7 @@ mv rhylo-v*-x86_64-linux ~/.local/bin/rhylo
 rhylo --version
 ```
 
-Only Linux x86_64 binaries are published. On anything else, build from source.
+Only Linux x86_64 and aarch64 binaries are published. On anything else, build from source.
 
 ### From source
 
@@ -159,14 +227,25 @@ To update, pull and run the same `cargo install` command again.
 
 ### Updating
 
-Rhylo looks for a new release on GitHub when it starts and every 12 hours while it runs. When the start-up check finds one, the window opens an update dialog with the release notes of every version you would get, where you can update, choose later or skip that version. Later checks only say so and show "update vX.Y.Z" in the status bar; click that to open the same dialog. Settings → Updates shows the same release notes too. In the terminal, press `U` to open Settings → Updates and press Enter there to download it. The download is checked with `--version` before it replaces the running copy, and the same button (or Enter) once more restarts into the new version. Otherwise the new version starts the next time you open Rhylo.
+Rhylo looks for a new release on GitHub when it starts and every 12 hours while it runs. When the start-up check finds one, the window opens an update dialog with the release notes of every version you would get, where you can update, choose later or skip that version. Later checks only say so and show "update vX.Y.Z" in the status bar; click that to open the same dialog. Settings → Updates shows the same release notes too. In the terminal, press `U` to open Settings → Updates and press Enter there to download it. The same button (or Enter) once more restarts into the new version. Otherwise the new version starts the next time you open Rhylo.
+
+What updating does depends on how you installed Rhylo:
+
+| Installed with | How it updates |
+| --- | --- |
+| Install script, prebuilt binary | Downloads the new binary for your system, checks it with `--version` and replaces the running copy. Needs write access to the folder Rhylo is in |
+| `.deb`, `.rpm` or pacman package from GitHub | Downloads the new package and installs it with `apt-get`, `dnf` (or `rpm`) or `pacman`, asking for your password first |
+| Fedora COPR | Shows `sudo dnf upgrade --refresh rhylo` to copy and run |
+| Flatpak | Links the new `.flatpak` and copies the `flatpak install --reinstall` command that installs it |
+| AppImage | Only tells you about the new version and links its release. Download the new AppImage and use it in place of the old one |
+| Nix | Tells you to update your flake input or channel |
+| Other package managers | Tells you to update from your package manager |
+| `cargo build` (running from `target/`) | Doesn't update itself; pull and rebuild |
 
 - **Check for updates** (on by default): turn it off and Rhylo never contacts GitHub on its own. Clicking "Rhylo update" (Enter in the terminal) still checks by hand.
-- **Install updates automatically** (off by default): download and install a new release as soon as it is found.
+- **Install updates automatically** (off by default): download and install a new release as soon as it is found. Only copies from the install script or a prebuilt binary do this; the others wait for you.
 
-In-app updates need a prebuilt binary for your system (Linux x86_64) and write access to the folder Rhylo is in. Builds running from a `cargo build` `target/` folder don't update themselves; pull and rebuild them instead.
-
-From a shell, `rhylo update` does the same, and `rhylo update --from-source` builds the release on your machine with `cargo` instead. It also works where there's no prebuilt binary. See [CLI.md](CLI.md#rhylo-update) for its options.
+From a shell, `rhylo update` does the same, and for copies from the install script, `rhylo update --from-source` builds the release on your machine with `cargo` instead. It also works where there's no prebuilt binary. See [CLI.md](CLI.md#rhylo-update) for its options.
 
 ## Quick start
 
