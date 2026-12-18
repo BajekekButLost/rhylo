@@ -37,6 +37,7 @@ type SyncCache = (String, Instant, Vec<(String, Vec<Candidate>)>);
 const MOUSE_SCROLL_ROWS: f64 = 4.0;
 const CONFIG_CHECK_EVERY: Duration = Duration::from_secs(1);
 const VOLUME_HOLD: Duration = Duration::from_millis(800);
+const VOLUME_THROTTLE: Duration = Duration::from_millis(80);
 pub const VOLUME_STEP: f64 = 0.05;
 
 pub enum LyricsState {
@@ -215,6 +216,8 @@ pub struct App {
     pub scrub: Option<f64>,
     volume_hold: Option<(f64, Instant)>,
     unmuted: Option<f64>,
+    volume_sent: Option<Instant>,
+    volume_pending: Option<f64>,
     pub volume_slider: bool,
     pub ui: UiHits,
     pub update: UpdateStatus,
@@ -307,6 +310,8 @@ impl App {
             scrub: None,
             volume_hold: None,
             unmuted: None,
+            volume_sent: None,
+            volume_pending: None,
             volume_slider: false,
             ui: UiHits::default(),
             update: UpdateStatus::Idle,
@@ -496,6 +501,11 @@ impl App {
             self.start_fetch();
         }
         self.spicy_check_tick(now);
+        if let Some(value) = self.volume_pending
+            && self.volume_sent.is_none_or(|at| now.saturating_duration_since(at) >= VOLUME_THROTTLE)
+        {
+            self.send_volume(value);
+        }
         if let Some((_, at)) = &self.toast
             && at.elapsed() > TOAST_FOR
         {
@@ -520,6 +530,7 @@ impl App {
 
     pub fn needs_animation(&self) -> bool {
         self.dirty
+            || self.volume_pending.is_some()
             || self.frame.animating
             || self.cell.is_animating()
             || (self.clock.is_playing() && matches!(self.lyrics, LyricsState::Ready { .. }))
@@ -2274,6 +2285,20 @@ impl App {
     }
 
     pub fn set_volume(&mut self, value: f64, announce: bool) {
+        self.apply_volume(value, announce, false);
+    }
+
+    pub fn drag_volume(&mut self, value: f64) {
+        self.apply_volume(value, false, true);
+    }
+
+    fn send_volume(&mut self, value: f64) {
+        self.volume_pending = None;
+        self.volume_sent = Some(Instant::now());
+        self.command(PlayerCommand::SetVolume(value));
+    }
+
+    fn apply_volume(&mut self, value: f64, announce: bool, throttle: bool) {
         let Some(current) = self.volume_control(announce) else { return };
         let value = (value.clamp(0.0, 1.0) * 100.0).round() / 100.0;
         if value > 0.0 {
@@ -2285,8 +2310,12 @@ impl App {
             s.volume = Some(value);
         }
         self.volume_hold = Some((value, Instant::now()));
-        if (value - current).abs() > f64::EPSILON {
-            self.command(PlayerCommand::SetVolume(value));
+        let changed = (value - current).abs() > f64::EPSILON || self.volume_pending.is_some();
+        let recent = self.volume_sent.is_some_and(|at| at.elapsed() < VOLUME_THROTTLE);
+        if changed && throttle && recent {
+            self.volume_pending = Some(value);
+        } else if changed {
+            self.send_volume(value);
         }
         if announce {
             self.notify(if value > 0.0 { format!("Volume {}%", (value * 100.0).round()) } else { "Muted".into() });
@@ -2297,6 +2326,12 @@ impl App {
     pub fn nudge_volume(&mut self, steps: f64, announce: bool) {
         if let Some(current) = self.volume_control(announce) {
             self.set_volume(current + steps * VOLUME_STEP, announce);
+        }
+    }
+
+    pub fn scroll_volume(&mut self, steps: f64) {
+        if let Some(current) = self.volume() {
+            self.apply_volume(current + steps * VOLUME_STEP, false, true);
         }
     }
 
@@ -3158,6 +3193,39 @@ mod tests {
 
     fn step(app: &App) -> Step {
         app.guide.as_ref().unwrap().step
+    }
+
+    #[tokio::test]
+    async fn volume_drags_are_throttled_and_end_on_the_last_value() {
+        let (player_tx, mut player_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (msg_tx, _msg_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(Config::default(), Config::stamp(), TermCaps::default(), player_tx, msg_tx);
+        let PlayerEvent::Active(Some(mut snap)) = snapshot() else { unreachable!() };
+        snap.volume = Some(0.5);
+        snap.caps.can_control = true;
+        app.on_player(PlayerEvent::Active(Some(snap)));
+        let mut sent = || {
+            let mut out = Vec::new();
+            while let Ok(cmd) = player_rx.try_recv() {
+                if let PlayerCommand::SetVolume(v) = cmd {
+                    out.push(v);
+                }
+            }
+            out
+        };
+        for i in 0..40 {
+            app.drag_volume(0.6 + i as f64 * 0.005);
+        }
+        assert_eq!(sent(), vec![0.6]);
+        app.set_volume(0.8, false);
+        assert_eq!(sent(), vec![0.8]);
+        app.drag_volume(0.3);
+        assert!(sent().is_empty());
+        assert!(app.needs_animation());
+        std::thread::sleep(VOLUME_THROTTLE + Duration::from_millis(10));
+        app.tick(Instant::now());
+        assert_eq!(sent(), vec![0.3]);
+        assert_eq!(app.volume(), Some(0.3));
     }
 
     #[tokio::test]

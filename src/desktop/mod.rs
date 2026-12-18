@@ -1022,7 +1022,7 @@ impl Shell {
 
     fn drag_volume(&mut self, level: f64) {
         self.ui.volume_drag = Some(level);
-        self.app().set_volume(level, false);
+        self.app().drag_volume(level);
     }
 
     fn wheel(&mut self, delta: MouseScrollDelta) {
@@ -1053,7 +1053,7 @@ impl Shell {
                 MouseScrollDelta::LineDelta(_, l) => l as f64,
                 MouseScrollDelta::PixelDelta(p) => p.y / 20.0,
             };
-            self.app().nudge_volume(steps, false);
+            self.app().scroll_volume(steps);
             return;
         }
         let rows = match delta {
