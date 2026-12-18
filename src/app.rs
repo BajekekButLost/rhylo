@@ -37,7 +37,7 @@ type SyncCache = (String, Instant, Vec<(String, Vec<Candidate>)>);
 const MOUSE_SCROLL_ROWS: f64 = 4.0;
 const CONFIG_CHECK_EVERY: Duration = Duration::from_secs(1);
 const VOLUME_HOLD: Duration = Duration::from_millis(800);
-const VOLUME_THROTTLE: Duration = Duration::from_millis(80);
+const VOLUME_SETTLE: Duration = Duration::from_millis(250);
 pub const VOLUME_STEP: f64 = 0.05;
 
 pub enum LyricsState {
@@ -216,8 +216,7 @@ pub struct App {
     pub scrub: Option<f64>,
     volume_hold: Option<(f64, Instant)>,
     unmuted: Option<f64>,
-    volume_sent: Option<Instant>,
-    volume_pending: Option<f64>,
+    volume_pending: Option<(f64, Instant)>,
     pub volume_slider: bool,
     pub ui: UiHits,
     pub update: UpdateStatus,
@@ -310,7 +309,6 @@ impl App {
             scrub: None,
             volume_hold: None,
             unmuted: None,
-            volume_sent: None,
             volume_pending: None,
             volume_slider: false,
             ui: UiHits::default(),
@@ -501,8 +499,8 @@ impl App {
             self.start_fetch();
         }
         self.spicy_check_tick(now);
-        if let Some(value) = self.volume_pending
-            && self.volume_sent.is_none_or(|at| now.saturating_duration_since(at) >= VOLUME_THROTTLE)
+        if let Some((value, at)) = self.volume_pending
+            && now.saturating_duration_since(at) >= VOLUME_SETTLE
         {
             self.send_volume(value);
         }
@@ -665,6 +663,12 @@ impl App {
                 }
                 return;
             }
+            (Some(d), PlayerEvent::Volume(volume)) => {
+                if let Some(s) = d.held.as_mut() {
+                    s.volume = Some(volume);
+                }
+                return;
+            }
             (_, ev) => ev,
         };
         match ev {
@@ -745,10 +749,11 @@ impl App {
                     }
                 }
                 let mut s = s;
-                if let Some((v, at)) = self.volume_hold
-                    && !changed_player
-                    && at.elapsed() < VOLUME_HOLD
-                    && s.volume.is_some()
+                if changed_player {
+                    self.volume_pending = None;
+                    self.volume_hold = None;
+                } else if s.volume.is_some()
+                    && let Some(v) = self.held_volume()
                 {
                     s.volume = Some(v);
                 }
@@ -758,6 +763,12 @@ impl App {
                 self.clock.sample(position, at, seeked);
                 if seeked {
                     self.follow.manual = false;
+                }
+            }
+            PlayerEvent::Volume(volume) => {
+                let shown = self.held_volume().unwrap_or(volume);
+                if let Some(s) = self.snapshot.as_mut() {
+                    s.volume = Some(shown);
                 }
             }
         }
@@ -2294,11 +2305,17 @@ impl App {
 
     fn send_volume(&mut self, value: f64) {
         self.volume_pending = None;
-        self.volume_sent = Some(Instant::now());
         self.command(PlayerCommand::SetVolume(value));
     }
 
-    fn apply_volume(&mut self, value: f64, announce: bool, throttle: bool) {
+    fn held_volume(&self) -> Option<f64> {
+        if let Some((value, _)) = self.volume_pending {
+            return Some(value);
+        }
+        self.volume_hold.filter(|(_, at)| at.elapsed() < VOLUME_HOLD).map(|(value, _)| value)
+    }
+
+    fn apply_volume(&mut self, value: f64, announce: bool, settle: bool) {
         let Some(current) = self.volume_control(announce) else { return };
         let value = (value.clamp(0.0, 1.0) * 100.0).round() / 100.0;
         if value > 0.0 {
@@ -2311,9 +2328,8 @@ impl App {
         }
         self.volume_hold = Some((value, Instant::now()));
         let changed = (value - current).abs() > f64::EPSILON || self.volume_pending.is_some();
-        let recent = self.volume_sent.is_some_and(|at| at.elapsed() < VOLUME_THROTTLE);
-        if changed && throttle && recent {
-            self.volume_pending = Some(value);
+        if changed && settle {
+            self.volume_pending = Some((value, Instant::now()));
         } else if changed {
             self.send_volume(value);
         }
@@ -2325,13 +2341,7 @@ impl App {
 
     pub fn nudge_volume(&mut self, steps: f64, announce: bool) {
         if let Some(current) = self.volume_control(announce) {
-            self.set_volume(current + steps * VOLUME_STEP, announce);
-        }
-    }
-
-    pub fn scroll_volume(&mut self, steps: f64) {
-        if let Some(current) = self.volume() {
-            self.apply_volume(current + steps * VOLUME_STEP, false, true);
+            self.apply_volume(current + steps * VOLUME_STEP, announce, true);
         }
     }
 
@@ -3196,7 +3206,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn volume_drags_are_throttled_and_end_on_the_last_value() {
+    async fn volume_drags_send_only_the_settled_value() {
         let (player_tx, mut player_rx) = tokio::sync::mpsc::unbounded_channel();
         let (msg_tx, _msg_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(Config::default(), Config::stamp(), TermCaps::default(), player_tx, msg_tx);
@@ -3215,17 +3225,27 @@ mod tests {
         };
         for i in 0..40 {
             app.drag_volume(0.6 + i as f64 * 0.005);
+            app.tick(Instant::now());
         }
-        assert_eq!(sent(), vec![0.6]);
+        assert!(sent().is_empty());
+        app.on_player(PlayerEvent::Volume(0.5));
+        assert_eq!(app.volume(), Some(0.8));
         app.set_volume(0.8, false);
         assert_eq!(sent(), vec![0.8]);
         app.drag_volume(0.3);
         assert!(sent().is_empty());
         assert!(app.needs_animation());
-        std::thread::sleep(VOLUME_THROTTLE + Duration::from_millis(10));
+        std::thread::sleep(VOLUME_SETTLE + Duration::from_millis(10));
         app.tick(Instant::now());
         assert_eq!(sent(), vec![0.3]);
         assert_eq!(app.volume(), Some(0.3));
+        for _ in 0..10 {
+            app.nudge_volume(1.0, false);
+        }
+        assert!(sent().is_empty());
+        std::thread::sleep(VOLUME_SETTLE + Duration::from_millis(10));
+        app.tick(Instant::now());
+        assert_eq!(sent(), vec![0.8]);
     }
 
     #[tokio::test]

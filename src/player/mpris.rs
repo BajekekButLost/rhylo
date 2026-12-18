@@ -78,7 +78,18 @@ const SLOW_RETRY: Duration = Duration::from_secs(10);
 
 enum SelEvent {
     Changed,
+    Volume(f64),
     Seeked(i64),
+}
+
+fn properties_event(signal: &zbus::fdo::PropertiesChanged) -> SelEvent {
+    let Ok(args) = signal.args() else { return SelEvent::Changed };
+    let changed = args.changed_properties();
+    let volume_only = args.invalidated_properties().is_empty() && changed.len() == 1;
+    match changed.get("Volume").and_then(num_of) {
+        Some(volume) if volume_only && volume.is_finite() => SelEvent::Volume(volume.clamp(0.0, 1.0)),
+        _ => SelEvent::Changed,
+    }
 }
 
 type SelStream = Pin<Box<dyn Stream<Item = SelEvent> + Send>>;
@@ -296,7 +307,7 @@ async fn watch(conn: &Connection, bus: &str) -> zbus::Result<(PlayerProxy<'stati
         .path("/org/mpris/MediaPlayer2")
         .build()
         .await?;
-    let changed = props.receive_properties_changed().await?.map(|_| SelEvent::Changed);
+    let changed = props.receive_properties_changed().await?.map(|signal| properties_event(&signal));
     let seeked = player
         .receive_seeked()
         .await?
@@ -498,6 +509,14 @@ async fn run_conn(
                             let _ = ev_tx.send(PlayerEvent::Active(Some(snap)));
                             burst_until = Instant::now() + BURST_LENGTH;
                             next_poll = Instant::now();
+                        }
+                    }
+                    Some(SelEvent::Volume(volume)) => {
+                        if let Some(sel) = selected.as_mut() {
+                            if let Some(last) = sel.last.as_mut() {
+                                last.volume = Some(volume);
+                            }
+                            let _ = ev_tx.send(PlayerEvent::Volume(volume));
                         }
                     }
                     Some(SelEvent::Seeked(us)) => {

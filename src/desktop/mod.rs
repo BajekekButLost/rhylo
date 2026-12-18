@@ -1053,7 +1053,7 @@ impl Shell {
                 MouseScrollDelta::LineDelta(_, l) => l as f64,
                 MouseScrollDelta::PixelDelta(p) => p.y / 20.0,
             };
-            self.app().scroll_volume(steps);
+            self.app().nudge_volume(steps, false);
             return;
         }
         let rows = match delta {

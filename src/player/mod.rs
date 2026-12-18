@@ -195,6 +195,7 @@ pub enum PlayerEvent {
     Players(Vec<PlayerInfo>),
     Active(Option<Snapshot>),
     Position { position: f64, at: Instant, seeked: bool },
+    Volume(f64),
     Error(String),
 }
 
@@ -353,6 +354,7 @@ mod tests {
                 }
                 PlayerEvent::Active(None) => println!("active none"),
                 PlayerEvent::Position { position, seeked, .. } => println!("position {position:.3} seeked={seeked}"),
+                PlayerEvent::Volume(v) => println!("volume {v:.2}"),
                 PlayerEvent::Error(e) => println!("error {e}"),
             }
         }
