@@ -18,6 +18,7 @@ env:
 jobs:
   aur:
     name: AUR (${{ matrix.pkgname }})
+    if: vars.AUR_ENABLED == 'true'
     runs-on: ubuntu-24.04
     environment: package-managers
     strategy:
