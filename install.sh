@@ -115,6 +115,7 @@ prebuilt_target() {
     arch=$(uname -m)
     case "$os/$arch" in
         Linux/x86_64 | Linux/amd64) echo "x86_64-linux" ;;
+        Linux/aarch64 | Linux/arm64) echo "aarch64-linux" ;;
         *) echo "" ;;
     esac
 }
