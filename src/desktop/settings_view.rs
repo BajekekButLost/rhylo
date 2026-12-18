@@ -561,7 +561,7 @@ fn stepper(ui: &mut Ui, pen: &mut Pen, ctl: Rect, cy: f32, value: &str, row: usi
 
 fn stepper_text(pen: &mut Pen, ctl: Rect, cy: f32, value: &str, ink: &Ink, alpha: f32) -> Rect {
     let s = pen.scale;
-    let w = (pen.measure(value, 13.0, 600) + 84.0 * s).clamp(150.0 * s, ctl.w);
+    let w = (pen.measure(value, 13.0, 600) + 84.0 * s).max(150.0 * s).min(ctl.w);
     let r = Rect::new(ctl.right() - w, cy - 17.0 * s, w, 34.0 * s);
     pen.panel(r, &ink.well(r.h / 2.0, s).faded(alpha));
     let shown = pen.fit(value, 13.0, 600, w - 72.0 * s);
