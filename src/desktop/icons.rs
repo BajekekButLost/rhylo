@@ -11,6 +11,9 @@ impl Icon {
     pub const SHUFFLE: Icon = Icon('\u{e15e}');
     pub const REPEAT: Icon = Icon('\u{e146}');
     pub const REPEAT_ONE: Icon = Icon('\u{e1fd}');
+    pub const VOLUME_LOW: Icon = Icon('\u{e1aa}');
+    pub const VOLUME_HIGH: Icon = Icon('\u{e1ab}');
+    pub const VOLUME_MUTED: Icon = Icon('\u{e1ac}');
     pub const SETTINGS: Icon = Icon('\u{e154}');
     pub const LIBRARY: Icon = Icon('\u{e54e}');
     pub const SYNCS: Icon = Icon('\u{e55a}');

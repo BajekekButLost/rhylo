@@ -712,6 +712,15 @@ fn desktop_sections() -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "desktop.showVolume",
+                    "Volume slider",
+                    "Show a volume slider with the playback controls when the player lets Rhylo change its volume.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.show_volume,
+                        set: |c, v| c.desktop.show_volume = v,
+                    },
+                ),
+                setting(
                     "desktop.maxFps",
                     "Frame rate limit",
                     "Display follows the screen's refresh rate. The window never draws faster than the screen refreshes, so a 120 fps cap only matters on 120 Hz and faster screens. A lower cap saves power.",

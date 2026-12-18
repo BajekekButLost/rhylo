@@ -215,6 +215,7 @@ pub struct App {
     pub scrub: Option<f64>,
     volume_hold: Option<(f64, Instant)>,
     unmuted: Option<f64>,
+    pub volume_slider: bool,
     pub ui: UiHits,
     pub update: UpdateStatus,
     pub covers_usage: Option<u64>,
@@ -306,6 +307,7 @@ impl App {
             scrub: None,
             volume_hold: None,
             unmuted: None,
+            volume_slider: false,
             ui: UiHits::default(),
             update: UpdateStatus::Idle,
             covers_usage: None,
@@ -2480,6 +2482,8 @@ impl App {
                     self.dirty = true;
                 }
             }
+            Action::Volume(dir) => self.nudge_volume(dir as f64, !self.volume_slider),
+            Action::Mute => self.toggle_mute(!self.volume_slider),
             Action::SeekToCursor => {
                 if !self.follow.manual {
                     return;

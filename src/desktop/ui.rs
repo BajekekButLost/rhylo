@@ -31,6 +31,7 @@ const STATUS_GAP: f32 = 4.0;
 const STATUS_ICON: f32 = 14.0;
 const STATUS_TEXT: f32 = 12.5;
 const DOCK_BOTTOM_BELOW: f32 = 1080.0;
+const VOLUME_MIN_WIDTH: f32 = 650.0;
 const CORNER_NEAR: f32 = 18.0;
 const CORNER_FAR: f32 = 260.0;
 const LYRIC_BOXES: usize = 2;
@@ -45,6 +46,7 @@ pub enum Hit {
     Target(Target),
     Guide(Target),
     Seek,
+    Volume,
     Lyric(f64),
     Link(String),
     Drag,
@@ -383,6 +385,7 @@ pub struct Ui {
     pub lyrics: LyricsView,
     pub hits: Vec<(Rect, Hit)>,
     pub scrub: Option<f64>,
+    pub volume_drag: Option<f64>,
     pub hover: Option<Hit>,
     pub cursor: Option<(f32, f32)>,
     toast_text: String,
@@ -393,6 +396,7 @@ pub struct Ui {
     reveal: Spring,
     last_lyrics: usize,
     pub bar: Option<Rect>,
+    pub volume_bar: Option<Rect>,
     pub guide_rect: Option<Rect>,
     pub fields: Vec<Rect>,
     pub docked: bool,
@@ -448,6 +452,7 @@ impl Default for Ui {
             lyrics: LyricsView::default(),
             hits: Vec::new(),
             scrub: None,
+            volume_drag: None,
             hover: None,
             cursor: None,
             toast_text: String::new(),
@@ -458,6 +463,7 @@ impl Default for Ui {
             reveal: Spring::new(0.0, 1.4, 1.0),
             last_lyrics: 0,
             bar: None,
+            volume_bar: None,
             guide_rect: None,
             fields: Vec::new(),
             docked: false,
@@ -520,13 +526,13 @@ impl Ui {
     }
 
     pub fn cursor_icon(&self, x: f32, y: f32, lyric_seek: bool) -> CursorIcon {
-        if self.scrub.is_some() || self.dragging.is_some() {
+        if self.scrub.is_some() || self.volume_drag.is_some() || self.dragging.is_some() {
             return CursorIcon::Grabbing;
         }
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(x, y));
         let field = self.fields.iter().any(|r| r.contains(x, y));
         match hit.map(|(_, h)| h) {
-            Some(Hit::Seek | Hit::Slider(..) | Hit::GuideSlider(..)) => CursorIcon::Grab,
+            Some(Hit::Seek | Hit::Volume | Hit::Slider(..) | Hit::GuideSlider(..)) => CursorIcon::Grab,
             Some(Hit::Key(..) | Hit::Target(_) | Hit::Guide(_)) if field => CursorIcon::Text,
             Some(Hit::Lyric(_)) if lyric_seek => CursorIcon::Pointer,
             Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea | Hit::MenuArea | Hit::PlayerArea | Hit::CheckArea | Hit::CheckFrame) | None => CursorIcon::Default,
@@ -643,6 +649,7 @@ impl Ui {
             }
         }
         self.bar = None;
+        self.volume_bar = None;
         self.guide_rect = None;
         self.modal_rect = None;
         self.lyric_slot = None;
@@ -653,6 +660,10 @@ impl Ui {
         let ink = Ink::of(app);
         let s = ctx.scale;
         let (w, h) = ctx.size;
+        app.volume_slider = app.cfg.desktop.show_volume && app.volume().is_some() && w >= VOLUME_MIN_WIDTH * s;
+        if !app.volume_slider {
+            self.volume_drag = None;
+        }
         let mut animating = false;
 
         self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
@@ -1137,7 +1148,12 @@ impl Ui {
         let source = header_source(app);
         let title = crate::title::shown(&track.title, &app.cfg);
         let artists = track.artists.join(", ");
-        let controls = 26.0 * s + 18.0 * s + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 } + 52.0 * s;
+        let volume = app.volume_slider;
+        let controls = 26.0 * s
+            + 18.0 * s
+            + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 }
+            + 52.0 * s
+            + if volume { 40.0 * s } else { 0.0 };
         let below_for = |pen: &mut Pen, w: f32| {
             let t = pen.clamp_lines(&title, 25.0, 700, w, 2).height + 4.0 * s;
             let a = pen.clamp_lines(&artists, 17.0, 500, w, 2).height + 3.0 * s;
@@ -1229,6 +1245,9 @@ impl Ui {
                 y += 44.0 * s;
             }
             self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), false);
+            if volume {
+                self.volume(pen, app, Rect::new(r.x, y + 62.0 * s, width, 26.0 * s), ink, ctx);
+            }
             pen.layer.fade(mark, controls_a);
             pen.layer.transform(mark, pin, scale, shift);
             if p > 0.0 {
@@ -1393,8 +1412,13 @@ impl Ui {
         let mark = pen.layer.mark();
         let keep = self.hits.len();
         self.transport(pen, app, Rect::new(r.x, r.y, controls_w, bar_h), true);
+        let volume_w = if app.volume_slider { (178.0 * s).min((r.w - controls_w) * 0.3) } else { 0.0 };
+        if volume_w > 0.0 {
+            self.volume(pen, app, Rect::new(r.right() - volume_w, r.y, volume_w, bar_h), ink, ctx);
+        }
         if app.cfg.appearance.show_progress {
-            self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y, r.w - controls_w - 18.0 * s, bar_h), ink, ctx, true);
+            let gap = if volume_w > 0.0 { volume_w + 22.0 * s } else { 0.0 };
+            self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y, r.w - controls_w - 18.0 * s - gap, bar_h), ink, ctx, true);
         }
         pen.layer.fade(mark, k);
         if shown_k < 1.0 {
@@ -1458,6 +1482,59 @@ impl Ui {
             pen.figures(&left, r.x, cy, 12.0, 600, time, false);
             pen.figures(&right, r.right(), cy, 12.0, 600, time, true);
         }
+    }
+
+    fn volume(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
+        let Some(level) = self.volume_drag.or(app.volume()) else { return };
+        self.avoid.push(r);
+        let s = pen.scale;
+        let cy = r.y + r.h / 2.0;
+        let edge = 28.0 * s;
+        let icon_box = Rect::new(r.x - 4.0 * s, cy - edge / 2.0, edge, edge);
+        let hot_icon = self.hover("volume-icon", 0, icon_box);
+        let down_icon = self.press("volume-icon", 0, icon_box);
+        let glyph = match level {
+            l if l <= 0.0 => Icon::VOLUME_MUTED,
+            l if l < 0.5 => Icon::VOLUME_LOW,
+            _ => Icon::VOLUME_HIGH,
+        };
+        let (ix, iy) = (icon_box.x + icon_box.w / 2.0, cy);
+        let mark = pen.layer.mark();
+        pen.icon(glyph, ix, iy, 16.0, [1.0, 1.0, 1.0, 0.6 + 0.3 * hot_icon - 0.15 * down_icon]);
+        pen.layer.transform(mark, (ix, iy), 1.0 + 0.08 * hot_icon - 0.14 * down_icon, (0.0, 0.0));
+        self.hits.push((icon_box, Hit::Action(Action::Mute)));
+        self.tip(icon_box, if level <= 0.0 { "Unmute" } else { "Mute" });
+        let start = icon_box.right() + 6.0 * s;
+        let track = Rect::new(start, cy - 2.5 * s, (r.right() - start).max(1.0), 5.0 * s);
+        let zone = Rect::new(track.x - 6.0 * s, track.y - 10.0 * s, track.w + 12.0 * s, 24.0 * s);
+        let on = self.hovered(zone, ctx) || self.volume_drag.is_some();
+        let hot = self.motion.hover(motion::key("volume", 0), on);
+        let thick = (6.0 + 2.0 * hot) * s;
+        let bar = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
+        pen.panel(bar, &Panel {
+            shadow: 0.0,
+            shadow_alpha: 0.0,
+            border: 0.0,
+            stroke: [0.0; 4],
+            rim: 0.0,
+            sheen: 0.0,
+            cap: 0.0,
+            inset: 0.0,
+            ..ink.control(thick / 2.0, s, hot * 0.6, 0.0)
+        });
+        let frac = self.motion.glide(motion::key("volume-fill", 0), level.clamp(0.0, 1.0) as f32 * bar.w, self.volume_drag.is_some()) / bar.w.max(1.0);
+        let lit = bar.inset(1.0 * s);
+        let cut = bar.x + bar.w * frac;
+        if cut - lit.x > 0.5 {
+            let keep = pen.clip;
+            pen.clip = [keep[0].max(lit.x - 1.0), keep[1], keep[2].min(cut), keep[3]];
+            pen.panel(lit, &Panel::flat([1.0, 1.0, 1.0, 0.68 + 0.22 * hot], lit.h / 2.0));
+            pen.clip = keep;
+        }
+        let hit = Rect::new(track.x - 6.0 * s, track.y - 12.0 * s, track.w + 12.0 * s, 26.0 * s);
+        self.volume_bar = Some(bar);
+        self.hits.push((hit, Hit::Volume));
+        self.tip(hit, &format!("Volume {}%", (level * 100.0).round()));
     }
 
     #[allow(clippy::too_many_arguments)]

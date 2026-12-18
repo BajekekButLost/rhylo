@@ -935,6 +935,16 @@ impl Shell {
                     self.ui.scrub = Some(((x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);
                 }
             }
+            Some(Hit::Volume) => {
+                if let Some(bar) = self.ui.volume_bar {
+                    let level = ((x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64;
+                    if self.app().can_control() {
+                        self.drag_volume(level);
+                    } else {
+                        self.app().set_volume(level, false);
+                    }
+                }
+            }
             Some(Hit::Lyric(time)) => {
                 if self.app().cfg.scroll.click_seek != ClickSeek::Off {
                     self.app().seek_lyric(time);
@@ -1010,6 +1020,11 @@ impl Shell {
         }
     }
 
+    fn drag_volume(&mut self, level: f64) {
+        self.ui.volume_drag = Some(level);
+        self.app().set_volume(level, false);
+    }
+
     fn wheel(&mut self, delta: MouseScrollDelta) {
         let scale = self.scale();
         let (x, y) = self.cursor.unwrap_or((0.0, 0.0));
@@ -1031,6 +1046,14 @@ impl Shell {
         }
         let overlay = !matches!(self.app().overlay, Overlay::None) && !self.ui.beside_dock(&self.core.as_ref().expect("core").app, x, y);
         if overlay || self.ui.guide_rect.is_some_and(|r| r.contains(x, y)) {
+            return;
+        }
+        if matches!(self.ui.hit_at(x, y), Some(Hit::Volume | Hit::Action(Action::Mute))) {
+            let steps = match delta {
+                MouseScrollDelta::LineDelta(_, l) => l as f64,
+                MouseScrollDelta::PixelDelta(p) => p.y / 20.0,
+            };
+            self.app().nudge_volume(steps, false);
             return;
         }
         let rows = match delta {
@@ -1158,6 +1181,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.ui.scrub = Some(((p.0 - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);
                     self.app().dirty = true;
                 }
+                if let (Some(_), Some(bar)) = (self.ui.volume_drag, self.ui.volume_bar) {
+                    self.drag_volume(((p.0 - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) as f64);
+                }
                 if let Some((row, track)) = self.ui.dragging {
                     let f = ((p.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;
                     let value = crate::ui::settings::Direct::Fraction(f);
@@ -1211,6 +1237,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.app().dirty = true;
                     if let Some(frac) = self.ui.scrub.take() {
                         self.app().seek_fraction(frac);
+                    }
+                    if let Some(level) = self.ui.volume_drag.take() {
+                        self.app().set_volume(level, false);
                     }
                     self.update_cursor();
                 }
