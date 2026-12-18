@@ -588,7 +588,7 @@ fn field(ui: &mut Ui, pen: &mut Pen, d: &LibraryDialog, row: usize, ctl: Rect, c
 #[allow(clippy::too_many_arguments)]
 fn stepper(ui: &mut Ui, pen: &mut Pen, value: &str, token: i64, row: usize, ctl: Rect, cy: f32, ink: &Ink, fade: f32) {
     let s = pen.scale;
-    let w = (pen.measure(value, 13.0, 600) + 88.0 * s).clamp(160.0 * s, ctl.w);
+    let w = (pen.measure(value, 13.0, 600) + 88.0 * s).max(160.0 * s).min(ctl.w);
     let r = Rect::new(ctl.right() - w, cy - 18.0 * s, w, 36.0 * s);
     pen.panel(r, &ink.well(r.h / 2.0, s).faded(fade));
     let (k, dir) = ui.motion.enter(motion::key("lib-format", 0), token, motion::POP_IN * 1.4);
