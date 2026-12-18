@@ -352,8 +352,8 @@ pub fn install_path() -> Result<PathBuf, String> {
     if !origin.installs() {
         let advice = origin.advice().trim_end_matches('.');
         return Err(match origin.command(None) {
-            Some(c) if !matches!(origin, Origin::Flatpak { .. }) => format!("{advice}: {c}"),
-            _ => advice.to_string(),
+            Some(c) => format!("{advice}: {c}"),
+            None => advice.to_string(),
         });
     }
     let exe = std::env::current_exe().map_err(|e| format!("could not find the running binary ({e})"))?;
@@ -440,6 +440,9 @@ fn write_and_swap(tmp: &Path, dest: &Path, data: &[u8], version: &str) -> Result
     let out = run_version(tmp).map_err(|e| format!("the downloaded binary does not run ({e})"))?;
     let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let want = format!("rhylo {version}");
+    if got.is_empty() && !out.status.success() {
+        return Err(format!("the downloaded binary does not run on this system ({})", out.status));
+    }
     if got != want {
         return Err(format!("the downloaded binary reports “{got}”, expected “{want}”"));
     }
