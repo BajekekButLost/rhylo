@@ -1,0 +1,82 @@
+name: rhylo
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: 1
+section: sound
+priority: optional
+maintainer: Bajekek <me@bajekek.com>
+description: Synced lyrics for whatever is playing, in a window or in the terminal
+vendor: Bajekek
+homepage: https://github.com/BajekekButLost/rhylo
+license: MIT
+
+contents:
+  - src: ./dist/stage/rhylo
+    dst: /usr/bin/rhylo
+    file_info:
+      mode: 0755
+  - src: ./dist/stage/origin
+    dst: /usr/share/rhylo/origin
+    file_info:
+      mode: 0644
+  - src: ./packaging/rhylo.desktop
+    dst: /usr/share/applications/rhylo.desktop
+    file_info:
+      mode: 0644
+  - src: ./assets/logo/light/icon.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/rhylo.svg
+    file_info:
+      mode: 0644
+  - src: ./LICENSE
+    dst: /usr/share/licenses/rhylo/LICENSE
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libxkbcommon0
+      - libwayland-client0
+      - libvulkan1 | libegl1
+    recommends:
+      - libwebkit2gtk-4.1-0
+      - ffmpeg
+      - wl-clipboard
+      - xdg-utils
+      - pkexec
+  rpm:
+    depends:
+      - glibc >= 2.35
+      - libxkbcommon
+      - libwayland-client
+      - (vulkan-loader or libglvnd-egl)
+    recommends:
+      - webkit2gtk4.1
+      - ffmpeg-free
+      - wl-clipboard
+      - xdg-utils
+      - polkit
+  archlinux:
+    depends:
+      - glibc
+      - libxkbcommon
+      - wayland
+      - libglvnd
+    recommends:
+      - "vulkan-icd-loader: Vulkan rendering"
+      - "webkit2gtk-4.1: Spicy Lyrics provider"
+      - "ffmpeg: animated covers"
+      - "wl-clipboard: copy and paste on Wayland"
+      - "xdg-utils: open links"
+      - "polkit: install updates from inside the app"
+
+archlinux:
+  packager: Bajekek <me@bajekek.com>
+  pkgbase: rhylo
+
+rpm:
+  packager: Bajekek <me@bajekek.com>
+  group: Applications/Multimedia
+  compression: zstd

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rhylo
+GenericName=Lyrics Viewer
+Comment=Synced lyrics for whatever is playing
+Exec=rhylo
+Icon=rhylo
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=lyrics;synced;karaoke;music;song;mpris;
+StartupWMClass=rhylo
