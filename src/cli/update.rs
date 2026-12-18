@@ -114,14 +114,38 @@ fn describe(release: &Release) {
     println!("Release notes: {}", release.url);
 }
 
+async fn manual(client: &reqwest::Client, args: &UpdateArgs) -> i32 {
+    let release = match pick(client, args).await {
+        Ok(Some(r)) => r,
+        Ok(None) if args.version.is_some() => return 0,
+        Ok(None) => {
+            println!("Rhylo v{CURRENT} is up to date");
+            return 0;
+        }
+        Err(e) => super::fail(format!("could not check for updates: {e}")),
+    };
+    describe(&release);
+    println!("{}", release.origin.advice());
+    if let Some(command) = release.command() {
+        println!("Run: {command}");
+    }
+    if release.link() != release.url {
+        println!("Download: {}", release.link());
+    }
+    1
+}
+
 pub async fn run(args: UpdateArgs) -> i32 {
     if args.check {
         return check_only().await;
     }
+    let client = crate::providers::http_client();
+    if !crate::origin::current().installs() {
+        return manual(&client, &args).await;
+    }
     if let Err(e) = update::install_path() {
         super::fail(e);
     }
-    let client = crate::providers::http_client();
     let release = match pick(&client, &args).await {
         Ok(Some(r)) => r,
         Ok(None) if args.version.is_some() => return 0,
