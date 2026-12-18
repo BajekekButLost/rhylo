@@ -1,0 +1,194 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, like v1.2.3
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  NFPM_VERSION: 2.49.2
+
+jobs:
+  binary:
+    name: Binary (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          want="${TAG#v}"
+          got=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$got" != "$want" ]; then
+            echo "::error::Cargo.toml says $got but the tag is $TAG"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.arch }}
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Check the binary
+        run: |
+          got=$(target/release/rhylo --version)
+          if [ "$got" != "rhylo ${TAG#v}" ]; then
+            echo "::error::the binary reports '$got'"
+            exit 1
+          fi
+          mkdir -p out
+          cp target/release/rhylo "out/rhylo-$TAG-${{ matrix.arch }}-linux"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  packages:
+    name: Packages (${{ matrix.arch }})
+    needs: binary
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            goarch: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            goarch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: binary-${{ matrix.arch }}
+          path: bin
+
+      - name: Install nfpm
+        run: |
+          curl -fsSL --retry 3 -o /tmp/nfpm.deb \
+            "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_${{ matrix.goarch }}.deb"
+          sudo dpkg -i /tmp/nfpm.deb
+
+      - name: Build deb, rpm and pacman packages
+        env:
+          VERSION: ${{ env.TAG }}
+          ARCH: ${{ matrix.goarch }}
+        run: |
+          export VERSION="${VERSION#v}"
+          mkdir -p dist/stage out
+          install -m755 "bin/rhylo-$TAG-${{ matrix.arch }}-linux" dist/stage/rhylo
+          for spec in deb:deb archlinux:pkg.tar.zst rpm:rpm; do
+            packager="${spec%%:*}"
+            ext="${spec#*:}"
+            case "$packager" in
+              archlinux) echo github-pacman ;;
+              *) echo "github-$packager" ;;
+            esac >dist/stage/origin
+            nfpm pkg -f packaging/nfpm.yaml -p "$packager" -t "out/rhylo-$TAG-${{ matrix.arch }}.$ext"
+          done
+
+      - name: Build the AppImage
+        run: packaging/appimage.sh dist/stage/rhylo "out/rhylo-$TAG-${{ matrix.arch }}.AppImage" ${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  flatpak:
+    name: Flatpak (${{ matrix.arch }})
+    needs: binary
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: binary-${{ matrix.arch }}
+          path: bin
+
+      - name: Stage the binary
+        run: |
+          mkdir -p dist/stage
+          install -m755 "bin/rhylo-$TAG-${{ matrix.arch }}-linux" dist/stage/rhylo
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak/com.Bajekek.Rhylo.yml
+          bundle: rhylo-${{ env.TAG }}-${{ matrix.arch }}.flatpak
+          arch: ${{ matrix.arch }}
+          cache-key: flatpak-builder-${{ github.sha }}
+          artifact-name: flatpak-${{ matrix.arch }}
+
+  release:
+    name: Draft release
+    needs: [binary, packages, flatpak]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: out
+        run: |
+          ls -la
+          sha256sum rhylo-* >SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create or update the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --draft --verify-tag --title "$TAG" --notes "Paste the change log here, then publish."
+          fi

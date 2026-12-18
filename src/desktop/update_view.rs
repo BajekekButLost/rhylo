@@ -6,16 +6,17 @@ use super::motion::{self, EASE_OUT};
 use super::paint::{NO_CLIP, Panel, Pen, Rect, TextAlign, rgba};
 use super::ui::{Hit, Ink, Ui};
 use crate::app::{App, Overlay};
-use crate::update::{CURRENT, Status};
+use crate::update::{CURRENT, Release, Status};
 
 const WIDTH: f32 = 680.0;
+const CHIP: f32 = 36.0;
 const MAX_H: f32 = 800.0;
 const PAD: f32 = 28.0;
 const FOOT: f32 = 40.0;
 
 enum Primary {
     Go(&'static str, Icon),
-    Link(String),
+    Link(String, &'static str),
     Progress(f32, String),
     Waiting(&'static str),
 }
@@ -31,9 +32,11 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
 
     let w = (WIDTH * s).min(full.w - 32.0 * s);
     let text_w = (w - PAD * 2.0 * s).min(500.0 * s);
-    let (headline, message) = words(&status, &release.version, release.asset.is_some(), behind);
+    let (headline, message) = words(&status, &release, behind);
     let message_h = pen.shape(&message, 13.5, 500, Some(text_w), TextAlign::Center).height;
-    let hero_h = 30.0 * s + logo + 34.0 * s + 40.0 * s + 22.0 * s + message_h + 26.0 * s;
+    let command = release.command().filter(|_| !matches!(status, Status::Checking));
+    let chip_h = if command.is_some() { (CHIP + 16.0) * s } else { 0.0 };
+    let hero_h = 30.0 * s + logo + 34.0 * s + 40.0 * s + 22.0 * s + message_h + chip_h + 26.0 * s;
     let notes_w = w - PAD * 2.0 * s - 40.0 * s;
     let notes_h = super::notes_view::height(ui, pen, &release.notes, notes_w, ink);
     let well_want = notes_h + 40.0 * s;
@@ -58,6 +61,10 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let msg = Rect::new(cx - text_w / 2.0, head_y + 62.0 * s, text_w, message_h);
     let tone = if matches!(status, Status::Failed(_)) { ink.t(0.85 * fade) } else { ink.t(0.6 * fade) };
     pen.paragraph(&message, msg, 13.5, 500, tone, TextAlign::Center);
+    if let Some(command) = &command {
+        let row = Rect::new(r.x + PAD * s, msg.bottom() + 16.0 * s, r.w - PAD * 2.0 * s, CHIP * s);
+        copy_chip(ui, pen, command, row, ink, fade);
+    }
 
     let x = r.x + PAD * s;
     let inner_w = r.w - PAD * 2.0 * s;
@@ -87,7 +94,25 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     false
 }
 
-fn words(status: &Status, version: &str, installable: bool, behind: usize) -> (String, String) {
+fn copy_chip(ui: &mut Ui, pen: &mut Pen, command: &str, row: Rect, ink: &Ink, fade: f32) {
+    let s = pen.scale;
+    let w = (pen.measure(command, 12.5, 500) + 64.0 * s).min(row.w);
+    let chip = Rect::new(row.x + (row.w - w) / 2.0, row.y, w, CHIP * s);
+    let cy = chip.y + chip.h / 2.0;
+    let hot = ui.hover("update-copy", 0, chip);
+    let down = ui.press("update-copy", 0, chip);
+    pen.panel(chip.scale_about_center(1.0 - 0.02 * down), &ink.button(chip.h / 2.0, s, hot, down).faded(fade));
+    let keep = pen.clip;
+    pen.clip = Rect::new(chip.x + 16.0 * s, chip.y, chip.w - 52.0 * s, chip.h).clip();
+    pen.label_mid(command, chip.x + 18.0 * s, cy, 12.5, 500, ink.t((0.78 + 0.15 * hot) * fade));
+    pen.clip = keep;
+    pen.icon(Icon::COPY, chip.right() - 22.0 * s, cy, 15.0, ink.t((0.55 + 0.4 * hot) * fade));
+    ui.hits.push((chip, Hit::RowKey(0, KeyCode::Char('c'))));
+    ui.tip(chip, "Copy the command");
+}
+
+fn words(status: &Status, release: &Release, behind: usize) -> (String, String) {
+    let version = release.version.as_str();
     let keep = "Updating takes a moment and keeps your settings, syncs and library.";
     let pitch = if behind > 1 {
         format!("You're {behind} releases behind. {keep}")
@@ -97,13 +122,14 @@ fn words(status: &Status, version: &str, installable: bool, behind: usize) -> (S
     let headline = format!("Rhylo {version} is here");
     match status {
         Status::Checking => (headline, "Checking GitHub for the newest release…".into()),
+        Status::Downloading { done, total, .. } if installing(release, *done, *total) => {
+            (headline, format!("Installing {}, confirm with your password when asked.", release.origin.name()))
+        }
         Status::Downloading { .. } => (headline, "Downloading in the background, keep listening while it finishes.".into()),
         Status::Installed { .. } => ("Ready when you are".into(), format!("Rhylo {version} is installed. Restart to start using it.")),
         Status::Failed(e) => (headline, format!("The update failed: {e}.")),
-        _ if !installable => (
-            headline,
-            "There is no prebuilt binary for this system yet. Rerun install.sh with --from-source to build it.".into(),
-        ),
+        _ if !release.installable() => (headline, release.origin.advice().into()),
+        _ if release.installing() => (headline, format!("{pitch} You'll be asked for your password.")),
         _ => (headline, pitch),
     }
 }
@@ -112,9 +138,14 @@ fn skippable(status: &Status) -> bool {
     matches!(status, Status::Available(_) | Status::Failed(_) | Status::Idle | Status::UpToDate)
 }
 
-fn primary(status: &Status, release: &crate::update::Release) -> Primary {
+fn installing(release: &Release, done: u64, total: u64) -> bool {
+    release.installing() && total > 0 && done >= total
+}
+
+fn primary(status: &Status, release: &Release) -> Primary {
     match status {
         Status::Checking => Primary::Waiting("Checking…"),
+        Status::Downloading { done, total, .. } if installing(release, *done, *total) => Primary::Waiting("Installing…"),
         Status::Downloading { done, total, .. } => {
             let frac = if *total > 0 { (*done as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
             let label = if *total > 0 { format!("Downloading {}%", (frac * 100.0).round() as u32) } else { "Downloading…".into() };
@@ -122,7 +153,7 @@ fn primary(status: &Status, release: &crate::update::Release) -> Primary {
         }
         Status::Installed { .. } => Primary::Go("Restart now", Icon::RESTART),
         Status::Failed(_) => Primary::Go("Try again", Icon::RETRY),
-        _ if release.asset.is_none() => Primary::Link(release.url.clone()),
+        _ if !release.installable() => Primary::Link(release.link(), release.link_label()),
         _ => Primary::Go("Update now", Icon::DOWNLOAD),
     }
 }
@@ -149,7 +180,7 @@ fn footer(ui: &mut Ui, pen: &mut Pen, r: Rect, primary: Primary, skip: bool, ink
     let cy = r.y + r.h / 2.0;
     let (label, icon) = match &primary {
         Primary::Go(l, i) => (l.to_string(), Some(*i)),
-        Primary::Link(_) => ("Open the release".to_string(), Some(Icon::EXTERNAL)),
+        Primary::Link(_, label) => (label.to_string(), Some(Icon::EXTERNAL)),
         Primary::Progress(_, l) => (l.clone(), None),
         Primary::Waiting(l) => (l.to_string(), None),
     };
@@ -171,7 +202,7 @@ fn footer(ui: &mut Ui, pen: &mut Pen, r: Rect, primary: Primary, skip: bool, ink
             pen.panel(b, &ink.button(b.h / 2.0, s, 0.0, 0.0).faded(fade));
             pen.label_mid_center(&label, b.x + b.w / 2.0, cy, 14.0, 600, ink.t(0.6 * fade));
         }
-        Primary::Go(..) | Primary::Link(_) => {
+        Primary::Go(..) | Primary::Link(..) => {
             let hot = ui.hover("update-primary", 0, b);
             let down = ui.press("update-primary", 0, b);
             pen.panel(b.scale_about_center(1.0 - 0.03 * down), &Panel {
@@ -188,7 +219,7 @@ fn footer(ui: &mut Ui, pen: &mut Pen, r: Rect, primary: Primary, skip: bool, ink
             }
             pen.label_mid(&label, lx + iw, cy, 14.0, 600, on);
             let hit = match &primary {
-                Primary::Link(url) => Hit::Link(url.clone()),
+                Primary::Link(url, _) => Hit::Link(url.clone()),
                 _ => Hit::RowKey(0, KeyCode::Enter),
             };
             ui.hits.push((b, hit));

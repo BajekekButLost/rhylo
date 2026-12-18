@@ -810,6 +810,17 @@ impl Shell {
         self.app().dirty = true;
     }
 
+    fn flush_outbox(&mut self) {
+        if let Some(text) = self.app().clipboard_out.take() {
+            std::thread::spawn(move || {
+                let _ = input::copy(&text);
+            });
+        }
+        if let Some(url) = self.app().open_link.take() {
+            input::open_url(&url);
+        }
+    }
+
     fn click(&mut self, event_loop: &ActiveEventLoop) {
         let Some((x, y)) = self.cursor else { return };
         let hit = self.ui.hit_at(x, y);
@@ -1127,11 +1138,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 if let Some(key) = input::key_event(&event.logical_key, self.mods) {
                     self.app().key(key);
                 }
-                if let Some(text) = self.app().clipboard_out.take() {
-                    std::thread::spawn(move || {
-                        let _ = input::copy(&text);
-                    });
-                }
+                self.flush_outbox();
                 if self.app().fullscreen_toggle {
                     self.app().fullscreen_toggle = false;
                     self.toggle_fullscreen();
@@ -1193,6 +1200,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.ui.pressed = self.cursor;
                     self.app().dirty = true;
                     self.click(event_loop);
+                    self.flush_outbox();
                     self.update_cursor();
                 }
                 ElementState::Released => {

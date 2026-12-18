@@ -1,0 +1,41 @@
+# Maintainer: Bajekek <me@bajekek.com>
+
+pkgname=rhylo-bin
+_pkgname=rhylo
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Synced lyrics for whatever is playing, in a window or in the terminal (prebuilt)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/BajekekButLost/rhylo'
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'wayland' 'libglvnd')
+optdepends=(
+    'vulkan-icd-loader: Vulkan rendering'
+    'webkit2gtk-4.1: Spicy Lyrics provider'
+    'ffmpeg: animated covers'
+    'wl-clipboard: copy and paste on Wayland'
+    'xdg-utils: open links'
+)
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+options=('!strip' '!debug')
+_raw="https://raw.githubusercontent.com/BajekekButLost/rhylo/v$pkgver"
+source=(
+    "$_pkgname-$pkgver.desktop::$_raw/packaging/rhylo.desktop"
+    "$_pkgname-$pkgver.svg::$_raw/assets/logo/light/icon.svg"
+    "$_pkgname-$pkgver.LICENSE::$_raw/LICENSE"
+)
+source_x86_64=("$_pkgname-$pkgver-x86_64::$url/releases/download/v$pkgver/rhylo-v$pkgver-x86_64-linux")
+source_aarch64=("$_pkgname-$pkgver-aarch64::$url/releases/download/v$pkgver/rhylo-v$pkgver-aarch64-linux")
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+    install -Dm755 "$_pkgname-$pkgver-$CARCH" "$pkgdir/usr/bin/rhylo"
+    install -Dm644 "$_pkgname-$pkgver.desktop" "$pkgdir/usr/share/applications/rhylo.desktop"
+    install -Dm644 "$_pkgname-$pkgver.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/rhylo.svg"
+    install -Dm644 "$_pkgname-$pkgver.LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -dm755 "$pkgdir/usr/share/rhylo"
+    echo aur-bin >"$pkgdir/usr/share/rhylo/origin"
+}

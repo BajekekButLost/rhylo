@@ -202,6 +202,7 @@ pub struct App {
     pub toast: Option<(String, Instant)>,
     spicy_checks: u64,
     pub clipboard_out: Option<String>,
+    pub open_link: Option<String>,
     pub quit: bool,
     start: Instant,
     last_frame: Instant,
@@ -290,6 +291,7 @@ impl App {
             toast: None,
             spicy_checks: crate::providers::spicy_sdk::challenge_events(),
             clipboard_out: None,
+            open_link: None,
             quit: false,
             start: now,
             last_frame: now,
@@ -1098,6 +1100,7 @@ impl App {
                     KeyCode::Esc | KeyCode::Char('q') => self.set_overlay(Overlay::None),
                     KeyCode::Enter => self.update_go(),
                     KeyCode::Char('s') => self.skip_update(),
+                    KeyCode::Char('c') => self.copy_update_command(),
                     _ => {}
                 }
                 return;
@@ -1550,7 +1553,20 @@ impl App {
         if matches!(self.update, UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Failed(_)) {
             self.update = UpdateStatus::Available(release.as_ref().clone());
         }
+        if let UpdateStatus::Available(r) = &self.update
+            && !r.installable()
+        {
+            self.open_link = Some(r.link());
+            return;
+        }
         self.update_action();
+    }
+
+    fn copy_update_command(&mut self) {
+        let Overlay::Update(release) = &self.overlay else { return };
+        let Some(command) = release.command() else { return };
+        self.clipboard_out = Some(command);
+        self.notify("Copied the update command");
     }
 
     fn skip_update(&mut self) {
@@ -1583,11 +1599,13 @@ impl App {
         let startup = std::mem::take(&mut self.update_startup) && !manual;
         match result {
             Ok(Some(release)) => {
-                let installable = release.asset.is_some();
+                let installable = release.installable();
+                let auto = installable && release.origin.auto_installs();
                 let version = release.version.clone();
+                let advice = release.origin.advice();
                 self.update = UpdateStatus::Available(release);
                 let skipped = self.update_skipped();
-                if installable && self.cfg.updates.auto_install {
+                if auto && self.cfg.updates.auto_install {
                     self.notify(format!("Installing Rhylo v{version}"));
                     self.install_update();
                 } else if startup && !skipped && crate::front::desktop() {
@@ -1598,7 +1616,7 @@ impl App {
                     let hint = if crate::front::desktop() { "" } else { " · U to update" };
                     self.notify(format!("Rhylo v{version} is available{hint}"));
                 } else {
-                    self.notify(format!("Rhylo v{version} is available, but there is no prebuilt binary for this system"));
+                    self.notify(format!("Rhylo v{version} is available · {advice}"));
                 }
             }
             Ok(None) => {
@@ -1618,8 +1636,8 @@ impl App {
 
     fn install_update(&mut self) {
         let UpdateStatus::Available(release) = &self.update else { return };
-        if release.asset.is_none() {
-            self.notify("There is no prebuilt binary for this system: rerun install.sh with --from-source");
+        if !release.installable() {
+            self.notify(release.origin.advice());
             return;
         }
         let release = release.clone();
@@ -1634,7 +1652,7 @@ impl App {
         tokio::spawn(async move {
             let mut shown = None;
             let progress_tx = tx.clone();
-            let result = update::install(&client, &release, move |done, total| {
+            let result = update::install(&client, &release, update::Elevate::Polkit, move |done, total| {
                 let pct = (total > 0).then(|| done * 100 / total);
                 if pct != shown {
                     shown = pct;
@@ -3212,6 +3230,7 @@ mod tests {
                 size: 10,
             }),
             notes: Vec::new(),
+            origin: crate::origin::Origin::Standalone,
         };
         app.on_msg(AppMsg::UpdateChecked {
             manual: false,
@@ -3250,6 +3269,7 @@ mod tests {
             summary: String::new(),
             asset: None,
             notes: Vec::new(),
+            origin: crate::origin::Origin::Standalone,
         };
         app.update = UpdateStatus::Available(release.clone());
         app.update_dialog_due = true;

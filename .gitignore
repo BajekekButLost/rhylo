@@ -1,3 +1,6 @@
 /target
 /reference
 /result
+/dist
+/.flatpak-builder
+/flatpak-build

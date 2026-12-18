@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.Bajekek.Rhylo</id>
+  <name>Rhylo</name>
+  <summary>Synced lyrics for whatever is playing</summary>
+  <developer id="com.bajekek">
+    <name>Bajekek</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Rhylo follows your MPRIS player, finds word-synced lyrics for the song and animates them line by line, word by word, in a GPU-drawn window over a soft background made from the album's colours.
+    </p>
+    <p>
+      Prefer the terminal? rhylo tui shows the same lyrics there.
+    </p>
+  </description>
+  <launchable type="desktop-id">com.Bajekek.Rhylo.desktop</launchable>
+  <url type="homepage">https://github.com/BajekekButLost/rhylo</url>
+  <url type="bugtracker">https://github.com/BajekekButLost/rhylo/issues</url>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+  </categories>
+</component>

@@ -2,6 +2,7 @@ use std::io::Write;
 
 use clap::Args;
 
+use crate::origin::Origin;
 use crate::update::{self, CURRENT, Release};
 
 #[derive(Args, Debug)]
@@ -81,15 +82,21 @@ fn ask(release: &Release, yes: bool) -> bool {
 
 async fn install_binary(client: &reqwest::Client, release: &Release) -> Result<std::path::PathBuf, String> {
     let mut shown = None;
-    let result = update::install(client, release, |done, total| {
+    let packaged = matches!(release.origin, Origin::Release(_));
+    let result = update::install(client, release, update::Elevate::Sudo, |done, total| {
         let pct = (total > 0).then(|| done * 100 / total);
         if pct != shown || total == 0 {
             shown = pct;
             progress(done, total);
         }
+        if packaged && total > 0 && done >= total {
+            eprintln!("\nInstalling {}, sudo may ask for your password", release.origin.name());
+        }
     })
     .await;
-    eprintln!();
+    if !packaged {
+        eprintln!();
+    }
     result
 }
 
@@ -107,14 +114,38 @@ fn describe(release: &Release) {
     println!("Release notes: {}", release.url);
 }
 
+async fn manual(client: &reqwest::Client, args: &UpdateArgs) -> i32 {
+    let release = match pick(client, args).await {
+        Ok(Some(r)) => r,
+        Ok(None) if args.version.is_some() => return 0,
+        Ok(None) => {
+            println!("Rhylo v{CURRENT} is up to date");
+            return 0;
+        }
+        Err(e) => super::fail(format!("could not check for updates: {e}")),
+    };
+    describe(&release);
+    println!("{}", release.origin.advice());
+    if let Some(command) = release.command() {
+        println!("Run: {command}");
+    }
+    if release.link() != release.url {
+        println!("Download: {}", release.link());
+    }
+    1
+}
+
 pub async fn run(args: UpdateArgs) -> i32 {
     if args.check {
         return check_only().await;
     }
+    let client = crate::providers::http_client();
+    if !crate::origin::current().installs() {
+        return manual(&client, &args).await;
+    }
     if let Err(e) = update::install_path() {
         super::fail(e);
     }
-    let client = crate::providers::http_client();
     let release = match pick(&client, &args).await {
         Ok(Some(r)) => r,
         Ok(None) if args.version.is_some() => return 0,
@@ -126,6 +157,14 @@ pub async fn run(args: UpdateArgs) -> i32 {
         Err(e) => super::fail(format!("could not check for updates: {e}")),
     };
     describe(&release);
+    if let Origin::Release(_) = release.origin {
+        if args.from_source {
+            super::fail(format!("this Rhylo came from {}, --from-source only works for copies from install.sh", release.origin.name()));
+        }
+        if release.asset.is_none() {
+            super::fail(format!("v{} has no {} for this system", release.version, release.origin.name().trim_start_matches("the ")));
+        }
+    }
     let from_source = args.from_source || release.asset.is_none();
     if !args.from_source && from_source {
         eprintln!("rhylo: there is no prebuilt binary for this system, so it will be built from source");

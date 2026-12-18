@@ -1,0 +1,77 @@
+name: Publish to package managers
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to push, like v1.2.3
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+jobs:
+  aur:
+    name: AUR (${{ matrix.pkgname }})
+    if: vars.AUR_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: package-managers
+    strategy:
+      fail-fast: false
+      matrix:
+        pkgname: [rhylo, rhylo-bin]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Fill in the version
+        run: |
+          mkdir -p out
+          sed "s/@VERSION@/${TAG#v}/g" "packaging/aur/${{ matrix.pkgname }}/PKGBUILD" >out/PKGBUILD
+          cat out/PKGBUILD
+
+      - uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: ${{ matrix.pkgname }}
+          pkgbuild: out/PKGBUILD
+          updpkgsums: true
+          commit_username: Bajekek
+          commit_email: me@bajekek.com
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: Update to ${{ env.TAG }}
+
+  copr:
+    name: Fedora COPR
+    runs-on: ubuntu-24.04
+    environment: package-managers
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Install tools
+        run: dnf install -y --setopt=install_weak_deps=False rpm-build rpmdevtools copr-cli
+
+      - name: Build the source RPM
+        run: |
+          version="${TAG#v}"
+          mkdir -p out
+          sed -e "s/@VERSION@/$version/g" -e "s/@DATE@/$(LC_ALL=C date -u '+%a %b %d %Y')/g" packaging/copr/rhylo.spec >out/rhylo.spec
+          spectool -g -C out out/rhylo.spec
+          rpmbuild -bs --define "_sourcedir $PWD/out" --define "_srcrpmdir $PWD/out" out/rhylo.spec
+
+      - name: Send it to COPR
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+          COPR_PROJECT: ${{ vars.COPR_PROJECT }}
+        run: |
+          mkdir -p ~/.config
+          printf '%s\n' "$COPR_CONFIG" >~/.config/copr
+          copr-cli build --enable-net on "${COPR_PROJECT:-rhylo}" out/rhylo-*.src.rpm

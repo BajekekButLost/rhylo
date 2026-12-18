@@ -56,6 +56,7 @@ impl Icon {
     pub const RETRY: Icon = Icon('\u{e145}');
     pub const BELL_OFF: Icon = Icon('\u{e05a}');
     pub const FILM: Icon = Icon('\u{e0d0}');
+    pub const COPY: Icon = Icon('\u{e09e}');
 
     pub fn section(title: &str) -> Icon {
         match title {

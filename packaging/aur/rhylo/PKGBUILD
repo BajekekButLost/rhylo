@@ -1,0 +1,45 @@
+# Maintainer: Bajekek <me@bajekek.com>
+
+pkgname=rhylo
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Synced lyrics for whatever is playing, in a window or in the terminal'
+arch=('x86_64' 'aarch64')
+url='https://github.com/BajekekButLost/rhylo'
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'wayland' 'libglvnd')
+makedepends=('cargo' 'cmake')
+optdepends=(
+    'vulkan-icd-loader: Vulkan rendering'
+    'webkit2gtk-4.1: Spicy Lyrics provider'
+    'ffmpeg: animated covers'
+    'wl-clipboard: copy and paste on Wayland'
+    'xdg-utils: open links'
+)
+conflicts=('rhylo-bin')
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    install -Dm755 target/release/rhylo "$pkgdir/usr/bin/rhylo"
+    install -Dm644 packaging/rhylo.desktop "$pkgdir/usr/share/applications/rhylo.desktop"
+    install -Dm644 assets/logo/light/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/rhylo.svg"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -dm755 "$pkgdir/usr/share/rhylo"
+    echo aur >"$pkgdir/usr/share/rhylo/origin"
+}

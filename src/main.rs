@@ -12,6 +12,7 @@ mod library;
 mod lyrics;
 mod migrate;
 mod now_playing;
+mod origin;
 mod overrides;
 mod player;
 mod providers;
