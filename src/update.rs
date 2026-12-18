@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::origin::{Manager, Origin};
+
 pub const REPO: &str = "BajekekButLost/rhylo";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub const CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
@@ -17,6 +19,36 @@ pub struct Release {
     pub summary: String,
     pub asset: Option<Asset>,
     pub notes: Vec<Notes>,
+    pub origin: Origin,
+}
+
+impl Release {
+    pub fn installable(&self) -> bool {
+        self.asset.is_some() && self.origin.installs()
+    }
+
+    pub fn command(&self) -> Option<String> {
+        self.origin.command(self.asset.as_ref().map(|a| a.name.as_str()))
+    }
+
+    pub fn link(&self) -> String {
+        match (&self.asset, self.origin) {
+            (Some(a), Origin::Flatpak { .. } | Origin::AppImage) => a.url.clone(),
+            _ => self.url.clone(),
+        }
+    }
+
+    pub fn installing(&self) -> bool {
+        matches!(self.origin, Origin::Release(_))
+    }
+
+    pub fn link_label(&self) -> &'static str {
+        match (&self.asset, self.origin) {
+            (Some(_), Origin::Flatpak { .. }) => "Download .flatpak",
+            (Some(_), Origin::AppImage) => "Download AppImage",
+            _ => "Open the release",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,8 +96,9 @@ impl Status {
             Status::Idle => "check ↵".into(),
             Status::Checking => "checking…".into(),
             Status::UpToDate => "up to date · check ↵".into(),
-            Status::Available(r) if r.asset.is_some() => format!("v{} available · install ↵", r.version),
+            Status::Available(r) if r.installable() => format!("v{} available · install ↵", r.version),
             Status::Available(r) => format!("v{} available", r.version),
+            Status::Downloading { release, done, total } if *total > 0 && done >= total && release.installing() => "installing…".into(),
             Status::Downloading { done, total, .. } if *total > 0 => {
                 format!("downloading {}%", (done * 100 / total).min(100))
             }
@@ -98,16 +131,26 @@ impl Status {
             Status::Idle => format!("You have Rhylo v{CURRENT}. {key} looks for a newer release on GitHub."),
             Status::Checking => "Looking for a newer release on GitHub…".into(),
             Status::UpToDate => format!("Rhylo v{CURRENT} is the latest release. {key} checks again."),
-            Status::Available(r) if r.asset.is_some() => format!(
+            Status::Available(r) if r.installable() && r.installing() => format!(
+                "Rhylo v{} is out (you have v{CURRENT}). {key} downloads {} and installs it, asking for your password. {}",
+                r.version,
+                r.origin.name(),
+                notes(r)
+            ),
+            Status::Available(r) if r.installable() => format!(
                 "Rhylo v{} is out (you have v{CURRENT}). {key} downloads it and replaces this copy. {}",
                 r.version,
                 notes(r)
             ),
-            Status::Available(r) => format!(
-                "Rhylo v{} is out, but there is no prebuilt binary for this system. Rerun install.sh with --from-source to build it. {}",
-                r.version,
-                notes(r)
-            ),
+            Status::Available(r) => {
+                let mut parts = vec![format!("Rhylo v{} is out (you have v{CURRENT}).", r.version), r.origin.advice().to_string()];
+                parts.extend(r.command().map(|c| format!("Run: {c}")));
+                parts.push(notes(r));
+                parts.join(" ")
+            }
+            Status::Downloading { release, done, total } if *total > 0 && done >= total && release.installing() => {
+                format!("Installing Rhylo v{}, confirm with your password…", release.version)
+            }
             Status::Downloading { release, .. } => format!("Downloading Rhylo v{}…", release.version),
             Status::Installed { release, path } => format!(
                 "Rhylo v{} is installed at {}. {key} restarts into it now, or it starts the next time you open Rhylo.",
@@ -149,15 +192,12 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     }
 }
 
-pub fn target() -> Option<&'static str> {
+pub fn arch() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => Some("x86_64-linux"),
+        ("linux", "x86_64") => Some("x86_64"),
+        ("linux", "aarch64") => Some("aarch64"),
         _ => None,
     }
-}
-
-pub fn asset_name(tag: &str, target: &str) -> String {
-    format!("rhylo-{tag}-{target}")
 }
 
 #[derive(Deserialize)]
@@ -199,14 +239,13 @@ fn summary(body: &str) -> String {
     }
 }
 
-fn release_from(gh: GhRelease, target: Option<&str>) -> Option<Release> {
+fn release_from(gh: GhRelease, origin: Origin, arch: Option<&str>) -> Option<Release> {
     if gh.draft || gh.prerelease {
         return None;
     }
     let version = gh.tag_name.trim_start_matches(['v', 'V']).to_string();
     parse_version(&version)?;
-    let asset = target.and_then(|t| {
-        let want = asset_name(&gh.tag_name, t);
+    let asset = arch.and_then(|a| origin.asset_name(&gh.tag_name, a)).and_then(|want| {
         gh.assets.into_iter().find(|a| a.name == want).map(|a| Asset {
             name: a.name,
             url: a.browser_download_url,
@@ -227,6 +266,7 @@ fn release_from(gh: GhRelease, target: Option<&str>) -> Option<Release> {
         url: gh.html_url,
         asset,
         notes: vec![notes],
+        origin,
     })
 }
 
@@ -239,10 +279,10 @@ fn pretty_date(iso: &str) -> Option<String> {
     Some(format!("{name} {day}, {year}"))
 }
 
-fn collect(list: Vec<GhRelease>, current: &str, target: Option<&str>) -> Option<Release> {
+fn collect(list: Vec<GhRelease>, current: &str, origin: Origin, arch: Option<&str>) -> Option<Release> {
     let mut newer: Vec<Release> = list
         .into_iter()
-        .filter_map(|gh| release_from(gh, target))
+        .filter_map(|gh| release_from(gh, origin, arch))
         .filter(|r| is_newer(&r.version, current))
         .collect();
     newer.sort_by_key(|r| std::cmp::Reverse(parse_version(&r.version)));
@@ -273,7 +313,7 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<Release>, String> 
             break;
         }
     }
-    Ok(collect(all, CURRENT, target()))
+    Ok(collect(all, CURRENT, crate::origin::current(), arch()))
 }
 
 async fn get(client: &reqwest::Client, path: &str) -> Result<Option<reqwest::Response>, String> {
@@ -304,19 +344,23 @@ pub async fn fetch(client: &reqwest::Client, tag: Option<&str>) -> Result<Option
     };
     let Some(resp) = get(client, &which).await? else { return Ok(None) };
     let gh: GhRelease = resp.json().await.map_err(|e| format!("unexpected answer from GitHub ({e})"))?;
-    Ok(release_from(gh, target()))
+    Ok(release_from(gh, crate::origin::current(), arch()))
 }
 
 pub fn install_path() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("could not find the running binary ({e})"))?;
-    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
-    if is_dev_build(&exe) {
-        return Err("this is a development build, update it with git pull and cargo build".into());
+    let origin = crate::origin::current();
+    if !origin.installs() {
+        let advice = origin.advice().trim_end_matches('.');
+        return Err(match origin.command(None) {
+            Some(c) if !matches!(origin, Origin::Flatpak { .. }) => format!("{advice}: {c}"),
+            _ => advice.to_string(),
+        });
     }
-    Ok(exe)
+    let exe = std::env::current_exe().map_err(|e| format!("could not find the running binary ({e})"))?;
+    Ok(std::fs::canonicalize(&exe).unwrap_or(exe))
 }
 
-fn is_dev_build(exe: &Path) -> bool {
+pub fn is_dev_build(exe: &Path) -> bool {
     exe.ancestors().skip(1).any(|p| {
         matches!(p.file_name().and_then(|n| n.to_str()), Some("debug" | "release"))
             && p.parent().and_then(|q| q.file_name()).is_some_and(|n| n == "target")
@@ -413,19 +457,93 @@ fn set_executable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn install<F>(client: &reqwest::Client, release: &Release, progress: F) -> Result<PathBuf, String>
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elevate {
+    Polkit,
+    Sudo,
+}
+
+pub async fn install<F>(client: &reqwest::Client, release: &Release, elevate: Elevate, progress: F) -> Result<PathBuf, String>
 where
     F: FnMut(u64, u64),
 {
-    let asset = release.asset.as_ref().ok_or("there is no prebuilt binary for this system")?;
+    let asset = release.asset.as_ref().ok_or("there is no prebuilt package for this system")?;
     let dest = install_path()?;
     let data = download(client, asset, progress).await?;
     let version = release.version.clone();
     let path = dest.clone();
-    tokio::task::spawn_blocking(move || replace(&path, &data, &version))
-        .await
-        .map_err(|e| e.to_string())??;
+    let origin = release.origin;
+    let name = asset.name.clone();
+    tokio::task::spawn_blocking(move || match origin {
+        Origin::Release(manager) => install_package(manager, &name, &data, &path, &version, elevate),
+        _ => replace(&path, &data, &version),
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     Ok(dest)
+}
+
+pub fn package_command(manager: Manager, file: &Path) -> Vec<std::ffi::OsString> {
+    let head: &[&str] = match manager {
+        Manager::Pacman => &["pacman", "-U", "--noconfirm"],
+        Manager::Rpm if crate::origin::on_path("dnf") => &["dnf", "install", "-y"],
+        Manager::Rpm => &["rpm", "-U", "--replacepkgs"],
+        Manager::Deb => &["apt-get", "install", "-y", "--allow-downgrades"],
+    };
+    let mut args: Vec<std::ffi::OsString> = head.iter().map(Into::into).collect();
+    args.push(file.into());
+    args
+}
+
+fn install_package(manager: Manager, name: &str, data: &[u8], exe: &Path, version: &str, elevate: Elevate) -> Result<(), String> {
+    let dir = BuildDir::create()?;
+    let file = dir.0.join(name);
+    std::fs::write(&file, data).map_err(|e| format!("could not save {name} ({e})"))?;
+    let args = package_command(manager, &file);
+    run_elevated(&args, elevate)?;
+    let out = run_version(exe).map_err(|e| format!("the installed Rhylo does not run ({e})"))?;
+    let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let want = format!("rhylo {version}");
+    if got != want {
+        return Err(format!("the package manager left “{got}” installed, expected “{want}”"));
+    }
+    Ok(())
+}
+
+fn run_elevated(args: &[std::ffi::OsString], elevate: Elevate) -> Result<(), String> {
+    let shown = args.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
+    let tool = match elevate {
+        Elevate::Polkit => "pkexec",
+        Elevate::Sudo => "sudo",
+    };
+    let mut cmd = std::process::Command::new(tool);
+    cmd.args(args);
+    let result = match elevate {
+        Elevate::Polkit => cmd
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .map(|o| (o.status, String::from_utf8_lossy(&o.stderr).into_owned())),
+        Elevate::Sudo => cmd.status().map(|s| (s, String::new())),
+    };
+    let (status, stderr) = match result {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(format!("{tool} is missing, run “sudo {shown}” yourself")),
+        Err(e) => return Err(format!("could not run {tool} ({e})")),
+    };
+    if status.success() {
+        return Ok(());
+    }
+    if elevate == Elevate::Polkit && matches!(status.code(), Some(126 | 127)) {
+        return Err("the password prompt was dismissed or no polkit agent is running, run “rhylo update” in a terminal instead".into());
+    }
+    let last = stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("");
+    if last.is_empty() {
+        Err(format!("{} failed ({status})", args[0].to_string_lossy()))
+    } else {
+        Err(format!("{} failed: {last}", args[0].to_string_lossy()))
+    }
 }
 
 fn run_tool(cmd: &mut std::process::Command, what: &str) -> Result<(), String> {
@@ -592,14 +710,59 @@ mod tests {
             ]
         }"###;
         let gh: GhRelease = serde_json::from_str(json).unwrap();
-        let r = release_from(gh, Some("x86_64-linux")).unwrap();
+        let r = release_from(gh, Origin::Standalone, Some("x86_64")).unwrap();
         assert_eq!(r.version, "1.0.1");
         assert_eq!(r.summary, "Rhylo 1.0.1: updates from inside the app.");
         assert_eq!(r.asset.as_ref().map(|a| (a.url.as_str(), a.size)), Some(("https://example.com/x86", 7)));
+        assert!(r.installable());
         let gh: GhRelease = serde_json::from_str(json).unwrap();
-        assert!(release_from(gh, Some("riscv64-linux")).unwrap().asset.is_none());
+        assert!(release_from(gh, Origin::Standalone, Some("riscv64")).unwrap().asset.is_none());
         let gh: GhRelease = serde_json::from_str(&json.replace("\"v1.0.1\"", "\"v1.0.1\", \"prerelease\": true")).unwrap();
-        assert!(release_from(gh, Some("x86_64-linux")).is_none());
+        assert!(release_from(gh, Origin::Standalone, Some("x86_64")).is_none());
+    }
+
+    #[test]
+    fn picks_the_asset_for_the_install_method() {
+        let json = r###"{
+            "tag_name": "v1.3.0",
+            "html_url": "https://github.com/BajekekButLost/rhylo/releases/tag/v1.3.0",
+            "assets": [
+                {"name": "rhylo-v1.3.0-x86_64-linux", "browser_download_url": "https://example.com/bin", "size": 1},
+                {"name": "rhylo-v1.3.0-x86_64.deb", "browser_download_url": "https://example.com/deb", "size": 2},
+                {"name": "rhylo-v1.3.0-aarch64.rpm", "browser_download_url": "https://example.com/rpm", "size": 3},
+                {"name": "rhylo-v1.3.0-x86_64.flatpak", "browser_download_url": "https://example.com/flatpak", "size": 4},
+                {"name": "rhylo-v1.3.0-x86_64.AppImage", "browser_download_url": "https://example.com/appimage", "size": 5}
+            ]
+        }"###;
+        let pick = |origin, arch| release_from(serde_json::from_str(json).unwrap(), origin, Some(arch)).unwrap();
+        let deb = pick(Origin::Release(Manager::Deb), "x86_64");
+        assert_eq!(deb.asset.as_ref().map(|a| a.url.as_str()), Some("https://example.com/deb"));
+        assert!(deb.installable());
+        assert_eq!(deb.link(), deb.url);
+        assert!(pick(Origin::Release(Manager::Rpm), "aarch64").installable());
+        assert!(!pick(Origin::Release(Manager::Rpm), "x86_64").installable());
+        let flatpak = pick(Origin::Flatpak { user: false }, "x86_64");
+        assert!(!flatpak.installable());
+        assert_eq!(flatpak.link(), "https://example.com/flatpak");
+        assert_eq!(flatpak.command().as_deref(), Some("flatpak install --reinstall ~/Downloads/rhylo-v1.3.0-x86_64.flatpak"));
+        let appimage = pick(Origin::AppImage, "x86_64");
+        assert!(!appimage.installable());
+        assert_eq!(appimage.link(), "https://example.com/appimage");
+        assert_eq!(appimage.command(), None);
+        let copr = pick(Origin::Copr, "x86_64");
+        assert!(copr.asset.is_none() && !copr.installable());
+        let status = Status::Available(copr);
+        assert!(status.brief().contains("Run: sudo dnf upgrade --refresh rhylo"), "{}", status.brief());
+        assert_eq!(status.value(), "v1.3.0 available");
+    }
+
+    #[test]
+    fn builds_package_manager_commands() {
+        let file = Path::new("/tmp/x/rhylo-v1.3.0-x86_64.pkg.tar.zst");
+        let args: Vec<String> = package_command(Manager::Pacman, file).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["pacman", "-U", "--noconfirm", "/tmp/x/rhylo-v1.3.0-x86_64.pkg.tar.zst"]);
+        let args = package_command(Manager::Deb, Path::new("/tmp/x/r.deb"));
+        assert_eq!(args.first().map(|a| a.to_string_lossy().into_owned()).as_deref(), Some("apt-get"));
     }
 
     fn gh(tag: &str, body: &str, extra: &str) -> GhRelease {
@@ -624,7 +787,7 @@ mod tests {
         ];
         assert!(reached(&list, "0.2.0"));
         assert!(!reached(&list[..5], "0.2.0"));
-        let r = collect(list, "0.2.0", Some("x86_64-linux")).unwrap();
+        let r = collect(list, "0.2.0", Origin::Standalone, Some("x86_64")).unwrap();
         assert_eq!(r.version, "0.2.3");
         assert_eq!(r.asset.as_ref().map(|a| a.url.as_str()), Some("https://example.com/bin"));
         let versions: Vec<&str> = r.notes.iter().map(|n| n.version.as_str()).collect();
@@ -632,7 +795,7 @@ mod tests {
         assert_eq!(r.notes[0].date.as_deref(), Some("Dec 3, 2026"));
         assert_eq!(r.notes[0].url, "https://example.com/v0.2.3");
         assert_eq!(r.notes[0].blocks[0], crate::release_notes::Block::Heading("Fixes".into()));
-        assert!(collect(vec![gh("v0.2.0", "", ""), gh("v0.1.0", "", "")], "0.2.0", None).is_none());
+        assert!(collect(vec![gh("v0.2.0", "", ""), gh("v0.1.0", "", "")], "0.2.0", Origin::Standalone, None).is_none());
         assert_eq!(pretty_date("bad"), None);
     }
 
@@ -652,9 +815,10 @@ mod tests {
         let newer = check(&client).await.unwrap();
         assert!(newer.as_ref().is_none_or(|r| is_newer(&r.version, CURRENT)));
         let tag = "v1.0.0";
+        let name = Origin::Standalone.asset_name(tag, "x86_64").unwrap();
         let asset = Asset {
-            name: asset_name(tag, "x86_64-linux"),
-            url: format!("https://github.com/{REPO}/releases/download/{tag}/{}", asset_name(tag, "x86_64-linux")),
+            url: format!("https://github.com/{REPO}/releases/download/{tag}/{name}"),
+            name,
             size: 0,
         };
         let mut seen = 0;
