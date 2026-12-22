@@ -60,6 +60,7 @@ const CHROME_IDLE: Duration = Duration::from_millis(2600);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const VIDEO_COLORS_EVERY: Duration = Duration::from_millis(450);
 const DEFAULT_INTERVAL: f64 = 1.0 / 60.0;
+const REFRESH_CHECK: Duration = Duration::from_secs(1);
 
 pub enum UserEvent {
     Player(PlayerEvent),
@@ -168,6 +169,7 @@ struct Shell {
     check_down: bool,
     title: String,
     interval: f64,
+    refresh_check: Instant,
     error: Option<anyhow::Error>,
 }
 
@@ -220,6 +222,7 @@ impl Shell {
             check_down: false,
             title: "Rhylo".to_string(),
             interval: DEFAULT_INTERVAL,
+            refresh_check: now,
             error: None,
         }
     }
@@ -445,7 +448,7 @@ impl Shell {
         let app = &mut core.app;
         let max_fps = app.cfg.desktop.max_fps;
         let dt = app.begin_frame(now);
-        let dt = if self.animating { dt.max(self.interval) } else { dt.min(self.interval) };
+        let dt = if self.animating { dt } else { dt.min(self.interval) };
         let (Some(gpu), Some(renderer), Some(text)) = (self.gpu.as_mut(), self.renderer.as_mut(), self.text.as_mut()) else { return };
         let (w, h) = gpu.size();
         let playing = app.clock.is_playing();
@@ -1271,6 +1274,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.sync_fullscreen();
         }
         let now = Instant::now();
+        if now >= self.refresh_check {
+            self.refresh_check = now + REFRESH_CHECK;
+            self.measure_refresh();
+        }
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
         app.tick(now);
