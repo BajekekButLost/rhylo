@@ -31,7 +31,7 @@ Both are in the canvas's own logical pixels, starting at its top left corner. A 
 
 It sends that at most once per frame and only when something changed, so a still bar costs nothing.
 
-The widget is a Rhylo of its own. It follows the player, finds lyrics and uses your config, library, chosen syncs and offsets, and it runs whether the Rhylo window is open or not. It never takes clicks (they go through to your shell) and never controls playback.
+The widget is a Rhylo of its own. It follows the player, finds lyrics and uses your config, library, chosen syncs and offsets, and it runs whether the Rhylo window is open or not. Unless you set `interactive`, it takes no clicks (they go through to your shell) and never controls playback.
 
 ## Installing the component
 
@@ -87,6 +87,37 @@ The component starts `rhylo widget --name default` with this window's placement 
 | `canvasOffset` | Where the window's top left corner is on the canvas, added to every rectangle. Only needed with `followWindow: false` |
 | `radius` | Corner radius of the clip, like a `Rectangle`'s |
 | `shown` | `false` fades the lyrics out, `true` back in |
+
+**The parts.** The component shows only the lyrics until you turn on more. Each takes `true`, `false` or `"auto"`, which follows the window's setting; [CLI.md](CLI.md#parts) describes them all.
+
+| Property | Option | What it shows |
+| --- | --- | --- |
+| `cover` | `--cover` | The album cover |
+| `animatedCover` | `--animated-cover` | The cover's animated artwork |
+| `title` | `--title` | The song's title and artists |
+| `source` | `--source` | Where the lyrics come from, next to the title |
+| `progress` | `--progress` | The progress bar and the times |
+| `buttons` | `--buttons` | Previous, play and next |
+| `modes` | `--modes` | Shuffle and repeat, in the side by side layout |
+| `volume` | `--volume` | The volume slider |
+| `lyrics` | `--lyrics` | The lyrics, on by default |
+| `messages` | `--messages` | Messages such as "Looking for lyrics" |
+| `full` | `--full` | `true` turns on every part and the scenery. The canvas still follows your window |
+| `interactive` | `--interactive` | `"parts"` takes clicks on the buttons, bars and lyrics, `"all"` or `true` on the whole canvas. Default `false` |
+
+The canvas sits on top of your window, so with `"all"` it also takes the clicks meant for your own items there. A now playing card with working buttons:
+
+```qml
+RhyloLyrics {
+    anchors.fill: parent
+    cover: true
+    title: true
+    progress: true
+    buttons: true
+    lyrics: false
+    interactive: "parts"
+}
+```
 
 **The look.** Each one is the [widget option](CLI.md#rhylo-widget) of the same meaning. Left unset, it keeps the widget's default; when you change one, it is sent straight away.
 
