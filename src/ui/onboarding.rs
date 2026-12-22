@@ -723,7 +723,7 @@ pub fn intro(step: Step, app: &App, side: bool) -> String {
         Step::Terminal => "This terminal can't draw images through the kitty graphics protocol, so Rhylo draws your lyrics with text: album colours, a wipe across every word and smooth scrolling, all in the terminal's own font. Album covers, real fonts and depth blur need a terminal like kitty, Ghostty or WezTerm.".into(),
         Step::Customize if !pixel => format!("Start with the looks. If a song is playing, the lyrics {place} change as you go. Everything is drawn with text, so your terminal's font shapes the look. ←→ changes the selected setting."),
         Step::Done if !pixel => "You're ready. These keys are worth knowing, and ? lists every one. Open Rhylo in kitty, Ghostty or WezTerm any time for album covers and real fonts.".into(),
-        Step::Player => "Rhylo shows synced lyrics for whatever your music player is playing. It finds players through MPRIS, so open Spotify, spotifast, a browser or any other MPRIS player and it shows up here.".into(),
+        Step::Player => crate::player::words::TOUR.into(),
         Step::Providers => "Lyrics come from the first provider in this list that has them. lrc.red, Better Lyrics, lrcmux and LRCLIB work without any setup.".into(),
         Step::Library => "Rhylo can also use sync files you keep yourself, such as LRC, TTML or SRT, from its local library. Do you store syncs for your songs?".into(),
         Step::Customize => format!("Start with the looks. If a song is playing, the lyrics {place} change as you go. ←→ changes the selected setting."),

@@ -982,7 +982,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "player.target",
                     "Fixed player",
-                    "Process name, MPRIS bus name or player identity to follow in fixed mode, e.g. spotifast.",
+                    crate::player::words::TARGET,
                     Kind::Text {
                         get: |c| c.player.target.clone(),
                         set: |c, v| c.player.target = v.trim().to_string(),
@@ -993,7 +993,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 ),
                 item(
                     "Pick a running player…",
-                    "Choose from the players currently on the media bus.",
+                    crate::player::words::RUNNING,
                     Kind::Action(SettingsAction::PickPlayer),
                 ),
                 setting(

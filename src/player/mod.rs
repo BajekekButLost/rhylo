@@ -1,4 +1,8 @@
 pub mod clock;
+#[cfg(windows)]
+mod gsmtc;
+#[cfg(any(windows, test))]
+mod meter;
 #[cfg(target_os = "linux")]
 mod mpris;
 
@@ -80,6 +84,24 @@ impl PlayerInfo {
 }
 
 pub const BUS_PREFIX: &str = "org.mpris.MediaPlayer2.";
+
+#[cfg(windows)]
+pub mod words {
+    pub const START: &str = "Start Spotify, a browser or any other player and Rhylo follows it.";
+    pub const NONE_YET: &str = "Start music in any app that shows up in the Windows media controls and it shows up here.";
+    pub const TARGET: &str = "Process name, app ID or player name to follow in fixed mode, e.g. spotify.";
+    pub const RUNNING: &str = "Choose from the players Windows currently knows about.";
+    pub const TOUR: &str = "Rhylo shows synced lyrics for whatever your music player is playing. It finds players through the Windows media controls, so open Spotify, a browser or any other player and it shows up here.";
+}
+
+#[cfg(not(windows))]
+pub mod words {
+    pub const START: &str = "Start Spotify, spotifast or any MPRIS player and Rhylo follows it.";
+    pub const NONE_YET: &str = "Start music in any app that supports MPRIS and it shows up here.";
+    pub const TARGET: &str = "Process name, MPRIS bus name or player identity to follow in fixed mode, e.g. spotifast.";
+    pub const RUNNING: &str = "Choose from the players currently on the media bus.";
+    pub const TOUR: &str = "Rhylo shows synced lyrics for whatever your music player is playing. It finds players through MPRIS, so open Spotify, spotifast, a browser or any other MPRIS player and it shows up here.";
+}
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TrackMeta {
@@ -249,7 +271,9 @@ pub fn spawn(cfg: PlayerConfig) -> (mpsc::UnboundedSender<PlayerCommand>, mpsc::
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     #[cfg(target_os = "linux")]
     tokio::spawn(mpris::run(cfg, cmd_rx, ev_tx));
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    tokio::spawn(gsmtc::run(cfg, cmd_rx, ev_tx));
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (cfg, cmd_rx);
         let _ = ev_tx.send(PlayerEvent::Error(

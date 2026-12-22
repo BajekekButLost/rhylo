@@ -1777,7 +1777,7 @@ impl Ui {
             }
             LyricsState::NoPlayer => (
                 "No music player found".to_string(),
-                app.player_error.clone().unwrap_or_else(|| "Start Spotify, spotifast or any MPRIS player and Rhylo follows it.".into()),
+                app.player_error.clone().unwrap_or_else(|| crate::player::words::START.into()),
                 false,
             ),
             LyricsState::NoTrack => ("Nothing is playing".to_string(), "Play a song and its lyrics show up here.".to_string(), false),

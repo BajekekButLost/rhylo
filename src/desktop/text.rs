@@ -4,7 +4,7 @@ use std::ops::Range;
 use cosmic_text::{Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap};
 use etagere::{AtlasAllocator, size2};
 
-const SANS: [&str; 12] = [
+const SANS: [&str; 13] = [
     "Inter",
     "Inter Variable",
     "Adwaita Sans",
@@ -16,6 +16,7 @@ const SANS: [&str; 12] = [
     "Source Sans 3",
     "Liberation Sans",
     "DejaVu Sans",
+    "Segoe UI",
     "Arial",
 ];
 
