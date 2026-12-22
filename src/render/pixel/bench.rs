@@ -11,7 +11,7 @@ const WORDS: [&str; 12] = ["shadow", "silver", "morning", "river", "golden", "th
 const COLUMN: (f32, f32) = (1072.0, 1030.0);
 const ROW: f32 = 24.0;
 
-fn song() -> Lyrics {
+pub fn song() -> Lyrics {
     let mut t = 1.0;
     let lines = (0..40)
         .map(|i| {

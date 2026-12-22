@@ -2,6 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use super::gpu::{self, Gpu, PipelineSpec, SCENE_FORMAT};
+use super::ink::{InkPass, LYRICS_FORMAT};
 use super::text::{ATLAS_H, ATLAS_W, Text};
 
 pub const PICTURE: u32 = 512;
@@ -204,7 +205,7 @@ impl Layer {
 
 #[derive(Default)]
 pub struct Frame {
-    pub lyrics: Option<super::lyrics::Image>,
+    pub lyrics: super::lyrics::Drawing,
     pub lyrics_dirty: bool,
     pub scene: Layer,
     pub overlay: Layer,
@@ -469,6 +470,7 @@ pub struct Renderer {
     video: [Video; 4],
     video_changed: bool,
     intro: Option<IntroGpu>,
+    ink: InkPass,
 }
 
 fn texture(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -689,7 +691,9 @@ impl Renderer {
                 mapped_at_creation: false,
             })
         };
+        let ink = InkPass::new(device, &sampler);
         Self {
+            ink,
             pipes,
             globals,
             scenery_buf,
@@ -859,7 +863,17 @@ impl Renderer {
             let (src, (sw, sh)) = (&levels[i].0, levels[i].1);
             up.push(self.post_group(device, src, PostUniform::plain([1.0 / sw as f32, 1.0 / sh as f32], 1.0, 1.0)));
         }
-        let lyrics = texture(device, "lyrics", w, h, wgpu::TextureFormat::Rgba8Unorm);
+        let lyrics = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("lyrics"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: LYRICS_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
         let lyrics_view = lyrics.create_view(&Default::default());
         let quad_scene = self.quad_group(device, &scenery, &lyrics_view);
         let quad_blur = self.quad_group(device, &levels[0].0, &lyrics_view);
@@ -898,7 +912,7 @@ impl Renderer {
         );
     }
 
-    pub fn render(&mut self, gpu: &Gpu, frame: &Frame, text: &mut Text, view: &wgpu::TextureView) {
+    pub fn render(&mut self, gpu: &Gpu, frame: &mut Frame, text: &mut Text, view: &wgpu::TextureView) {
         let device = &gpu.device;
         let queue = &gpu.queue;
         let size = gpu.size();
@@ -932,9 +946,16 @@ impl Renderer {
             queue.write_buffer(&self.glyph_buf.0, 0, bytemuck::cast_slice(&glyphs));
         }
         let Some(t) = self.targets.as_ref() else { return };
-        if (frame.lyrics_dirty || self.lyrics_stale)
-            && let Some(img) = frame.lyrics.as_ref()
-        {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        let redraw_lyrics = frame.lyrics_dirty || self.lyrics_stale;
+        if let Some(batch) = frame.lyrics.batch.as_mut() {
+            self.ink.load(queue, &mut batch.uploads);
+            if redraw_lyrics {
+                self.lyrics_stale = false;
+                self.ink.draw(gpu, &mut encoder, batch, &t.lyrics);
+            }
+        }
+        if redraw_lyrics && let Some(img) = frame.lyrics.image.as_ref() {
             self.lyrics_stale = false;
             let w = img.width.min(size.0.max(1));
             let h = img.height.min(size.1.max(1));
@@ -969,7 +990,6 @@ impl Renderer {
         for (buf, _) in t.down.iter().chain(t.up.iter()) {
             queue.write_buffer(buf, 8, bytemuck::bytes_of(&spread));
         }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         {
             let mut pass = begin(&mut encoder, &t.scenery, "scenery");
             pass.set_pipeline(&self.pipes.scenery);
@@ -1095,7 +1115,7 @@ fn post_final(texel: [f32; 2], dim: f32, mask: Option<PostMask>) -> PostUniform 
     u
 }
 
-fn begin<'a>(encoder: &'a mut wgpu::CommandEncoder, view: &'a wgpu::TextureView, label: &str) -> wgpu::RenderPass<'a> {
+pub(super) fn begin<'a>(encoder: &'a mut wgpu::CommandEncoder, view: &'a wgpu::TextureView, label: &str) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {

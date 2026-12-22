@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use super::pixel::ink::Ramp;
 use crate::anim::{CubicBezier, EASE, Spline, clamp01, ease_sin_out, lerp};
 
 pub struct Splines {
@@ -108,6 +109,22 @@ pub fn glow(p: f64) -> f64 {
 pub fn spring_fill(progress: f64, x_frac: f64) -> f64 {
     let gp = -20.0 + 120.0 * clamp01(progress);
     clamp01((gp + 20.0 - x_frac * 100.0) / 20.0)
+}
+
+pub fn spring_ramp(progress: f64, x0: f32, w: f32) -> Ramp {
+    let slope = -5.0 / w as f64;
+    Ramp {
+        at: (6.0 * clamp01(progress) - slope * x0 as f64) as f32,
+        slope: slope as f32,
+    }
+}
+
+pub fn bloom_ramp(edge: f64, fade: f64, origin: f32, zoom: f32) -> Ramp {
+    let slope = -1.0 / (zoom as f64 * fade);
+    Ramp {
+        at: (edge / fade + 0.5 - slope * origin as f64) as f32,
+        slope: slope as f32,
+    }
 }
 
 pub fn spring_letter_window(start: f64, end: f64, n: usize, i: usize) -> (f64, f64) {
@@ -317,6 +334,16 @@ pub fn ripple_delay(rows_below: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ramps_match_the_fill_functions() {
+        for x in [100.0f32, 112.0, 130.0, 159.0] {
+            let fill = spring_fill(0.6, ((x - 100.0) / 60.0) as f64) as f32;
+            assert!((spring_ramp(0.6, 100.0, 60.0).value(x) - fill).abs() < 1e-4);
+            let lit = bloom_edge_lit(30.0, ((x - 100.0) / 0.98) as f64, 24.0) as f32;
+            assert!((bloom_ramp(30.0, 24.0, 100.0, 0.98).value(x) - lit).abs() < 1e-4);
+        }
+    }
 
     #[test]
     fn spring_fill_sweeps() {

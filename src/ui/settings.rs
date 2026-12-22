@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
+    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
     SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
@@ -720,6 +720,11 @@ fn desktop_sections() -> Vec<Section> {
                         set: |c, v| c.desktop.show_volume = v,
                     },
                 ),
+            ],
+        },
+        Section {
+            title: "Performance",
+            items: vec![
                 setting(
                     "desktop.maxFps",
                     "Frame rate limit",
@@ -733,6 +738,16 @@ fn desktop_sections() -> Vec<Section> {
                             _ => 3,
                         },
                         set: |c, i| c.desktop.max_fps = [0, 30, 60, 120][i.min(3)],
+                    },
+                ),
+                setting(
+                    "desktop.lyricsRenderer",
+                    "Draw lyrics on",
+                    "GPU is the smoothest and leaves the processor almost idle. CPU draws the lyrics on the processor and only uses the graphics card to put the window together, for when the graphics card is the busy one.",
+                    Kind::Choice {
+                        options: &["GPU", "CPU"],
+                        get: |c| (c.desktop.lyrics_renderer == Processor::Cpu) as usize,
+                        set: |c, i| c.desktop.lyrics_renderer = if i == 0 { Processor::Gpu } else { Processor::Cpu },
                     },
                 ),
                 setting(

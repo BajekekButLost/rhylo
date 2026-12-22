@@ -2,11 +2,12 @@ use std::ops::Range;
 
 use cosmic_text::Align;
 
+use super::ink::Batch;
 use super::paint::{Color, Rect};
 use super::renderer::{GlyphInst, Layer, Quad};
 use super::text::{Glyph, Shaped, Style, Text};
 use crate::anim::Rgb;
-use crate::config::{Alignment, Background, Config, Renderer, VisualStyle};
+use crate::config::{Alignment, Background, Config, Processor, Renderer, VisualStyle};
 use crate::lyrics::Credits;
 use crate::lyrics::process::Prepared;
 use crate::render::pixel::{Fonts, PixelRenderer, load_fonts};
@@ -87,10 +88,18 @@ struct Face {
 }
 
 #[derive(Default)]
+pub struct Drawing {
+    pub image: Option<Image>,
+    pub batch: Option<Batch>,
+}
+
+#[derive(Default)]
 pub struct LyricsView {
     pixel: Option<PixelRenderer>,
     loading: Option<std::thread::JoinHandle<Fonts>>,
-    pub image: Option<Image>,
+    pub drawing: Drawing,
+    inked: bool,
+    crossfade: Option<f32>,
     pub placed: Option<(Rect, f32)>,
     pub inset: Option<f32>,
     style: Option<VisualStyle>,
@@ -120,20 +129,34 @@ impl LyricsView {
         let style = input.cfg.appearance.style;
         let restyled = self.style.is_some_and(|s| s != style);
         let reflowed = input.blend && self.cols.is_some_and(|c| c != cols);
-        if (restyled || reflowed)
-            && let Some(img) = self.image.as_ref()
-        {
-            self.fade = Some((img.pixels.clone(), img.width, img.height, 0.0));
+        if restyled || reflowed {
+            if let Some(img) = self.drawing.image.as_ref() {
+                self.fade = Some((img.pixels.clone(), img.width, img.height, 0.0));
+            }
+            if let Some(batch) = self.drawing.batch.as_mut() {
+                batch.snapshot = true;
+                self.crossfade = Some(0.0);
+            }
         }
         self.style = Some(style);
         self.cols = Some(cols);
     }
 
     fn unchanged(&mut self, placed: Rect) -> bool {
-        let Some(img) = self.image.as_ref() else { return false };
         let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (placed.x.to_bits() as u64) << 32 ^ placed.y.to_bits() as u64;
-        for chunk in img.pixels.as_chunks::<8>().0 {
-            h = (h ^ u64::from_le_bytes(*chunk)).wrapping_mul(0x0000_0100_0000_01b3);
+        let mut add = |bytes: &[u8]| {
+            for chunk in bytes.as_chunks::<8>().0 {
+                h = (h ^ u64::from_le_bytes(*chunk)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        if let Some(img) = self.drawing.image.as_ref() {
+            add(&img.pixels);
+        } else if let Some(b) = self.drawing.batch.as_ref() {
+            add(bytemuck::cast_slice(&b.insts));
+            let [text, lit, glow] = [b.text, b.lit, b.glow].map(|c| [c.r, c.g, c.b, 1.0]);
+            add(bytemuck::bytes_of(&[text, lit, glow]));
+        } else {
+            return false;
         }
         let same = self.last_hash == Some(h);
         self.last_hash = Some(h);
@@ -151,6 +174,12 @@ impl LyricsView {
         self.begin_fade(input, cols);
         let loading = self.loading.take();
         let pixel = self.pixel.get_or_insert_with(|| PixelRenderer::new(loading.and_then(|h| h.join().ok()).unwrap_or_else(fonts)));
+        let inked = d.lyrics_renderer == Processor::Gpu && input.look.shadow <= 0.0 && input.look.outline <= 0.0;
+        if self.inked && self.drawing.batch.is_none() {
+            pixel.use_ink(false);
+        }
+        pixel.use_ink(inked);
+        self.inked = inked;
         let cells = ratatui::layout::Rect::new(0, 0, cols, rows);
         let mut appearance = input.cfg.appearance.clone();
         appearance.renderer = Renderer::Pixel;
@@ -179,21 +208,36 @@ impl LyricsView {
             credit_source: input.credit_source,
         };
         let out = pixel.render(&frame_input, input.prepared_id, cells, cells, (cw, ch));
-        let canvas = &mut pixel.canvas;
-        let mut pixels = self.image.take().map(|i| i.pixels).unwrap_or_default();
-        if pixels.len() == canvas.px.len() {
-            std::mem::swap(&mut pixels, &mut canvas.px);
+        let (width, height) = (pixel.canvas.w as u32, pixel.canvas.h as u32);
+        let fading = if let Some(ink) = pixel.ink() {
+            self.drawing.image = None;
+            self.fade = None;
+            let batch = self.drawing.batch.get_or_insert_default();
+            std::mem::swap(&mut batch.insts, &mut ink.insts);
+            batch.uploads.append(&mut ink.uploads);
+            (batch.width, batch.height) = (width, height);
+            batch.text = theme.text;
+            batch.lit = input.look.highlight.unwrap_or(theme.text);
+            batch.glow = ink.glow_color;
+            let speed = super::motion::pace(d.animation_speed);
+            self.crossfade = self.crossfade.map(|t| t + input.dt as f32 * speed / STYLE_FADE).filter(|t| *t < 1.0);
+            batch.keep = self.crossfade.map_or(0.0, |t| 1.0 - super::motion::EASE.ease(t));
+            self.crossfade.is_some()
         } else {
-            pixels.clear();
-            pixels.extend_from_slice(&canvas.px);
-        }
-        self.image = Some(Image {
-            width: canvas.w as u32,
-            height: canvas.h as u32,
-            pixels,
-        });
-        let fading = blend_fade(&mut self.fade, &mut self.image, input);
-        let placed = Rect::new(area.x.round(), area.y.round(), canvas.w as f32, canvas.h as f32);
+            self.drawing.batch = None;
+            self.crossfade = None;
+            let canvas = &mut pixel.canvas;
+            let mut pixels = self.drawing.image.take().map(|i| i.pixels).unwrap_or_default();
+            if pixels.len() == canvas.px.len() {
+                std::mem::swap(&mut pixels, &mut canvas.px);
+            } else {
+                pixels.clear();
+                pixels.extend_from_slice(&canvas.px);
+            }
+            self.drawing.image = Some(Image { width, height, pixels });
+            blend_fade(&mut self.fade, &mut self.drawing.image, input)
+        };
+        let placed = Rect::new(area.x.round(), area.y.round(), width as f32, height as f32);
         self.placed = Some((placed, input.reveal.clamp(0.0, 1.0)));
         self.inset = Some(out.content_x);
         let info = out.info;

@@ -5,6 +5,7 @@ mod dialogs;
 mod field;
 pub(crate) mod gpu;
 mod icons;
+mod ink;
 mod input;
 mod intro;
 mod library_view;
@@ -506,7 +507,7 @@ impl Shell {
         };
         let view = surface.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let render_start = Instant::now();
-        renderer.render(gpu, &self.frame, text, &view);
+        renderer.render(gpu, &mut self.frame, text, &view);
         if let Some(window) = self.window.as_ref() {
             window.pre_present_notify();
         }

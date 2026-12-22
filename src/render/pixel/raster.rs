@@ -283,8 +283,14 @@ impl Canvas {
         }
     }
 
+    pub fn outline_only(&mut self, w: usize, h: usize) {
+        self.w = w;
+        self.h = h;
+        self.px = Vec::new();
+    }
+
     pub fn resize(&mut self, w: usize, h: usize) {
-        if self.w != w || self.h != h {
+        if self.w != w || self.h != h || self.px.len() != w * h * 4 {
             self.w = w;
             self.h = h;
             self.px = vec![0; w * h * 4];

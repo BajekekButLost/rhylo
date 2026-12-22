@@ -77,6 +77,13 @@ pub enum HoverHighlight {
     Off,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Processor {
+    Gpu,
+    Cpu,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DesktopConfig {
@@ -101,6 +108,7 @@ pub struct DesktopConfig {
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
     pub max_fps: u32,
+    pub lyrics_renderer: Processor,
     pub status_style: bool,
     pub status_vocals: bool,
     pub show_volume: bool,
@@ -214,6 +222,7 @@ impl Default for DesktopConfig {
             start_fullscreen: false,
             hide_cursor: true,
             max_fps: 0,
+            lyrics_renderer: Processor::Gpu,
             status_style: false,
             status_vocals: false,
             show_volume: true,
