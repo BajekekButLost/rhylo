@@ -15,6 +15,7 @@ mod now_playing;
 mod origin;
 mod overrides;
 mod player;
+mod portal;
 mod providers;
 mod release_notes;
 mod render;

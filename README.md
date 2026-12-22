@@ -66,7 +66,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - **Word-, line- and unsynced lyrics** from six sources, all queried at the same time. The best sync wins.
 - **A desktop window** (`rhylo`), drawn on the GPU:
   - **Scenery**: a background that lets the album's colours drift slowly behind the lyrics. It only uses the cover's colours, follows the colours of an animated cover as it plays, and rests while the music is paused.
-  - **Animated covers**: albums with motion artwork on Apple Music play it in place of the still cover: square next to the lyrics, tall when the immersive cover fills its side of the window. Covers are saved to disk after the first play, or streamed every time if you prefer.
+  - **Animated covers**: albums with motion artwork on Apple Music play it in place of the still cover: square next to the lyrics, tall when the immersive cover fills its side of the window. Covers are saved to disk after the first play, or streamed every time if you prefer. Right-click → Choose animated artwork picks another one for the album, or lets you [add your own video or GIF](#choosing-the-animated-artwork).
   - **Glass everywhere**: settings, dialogs, menus, tooltips, the progress bar and every button are frosted glass with a soft rim light.
   - **Made for the mouse**: every feature has a button, the wheel scrolls whatever is under the pointer, a right-click opens a menu with the common actions, and icon buttons explain themselves in tooltips. A few standard shortcuts (`Ctrl+,`, `Esc`, `F11`, `Ctrl+Q`) sit on top.
   - **Status bar** with the logo (it takes on the cover's colours, like the one on the About page), the player (click it to pick another one from a pop-out menu), translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
@@ -107,7 +107,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - **For `rhylo tui`**: a truecolor terminal. For the pixel renderer and cover art, the terminal also needs the kitty graphics protocol, such as kitty, Ghostty or WezTerm. It doesn't work inside tmux or screen. Without it, Rhylo uses the cell renderer and hides the settings that only work with images.
 - **A music player that speaks MPRIS**: Spotifast, Spotify, most browsers, mpv with an MPRIS plugin, and so on.
 - **Optional, for importing from the clipboard**: `wl-paste` (Wayland), `xclip` or `xsel`.
-- **Optional, for animated covers**: `ffmpeg`. Without it the window shows the still cover.
+- **Optional, for animated covers**: `ffmpeg`. Without it the window shows the still cover. The Choose file button for your own artwork also needs a desktop portal (`xdg-desktop-portal` with a file chooser such as `xdg-desktop-portal-gtk`); dropping a file or typing its path works without one.
 - **For Spicy Lyrics** (once it requires its human check): WebKitGTK 4.1 (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-0` on Debian and Ubuntu). A systemd user session with zram or swap keeps its memory use low while idle. Without WebKitGTK, Spicy Lyrics is skipped and the other providers keep working. See [Spicy Lyrics' human check](#spicy-lyrics-human-check).
 
 ## Installation
@@ -322,6 +322,20 @@ The window (not `rhylo tui`) looks for an animated cover whenever the album chan
 Titles are compared without notes such as "(feat. …)" or "- Remastered". The search uses Apple Music's US catalog.
 
 Songs from the same album share a lookup, and a song that leads to the cover already playing keeps it running instead of starting over. When the cover is ready within half a second of the song change it shows right away; otherwise the still cover shows first and fades into the animated one. In the side by side layout the immersive cover uses the tall video (the square one when it is expanded and Expanded cover shape is `square`) and the stacked layout the square one; the other one waits paused in the background, so switching layouts crossfades between them during the layout animation.
+
+### Choosing the animated artwork
+
+Not happy with the cover Rhylo found, or did it find none? Right-click the window and pick Choose animated artwork. The entry is there while a song with an album plays and Settings → Animated covers is on. Point at a cover to see it move, and click it to use it:
+
+- **Automatic** goes back to the steps above.
+- **Still cover** turns the animated cover off for this album only.
+- **Apple Music** covers for the album come first, followed by others from the same artist. Change the search to use the cover of any other album.
+- **Add your own** takes a video or an animated image (GIF, WebP or APNG) from a file, a link or by dropping it on the window. Links have to lead to the file itself or to an `.m3u8` stream, not to a web page.
+- **Your artwork** lists everything you added before, ready to use for any album. Click its bin twice to delete it for good; albums that used it go back to Automatic.
+
+Your own artwork has two shapes: a square one, and a tall one that is recommended for the immersive cover. One is enough, as Rhylo crops it to fill the other shape. Each file can be up to 512 MB. Rhylo keeps its own copy, so the original can move or go offline, and clearing the cover cache doesn't touch it.
+
+The choice is remembered for the album and shared by its editions, so picking a cover for a deluxe edition also changes the standard one.
 
 ## Lyrics providers
 
@@ -583,9 +597,10 @@ Press `p` to pick from the players that are running right now.
 | Path | What's in it |
 | --- | --- |
 | `~/.config/rhylo/config.json` | Settings, including your Spicy Lyrics API key if you set one |
-| `~/.local/state/rhylo/state.json` | Per-track offsets, chosen syncs and the welcome tour status |
+| `~/.local/state/rhylo/state.json` | Per-track offsets, chosen syncs, the animated artwork chosen per album and the welcome tour status |
 | `~/.cache/rhylo/` | Cached lyrics and lookups. `covers/` holds the saved animated covers and their lookups |
 | `~/.local/share/rhylo/library/` | Your saved syncs: an `index.json` plus a copy of each file in its original format |
+| `~/.local/share/rhylo/artwork/` | The animated artwork you added yourself, one folder for each |
 | `~/.local/share/rhylo/spicy-webview/` | The Spicy Lyrics helper's web data (cookies, storage). Settings → Providers → Spicy Lyrics → Clear check deletes it |
 | `$XDG_RUNTIME_DIR/rhylo.sock` | The socket the running app answers `rhylo` commands on |
 

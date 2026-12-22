@@ -8,14 +8,16 @@ use super::UserEvent;
 use crate::app::App;
 use crate::config::{CoverCache, CoverShape, ImmersiveCover, WindowLayout};
 use crate::covers::player::{self, Frame, Player, Spec};
+use crate::covers::own::{self, Shelf};
 use crate::covers::store::{Found, Store};
-use crate::covers::{self, lookup_key};
+use crate::covers::{self, CoverChoice, Offer, Subject};
 
 pub const GRACE: Duration = Duration::from_millis(500);
 const PAUSE_DELAY: Duration = Duration::from_millis(800);
 
 pub enum CoverEvent {
     Found { key: String, result: Result<Option<Found>, String> },
+    Renewed { key: String, found: Option<Found> },
     Prepared { ticket: u64, result: Result<Spec, String> },
     Standby { ticket: u64, result: Result<Spec, String> },
     Frame,
@@ -41,6 +43,8 @@ pub struct Animated {
     store: Store,
     key: Option<String>,
     album: Option<(Vec<String>, String)>,
+    choice: Option<CoverChoice>,
+    renewed: bool,
     since: Instant,
     looking: bool,
     found: Option<Found>,
@@ -64,6 +68,7 @@ pub struct Animated {
     keep: bool,
     no_ffmpeg: bool,
     pub notice: Option<String>,
+    pub revised: Option<(String, CoverChoice)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -83,6 +88,8 @@ impl Animated {
             store: Store::default(),
             key: None,
             album: None,
+            choice: None,
+            renewed: false,
             since: Instant::now(),
             looking: false,
             found: None,
@@ -106,6 +113,7 @@ impl Animated {
             keep: true,
             no_ffmpeg: false,
             notice: None,
+            revised: None,
         }
     }
 
@@ -116,6 +124,8 @@ impl Animated {
     fn reset(&mut self) {
         self.key = None;
         self.album = None;
+        self.choice = None;
+        self.renewed = false;
         self.looking = false;
         self.found = None;
         self.preparing = None;
@@ -182,31 +192,24 @@ impl Animated {
         let immersive_tall = upright || app.cfg.desktop.expand_immersive_cover == ImmersiveCover::Off || cfg.expanded_shape == CoverShape::Tall;
         let tall = immersive && immersive_tall;
         self.gated = (cfg.immersive_only && !immersive) || (demo && !cfg.enabled);
-        let album = app
-            .track
-            .as_ref()
-            .filter(|_| demo || (cfg.enabled && app.cfg.appearance.album_art))
-            .and_then(|t| {
-                let album = t.album.clone().filter(|a| !a.trim().is_empty())?;
-                let mut artists: Vec<String> = t.album_artists.iter().chain(t.artists.iter()).filter(|a| !a.trim().is_empty()).cloned().collect();
-                artists.dedup();
-                (!artists.is_empty()).then_some((artists, album))
-            });
-        let Some((artists, album)) = album else {
+        let subject = app.track.as_ref().filter(|_| demo || (cfg.enabled && app.cfg.appearance.album_art)).and_then(Subject::of);
+        let Some(subject) = subject else {
             if self.key.is_some() {
                 self.reset();
             }
             return;
         };
-        let key = lookup_key(&artists[0], &album);
-        if self.key.as_deref() != Some(key.as_str()) {
+        let choice = app.state.covers.get(&subject.key).filter(|_| !demo);
+        let moved = self.key.as_deref() != Some(subject.key.as_str());
+        if moved {
             self.carry();
-            self.key = Some(key.clone());
-            self.album = Some((artists.clone(), album.clone()));
+            self.key = Some(subject.key.clone());
+            self.album = Some((subject.artists.clone(), subject.album.clone()));
             self.since = now;
-            self.looking = true;
-            let title = app.track.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-            self.spawn_lookup(key, artists, album, title, cfg.lookup_days, !demo);
+        }
+        if moved || self.choice.as_ref() != choice {
+            self.choice = choice.cloned();
+            self.follow_choice(subject, cfg.lookup_days, !demo);
         }
         if let Some(found) = self.found.clone() {
             let pick = |tall: bool| {
@@ -265,10 +268,60 @@ impl Animated {
             let keep = self
                 .running
                 .as_ref()
-                .filter(|r| r.want.cache == CoverCache::Disk)
+                .filter(|r| r.want.cache == CoverCache::Disk && !own::is_local(&r.want.master))
                 .map(|r| store.video_path(&format!("{}|{}", r.want.master, r.want.height)));
             tokio::task::spawn_blocking(move || store.prune(limit, keep.as_deref()));
         }
+    }
+
+    fn follow_choice(&mut self, subject: Subject, days: u32, keep: bool) {
+        self.renewed = false;
+        self.failed = None;
+        self.standby_failed = None;
+        self.standby_prep = None;
+        self.preparing = None;
+        self.ticket += 1;
+        let found = match self.choice.as_ref() {
+            Some(CoverChoice::Still) => None,
+            Some(CoverChoice::Apple(offer)) => Some(offer.found.clone()),
+            Some(CoverChoice::Own { id }) => match Shelf::default().found(id) {
+                Some(found) => Some(found),
+                None => return self.look_up(subject, days, keep),
+            },
+            None => return self.look_up(subject, days, keep),
+        };
+        self.looking = false;
+        self.settle(found);
+    }
+
+    fn look_up(&mut self, subject: Subject, days: u32, keep: bool) {
+        self.looking = true;
+        self.spawn_lookup(subject.key, subject.artists, subject.album, subject.title, days, keep);
+    }
+
+    fn settle(&mut self, found: Option<Found>) {
+        if found.is_none() {
+            self.preparing = None;
+            self.running = None;
+            self.next = None;
+            self.standby = None;
+        }
+        self.found = found;
+    }
+
+    fn renew(&mut self) -> bool {
+        let Some(CoverChoice::Apple(offer)) = self.choice.as_ref().filter(|_| !self.renewed) else { return false };
+        let Some(key) = self.key.clone() else { return false };
+        self.renewed = true;
+        let id = offer.found.album_id.clone();
+        let client = self.client.clone();
+        let store = self.store.clone();
+        let proxy = self.proxy.clone();
+        tokio::spawn(async move {
+            let found = covers::apple::refresh(&client, &store, &id).await.ok().flatten();
+            let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Renewed { key, found }));
+        });
+        true
     }
 
     fn ensure_standby(&mut self, alt: Want) {
@@ -387,11 +440,18 @@ impl Animated {
         match ev {
             CoverEvent::Frame => self.wake_pending.store(false, Ordering::Relaxed),
             CoverEvent::Found { key, result } => {
-                if self.key.as_deref() != Some(key.as_str()) {
+                if self.key.as_deref() != Some(key.as_str()) || !self.looking {
                     return;
                 }
                 self.looking = false;
-                self.found = result.ok().flatten();
+                self.settle(result.ok().flatten());
+            }
+            CoverEvent::Renewed { key, found } => {
+                let Some(CoverChoice::Apple(offer)) = self.choice.as_ref().filter(|_| self.key.as_deref() == Some(key.as_str())) else { return };
+                if let Some(found) = found.filter(|f| *f != offer.found) {
+                    let offer = Offer { found, ..offer.clone() };
+                    self.revised = Some((key, CoverChoice::Apple(offer)));
+                }
             }
             CoverEvent::Prepared { ticket, result } => {
                 if ticket != self.ticket {
@@ -401,7 +461,10 @@ impl Animated {
                 match result {
                     Ok(spec) => self.next = Some(self.launch(spec, want)),
                     Err(_) => {
-                        if let Some((artists, album)) = self.album.as_ref().filter(|_| self.keep) {
+                        if !self.renew()
+                            && self.choice.is_none()
+                            && let Some((artists, album)) = self.album.as_ref().filter(|_| self.keep)
+                        {
                             covers::forget(&self.store, artists, album);
                         }
                         self.failed = Some(want);

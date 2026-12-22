@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::config::state_file;
+use crate::covers::CoverChoice;
 use crate::providers::Candidate;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +22,8 @@ pub enum OnboardingStatus {
 pub struct State {
     pub choices: HashMap<String, Candidate>,
     pub offsets: HashMap<String, i64>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub covers: HashMap<String, CoverChoice>,
     pub onboarding: OnboardingStatus,
     pub tour: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -73,5 +76,34 @@ impl State {
         } else {
             self.offsets.insert(key.to_string(), ms);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::covers::Offer;
+    use crate::covers::store::Found;
+
+    #[test]
+    fn remembers_covers_per_album() {
+        let mut state = State::default();
+        assert!(!serde_json::to_string(&state).unwrap().contains("covers"));
+        let offer = Offer {
+            name: "Plastic Beach".into(),
+            artist: "Gorillaz".into(),
+            year: None,
+            poster: None,
+            found: Found {
+                album_id: "850569437".into(),
+                square: Some("https://x/sq.m3u8".into()),
+                tall: None,
+            },
+        };
+        state.covers.insert("a|b".into(), CoverChoice::Apple(offer));
+        state.covers.insert("c|d".into(), CoverChoice::Own { id: "1f".into() });
+        state.covers.insert("e|f".into(), CoverChoice::Still);
+        let back: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(back.covers, state.covers);
     }
 }

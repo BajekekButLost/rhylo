@@ -1,3 +1,5 @@
+mod covers;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,6 +22,7 @@ use crate::render::pixel::{Fonts, PixelRenderer};
 use crate::state::{OnboardingStatus, State};
 use crate::term::TermCaps;
 use crate::theme::{Artwork, Theme};
+use crate::ui::covers::CoverPicker;
 use crate::ui::draw::{Target, UiHits};
 use crate::ui::keys::{self, Action};
 use crate::ui::library::{self as library_ui, ImportRequest, LibraryDialog};
@@ -125,6 +128,7 @@ pub enum Overlay {
     Players { selected: usize },
     Syncs(SyncPicker),
     Library(LibraryDialog),
+    Covers(Box<CoverPicker>),
     Update(Box<Release>),
 }
 
@@ -159,6 +163,7 @@ pub enum AppMsg {
     SpicyCheckCleared(Result<(), String>),
     CoversCleared(Result<(), String>),
     CoversUsage(u64),
+    Covers { seq: u64, msg: covers::CoverMsg },
     Fonts(Box<Fonts>),
     UpdateChecked { manual: bool, result: Result<Option<Release>, String> },
     UpdateProgress { done: u64, total: u64 },
@@ -175,6 +180,7 @@ pub struct App {
     pub library: Library,
     pub temporary: Option<(String, Resolution)>,
     library_seq: u64,
+    covers_seq: u64,
     player_tx: UnboundedSender<PlayerCommand>,
     msg_tx: UnboundedSender<AppMsg>,
     pub players: Vec<PlayerInfo>,
@@ -268,6 +274,7 @@ impl App {
             library: Library::default(),
             temporary: None,
             library_seq: 0,
+            covers_seq: 0,
             player_tx,
             msg_tx,
             players: Vec::new(),
@@ -523,6 +530,7 @@ impl App {
         }
         self.update_tick(now);
         self.update_dialog_tick();
+        self.covers_tick(now);
         self.demo_tick(now);
         self.watch_config(now);
     }
@@ -536,6 +544,7 @@ impl App {
             || matches!(self.lyrics, LyricsState::Loading | LyricsState::Waiting)
             || matches!(&self.overlay, Overlay::Syncs(p) if !p.pending.is_empty() || p.applying.is_some())
             || matches!(&self.overlay, Overlay::Library(d) if d.busy.is_some())
+            || matches!(&self.overlay, Overlay::Covers(p) if p.busy())
     }
 
     fn start_fetch(&mut self) {
@@ -872,6 +881,7 @@ impl App {
                 Err(e) => self.notify(format!("Could not clear the Spicy Lyrics check: {e}")),
             },
             AppMsg::CoversUsage(bytes) => self.covers_usage = Some(bytes),
+            AppMsg::Covers { seq, msg } => self.on_covers(seq, msg),
             AppMsg::CoversCleared(r) => {
                 self.covers_usage = Some(0);
                 match r {
@@ -1052,6 +1062,7 @@ impl App {
             Event::Paste(text) => match &mut self.overlay {
                 Overlay::Settings(s) => settings::paste(s, &text),
                 Overlay::Library(d) => library_ui::paste(d, &text),
+                Overlay::Covers(_) => self.covers_paste(&text),
                 Overlay::None => self.guide_paste(&text),
                 _ => {}
             },
@@ -1134,6 +1145,7 @@ impl App {
                 }
                 return;
             }
+            Overlay::Covers(_) => return self.covers_key(key),
             Overlay::Update(_) => {
                 match key.code {
                     KeyCode::Esc | KeyCode::Char('q') => self.set_overlay(Overlay::None),
@@ -1345,6 +1357,7 @@ impl App {
         let overlay = match &self.overlay {
             Overlay::Settings(s) => s.editing.is_some() || s.search.focused,
             Overlay::Library(d) => d.editing.is_some(),
+            Overlay::Covers(p) => p.editing.is_some() || p.searching,
             _ => false,
         };
         overlay || self.guide.as_ref().is_some_and(|g| g.editing.is_some())
@@ -1357,6 +1370,10 @@ impl App {
                 if s.search.focused { Some(&mut s.search.edit) } else { s.editing.as_mut() }
             }
             Overlay::Library(d) if d.editing.is_some() => d.editing.as_mut(),
+            Overlay::Covers(p) if p.searching || p.editing.is_some() => {
+                let p = p.as_mut();
+                if p.searching { Some(&mut p.search) } else { p.editing.as_mut() }
+            }
             _ => self.guide.as_mut().and_then(|g| g.editing.as_mut()),
         }
     }
@@ -1384,6 +1401,7 @@ impl App {
                 d.confirm_remove = None;
                 d.selected = i;
             }
+            Overlay::Covers(_) => self.covers_select(i),
             Overlay::None | Overlay::Help | Overlay::Update(_) => {}
         }
     }
@@ -1393,6 +1411,14 @@ impl App {
             && code == KeyCode::Char('d')
             && d.selected == i
             && d.confirm_remove.is_some()
+        {
+            self.press(KeyCode::Enter);
+            return;
+        }
+        if let Overlay::Covers(p) = &self.overlay
+            && code == KeyCode::Char('d')
+            && p.selected == i
+            && p.confirm_remove.is_some()
         {
             self.press(KeyCode::Enter);
             return;
@@ -1411,6 +1437,7 @@ impl App {
                 }
             }
             Overlay::Library(d) if d.editing.is_some() && d.selected == i => return,
+            Overlay::Covers(_) if !self.covers_activates(i) => return,
             _ => {}
         }
         self.overlay_key(i, KeyCode::Enter);
@@ -1509,6 +1536,14 @@ impl App {
                     d.selected = i;
                     same.then_some(KeyCode::Enter)
                 }
+            }
+            (Overlay::Covers(_), Some(Target::Back)) => {
+                self.covers_back();
+                None
+            }
+            (Overlay::Covers(_), None) => {
+                self.covers_blur();
+                None
             }
             (Overlay::Library(d), Some(Target::Back)) => {
                 d.open_library();
@@ -1958,6 +1993,9 @@ impl App {
 
     pub fn drop_file(&mut self, path: &std::path::Path) {
         self.dirty = true;
+        if self.covers_drop(path) {
+            return;
+        }
         if !matches!(self.overlay, Overlay::Library(_)) {
             self.open_library();
         }

@@ -14,6 +14,9 @@ struct Globals {
 @group(0) @binding(8) var video3: texture_2d<f32>;
 @group(0) @binding(9) var kept0: texture_2d<f32>;
 @group(0) @binding(10) var kept1: texture_2d<f32>;
+@group(0) @binding(11) var video4: texture_2d<f32>;
+@group(0) @binding(12) var video5: texture_2d<f32>;
+@group(0) @binding(13) var posters: texture_2d<f32>;
 
 struct Inst {
     @location(0) rect: vec4<f32>,
@@ -152,7 +155,13 @@ fn video_at(slot: f32, uv: vec2<f32>) -> vec4<f32> {
     if slot < 2.5 {
         return yuv_at(video2, uv);
     }
-    return yuv_at(video3, uv);
+    if slot < 3.5 {
+        return yuv_at(video3, uv);
+    }
+    if slot < 4.5 {
+        return yuv_at(video4, uv);
+    }
+    return yuv_at(video5, uv);
 }
 
 fn cover_at(slot: f32, uv: vec2<f32>) -> vec4<f32> {
@@ -295,6 +304,8 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
             var source = vec4<f32>(0.0);
             if is_immersive {
                 source = immersive(o, local);
+            } else if o.extra.z > 9.5 {
+                source = textureSampleLevel(posters, samp, o.fill.xy + local * o.fill.zw, 0.0);
             } else if o.extra.z > 1.5 {
                 source = video_at(o.extra.z - 2.0, o.fill.xy + local * o.fill.zw);
             } else {

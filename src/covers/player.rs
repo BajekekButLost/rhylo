@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
+use super::own::{self, Matrix};
 use super::hls;
 use super::store::{Store, VideoMeta};
 use crate::config::CoverCache;
@@ -16,6 +17,7 @@ use crate::config::CoverCache;
 pub enum Source {
     Stream(String),
     File(PathBuf),
+    Own(PathBuf, Matrix),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +60,9 @@ pub struct Player {
 }
 
 pub async fn prepare(client: &reqwest::Client, store: &Store, master: &str, want_height: u32, cache: CoverCache) -> Result<Spec> {
+    if own::is_local(master) {
+        return own::spec_of(master, want_height).context("the artwork's files are gone");
+    }
     let key = format!("{master}|{want_height}");
     if cache == CoverCache::Disk
         && let Some((path, meta)) = store.cached_video(&key)
@@ -166,9 +171,17 @@ fn command(source: &Source, meta: VideoMeta, from: u64) -> Command {
             }
             cmd.arg("-i").arg(path);
         }
+        Source::Own(path, _) => {
+            cmd.args(["-stream_loop", "-1", "-i"]).arg(path);
+        }
     }
+    let scale = format!("scale={}:{}:out_range=tv:flags=bilinear", meta.width, meta.height);
+    let filter = match source {
+        Source::Own(_, matrix) => format!("fps={},{scale}:in_color_matrix={}:out_color_matrix=bt709", meta.fps, matrix.name()),
+        _ => scale,
+    };
     cmd.args(["-map", "0:v:0", "-an", "-sn", "-vf"])
-        .arg(format!("scale={}:{}:out_range=tv:flags=bilinear", meta.width, meta.height))
+        .arg(filter)
         .args(["-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"]);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd

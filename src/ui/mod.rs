@@ -1,3 +1,4 @@
+pub mod covers;
 pub mod draw;
 pub mod keys;
 pub mod library;

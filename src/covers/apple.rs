@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::store::{Found, Store, write_atomic};
-use super::{edition_free, is_edition_note, squash, words};
+use super::{Offer, edition_free, is_edition_note, squash, words};
 
 const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const WEB: &str = "https://music.apple.com";
@@ -78,6 +78,40 @@ pub async fn find(client: &reqwest::Client, store: &Store, q: &Query<'_>) -> Res
         searched.push(base);
     }
     Ok(homes.iter().find_map(|(name, credit, _)| pick_by(&albums, name, true, |a| squash(credit) == squash(&a.artist))))
+}
+
+pub async fn browse(client: &reqwest::Client, store: &Store, terms: &[String]) -> Result<Vec<Offer>> {
+    let mut api = Session {
+        client,
+        store,
+        token: token(client, store).await?,
+        fresh: false,
+    };
+    let mut out: Vec<Offer> = Vec::new();
+    for term in terms {
+        let query = [("term", term.as_str()), ("types", "albums"), ("limit", "25"), ("extend", "editorialVideo"), ("platform", "web")];
+        let body = api.get("search", &query).await?;
+        for offer in offers(body.pointer("/results/albums/data")) {
+            if !out.iter().any(|o| o.found.album_id == offer.found.album_id || (&o.found.square, &o.found.tall) == (&offer.found.square, &offer.found.tall)) {
+                out.push(offer);
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub async fn refresh(client: &reqwest::Client, store: &Store, album_id: &str) -> Result<Option<Found>> {
+    let mut api = Session {
+        client,
+        store,
+        token: token(client, store).await?,
+        fresh: false,
+    };
+    Ok(api.album(album_id).await?.filter(has_video).map(|a| Found {
+        album_id: a.id,
+        square: a.square,
+        tall: a.tall,
+    }))
 }
 
 fn is_single(q: &Query<'_>, albums: &[Album]) -> bool {
@@ -178,6 +212,35 @@ fn albums(data: Option<&Value>) -> Vec<Album> {
                 tall: video(["motionDetailTall", "motionTallVideo3x4"]),
                 single: attrs.get("isSingle").and_then(Value::as_bool).unwrap_or(false),
             })
+        })
+        .collect()
+}
+
+fn offers(data: Option<&Value>) -> Vec<Offer> {
+    let Some(items) = data.and_then(Value::as_array) else { return Vec::new() };
+    albums(data)
+        .into_iter()
+        .filter(has_video)
+        .map(|a| {
+            let attrs = items.iter().find(|i| i.get("id").and_then(Value::as_str) == Some(a.id.as_str())).and_then(|i| i.get("attributes"));
+            let text = |path: &str| attrs.and_then(|x| x.pointer(path)).and_then(Value::as_str);
+            let frames = ["motionDetailSquare", "motionSquareVideo1x1", "motionDetailTall", "motionTallVideo3x4"];
+            let poster = frames
+                .iter()
+                .find_map(|k| text(&format!("/editorialVideo/{k}/previewFrame/url")))
+                .or_else(|| text("/artwork/url"))
+                .filter(|u| u.starts_with("https://"));
+            Offer {
+                name: a.name,
+                artist: a.artist,
+                year: text("/releaseDate").and_then(|d| d.get(..4)).map(str::to_string),
+                poster: poster.map(|u| u.replace("{w}x{h}", "480x480").replace("{c}", "bb").replace("{f}", "jpg")),
+                found: Found {
+                    album_id: a.id,
+                    square: a.square,
+                    tall: a.tall,
+                },
+            }
         })
         .collect()
 }
@@ -481,6 +544,22 @@ mod tests {
         assert_eq!(list[0].square.as_deref(), Some("sq.m3u8"));
         assert_eq!(list[0].tall.as_deref(), Some("tall.m3u8"));
         assert!(list[1].square.is_none());
+    }
+
+    #[test]
+    fn offers_only_albums_that_move() {
+        let body: Value = serde_json::json!([
+            {"id": "9", "attributes": {"name": "A", "artistName": "B", "releaseDate": "2010-03-03", "artwork": {"url": "https://x/art/{w}x{h}bb.jpg"}, "editorialVideo": {
+                "motionDetailTall": {"video": "tall.m3u8", "previewFrame": {"url": "https://x/tall/{w}x{h}bb.jpg"}},
+                "motionDetailSquare": {"video": "sq.m3u8", "previewFrame": {"url": "https://x/sq/{w}x{h}bb.jpg"}}
+            }}},
+            {"id": "10", "attributes": {"name": "C", "artistName": "D", "artwork": {"url": "https://x/c/{w}x{h}bb.jpg"}}}
+        ]);
+        let list = offers(Some(&body));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].poster.as_deref(), Some("https://x/sq/480x480bb.jpg"));
+        assert_eq!(list[0].year.as_deref(), Some("2010"));
+        assert_eq!(list[0].found.tall.as_deref(), Some("tall.m3u8"));
     }
 
     #[test]

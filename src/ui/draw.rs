@@ -173,7 +173,7 @@ pub fn draw(f: &mut Frame, app: &mut App, now: Instant, dt: f64) -> DrawOutput {
         hits = UiHits::default();
     }
     match &app.overlay {
-        Overlay::None | Overlay::Update(_) => {}
+        Overlay::None | Overlay::Update(_) | Overlay::Covers(_) => {}
         Overlay::Help => draw_help(f, &theme, app.pixel_supported(), &mut hits),
         Overlay::Settings(_) => draw_settings(f, app, &mut hits),
         Overlay::Players { .. } => draw_players(f, app, &mut hits),
