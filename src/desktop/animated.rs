@@ -2,9 +2,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use winit::event_loop::EventLoopProxy;
-
-use super::UserEvent;
 use crate::app::App;
 use crate::config::{CoverCache, CoverShape, ImmersiveCover, WindowLayout};
 use crate::covers::player::{self, Frame, Player, Spec};
@@ -23,6 +20,8 @@ pub enum CoverEvent {
     Frame,
 }
 
+pub type Wake = Arc<dyn Fn(CoverEvent) + Send + Sync>;
+
 #[derive(Debug, Clone, PartialEq)]
 struct Want {
     master: String,
@@ -38,7 +37,7 @@ struct Running {
 }
 
 pub struct Animated {
-    proxy: EventLoopProxy<UserEvent>,
+    wake: Wake,
     client: reqwest::Client,
     store: Store,
     key: Option<String>,
@@ -81,9 +80,9 @@ pub enum Availability {
 }
 
 impl Animated {
-    pub fn new(proxy: EventLoopProxy<UserEvent>, client: reqwest::Client) -> Self {
+    pub fn new(wake: Wake, client: reqwest::Client) -> Self {
         Self {
-            proxy,
+            wake,
             client,
             store: Store::default(),
             key: None,
@@ -316,10 +315,10 @@ impl Animated {
         let id = offer.found.album_id.clone();
         let client = self.client.clone();
         let store = self.store.clone();
-        let proxy = self.proxy.clone();
+        let wake = self.wake.clone();
         tokio::spawn(async move {
             let found = covers::apple::refresh(&client, &store, &id).await.ok().flatten();
-            let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Renewed { key, found }));
+            wake(CoverEvent::Renewed { key, found });
         });
         true
     }
@@ -342,20 +341,20 @@ impl Animated {
         self.standby_prep = Some((ticket, alt.clone()));
         let client = self.client.clone();
         let store = self.store.clone();
-        let proxy = self.proxy.clone();
+        let wake = self.wake.clone();
         tokio::spawn(async move {
             let result = player::prepare(&client, &store, &alt.master, alt.height, alt.cache).await.map_err(|e| e.to_string());
-            let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Standby { ticket, result }));
+            wake(CoverEvent::Standby { ticket, result });
         });
     }
 
     fn launch(&mut self, spec: Spec, want: Want) -> Running {
         let aspect = spec.meta.width as f32 / spec.meta.height.max(1) as f32;
-        let proxy = self.proxy.clone();
+        let wake = self.wake.clone();
         let pending = self.wake_pending.clone();
         let player = Player::start(spec, move || {
             if !pending.swap(true, Ordering::Relaxed) {
-                let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Frame));
+                wake(CoverEvent::Frame);
             }
         });
         self.ids += 1;
@@ -393,17 +392,17 @@ impl Animated {
         let ticket = self.ticket;
         let client = self.client.clone();
         let store = self.store.clone();
-        let proxy = self.proxy.clone();
+        let wake = self.wake.clone();
         tokio::spawn(async move {
             let result = player::prepare(&client, &store, &want.master, want.height, want.cache).await.map_err(|e| e.to_string());
-            let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Prepared { ticket, result }));
+            wake(CoverEvent::Prepared { ticket, result });
         });
     }
 
     fn spawn_lookup(&self, key: String, artists: Vec<String>, album: String, title: String, days: u32, keep: bool) {
         let client = self.client.clone();
         let store = self.store.clone();
-        let proxy = self.proxy.clone();
+        let wake = self.wake.clone();
         tokio::spawn(async move {
             let q = covers::apple::Query {
                 artists: &artists,
@@ -411,7 +410,7 @@ impl Animated {
                 title: &title,
             };
             let result = covers::lookup(&client, &store, &q, days, keep).await.map_err(|e| e.to_string());
-            let _ = proxy.send_event(UserEvent::Cover(CoverEvent::Found { key, result }));
+            wake(CoverEvent::Found { key, result });
         });
     }
 

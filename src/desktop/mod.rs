@@ -1,4 +1,5 @@
-mod animated;
+pub(crate) mod animated;
+pub(crate) mod artwork;
 mod avatars;
 mod check_view;
 mod covers_view;
@@ -30,7 +31,7 @@ mod settings_view;
 mod syncs_view;
 pub(crate) mod text;
 mod tour;
-mod ui;
+pub(crate) mod ui;
 mod update_view;
 
 use std::sync::Arc;
@@ -65,7 +66,6 @@ const IDLE_TICK: Duration = Duration::from_millis(250);
 const FULLSCREEN_SETTLE: Duration = Duration::from_secs(1);
 const CHROME_IDLE: Duration = Duration::from_millis(2600);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
-const VIDEO_COLORS_EVERY: Duration = Duration::from_millis(450);
 const DEFAULT_INTERVAL: f64 = 1.0 / 60.0;
 const REFRESH_CHECK: Duration = Duration::from_secs(1);
 
@@ -160,18 +160,11 @@ struct Shell {
     beacon: Beacon,
     focused: bool,
     occluded: bool,
-    art_url: Option<String>,
-    art_lightness: Option<f32>,
-    art_tint: Option<logo::Tint>,
     logo_fade: logo::Fade,
     logo_themed: bool,
-    art_changed: bool,
-    animated: animated::Animated,
+    artwork: artwork::Artwork,
     previews: previews::Previews,
     drops: Option<drops::Drops>,
-    shown_key: Option<String>,
-    still_colors: [(crate::anim::Rgb, f32); 6],
-    video_colors: Option<Instant>,
     icon: Option<logo::Variant>,
     intro: Option<intro::Intro>,
     cursor_hidden: bool,
@@ -190,7 +183,11 @@ struct Shell {
 impl Shell {
     fn new(core: Core, display: OwnedDisplayHandle, proxy: EventLoopProxy<UserEvent>, start_fullscreen: bool) -> Self {
         let now = Instant::now();
-        let animated = animated::Animated::new(proxy.clone(), core.app.client.clone());
+        let covers = proxy.clone();
+        let wake = Arc::new(move |ev| {
+            let _ = covers.send_event(UserEvent::Cover(ev));
+        });
+        let artwork = artwork::Artwork::new(wake, core.app.client.clone());
         let previews = previews::Previews::new(proxy.clone(), core.app.client.clone());
         let mut ui = Ui::default();
         ui.posters.wake_with(proxy.clone());
@@ -221,18 +218,11 @@ impl Shell {
             beacon: Beacon::default(),
             focused: true,
             occluded: false,
-            art_url: None,
-            art_lightness: None,
-            art_tint: None,
             logo_fade: logo::Fade::default(),
             logo_themed: false,
-            art_changed: false,
-            animated,
+            artwork,
             previews,
             drops: None,
-            shown_key: None,
-            still_colors: scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
-            video_colors: None,
             icon: None,
             intro: None,
             cursor_hidden: false,
@@ -302,89 +292,22 @@ impl Shell {
         self.window.as_ref().map(|w| w.scale_factor() as f32).unwrap_or(1.0)
     }
 
-    fn sync_artwork(&mut self) {
-        let art = self.core.as_ref().and_then(|c| c.app.artwork.as_ref());
-        if art.map(|a| &a.url) == self.art_url.as_ref() {
-            return;
-        }
-        let (url, look) = art.map(|a| (a.url.clone(), a.look.clone())).unzip();
-        if url.is_some() && self.animated.holding(Instant::now()) {
-            self.animating = true;
-            return;
-        }
-        self.art_changed = true;
-        self.art_url = url.clone();
-        self.art_lightness = look.as_ref().and_then(|l| l.lightness);
-        let slot = self.ui.art.change(look.is_some());
-        if let (Some(gpu), Some(r), Some(look)) = (self.gpu.as_ref(), self.renderer.as_mut(), look.as_ref()) {
-            r.set_cover(gpu, &look.texture, slot);
-        }
-        let colors = look.as_ref().map_or_else(|| scenery::RHYLO.map(|c| (c, 1.0 / 6.0)), |l| l.colors);
-        self.still_colors = colors;
-        self.video_colors = None;
-        self.art_tint = look.is_some().then(|| logo::Tint::from_palette(&colors));
-        self.scenery.set_palette(url, colors);
-    }
-
-    fn follow_video(&mut self, frame: &crate::covers::player::Frame, now: Instant) {
-        if self.video_colors.is_some_and(|at| now.duration_since(at) < VIDEO_COLORS_EVERY) {
-            return;
-        }
-        if let Some(colors) = scenery::extract_frame(frame, &self.scenery.palette()) {
-            self.scenery.follow(colors);
-            if self.logo_themed {
-                self.logo_fade.follow(logo::Tint::from_palette(&colors));
-            }
-            self.video_colors = Some(now);
-        }
-    }
-
-    fn release_video_colors(&mut self) {
-        if self.video_colors.take().is_some() {
-            self.scenery.follow(self.still_colors);
-            if let Some(tint) = self.art_tint.filter(|_| self.logo_themed) {
-                self.logo_fade.follow(tint);
-            }
-        }
-    }
-
-    fn sync_video(&mut self, now: Instant) {
-        let changed = std::mem::take(&mut self.art_changed);
+    fn sync_artwork(&mut self, now: Instant) {
         let Some(core) = self.core.as_ref() else { return };
-        let app = &core.app;
-        let settled = app.art_loading.is_none() && app.artwork.as_ref().map(|a| &a.url) == self.art_url.as_ref();
-        let key = self.animated.key().map(str::to_string);
-        match self.animated.active() {
-            Some((aspect, source)) if settled && key.is_some() => {
-                let hidden = self.intro.as_ref().is_some_and(|i| i.hides_content(now));
-                let instant = changed || hidden || self.animated.within_grace(now) || self.shown_key == key;
-                let Some(slot) = self.ui.art.show_clip(aspect, instant, source) else { return };
-                self.shown_key = key;
-                if let Some(frame) = self.animated.frame() {
-                    if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
-                        r.set_video(gpu, slot, &frame);
-                    }
-                    self.follow_video(&frame, now);
-                    self.animated.recycle(frame.data);
-                }
-            }
-            _ if key.is_some() && self.animated.gated() => {
-                self.ui.art.fade_clip();
-                self.shown_key = None;
-                self.release_video_colors();
-            }
-            _ if key.is_none() || (settled && !self.animated.resolving()) => {
-                if key.is_some() {
-                    self.ui.art.fade_clip();
-                } else {
-                    self.ui.art.hide_clip();
-                }
-                self.release_video_colors();
-                if key.is_none() {
-                    self.shown_key = None;
-                }
-            }
-            _ => {}
+        let mut stage = artwork::Stage {
+            app: &core.app,
+            art: &mut self.ui.art,
+            scenery: &mut self.scenery,
+            gpu: self.gpu.as_ref(),
+            renderer: self.renderer.as_mut(),
+            now,
+        };
+        if self.artwork.sync_still(&mut stage) {
+            self.animating = true;
+        }
+        let hidden = self.intro.as_ref().is_some_and(|i| i.hides_content(now));
+        if let Some(tint) = self.artwork.sync_video(&mut stage, hidden).filter(|_| self.logo_themed) {
+            self.logo_fade.follow(tint);
         }
     }
 
@@ -401,8 +324,8 @@ impl Shell {
         let welcome = app.guide.as_ref().is_some_and(|g| g.step == crate::ui::onboarding::Step::Welcome);
         let themed = app.cfg.appearance.album_theming && app.track.is_some() && app.artwork.is_some() && !welcome;
         self.logo_themed = themed;
-        self.ui.logo = if welcome { logo::Variant::Dark } else { self.ui.logo.pick(self.art_lightness.filter(|_| themed)) };
-        self.logo_fade.aim(self.art_tint.filter(|_| themed).unwrap_or(logo::Tint::BRAND));
+        self.ui.logo = if welcome { logo::Variant::Dark } else { self.ui.logo.pick(self.artwork.lightness.filter(|_| themed)) };
+        self.logo_fade.aim(self.artwork.tint.filter(|_| themed).unwrap_or(logo::Tint::BRAND));
         if self.icon != Some(self.ui.logo)
             && let Some(window) = self.window.as_ref()
         {
@@ -418,8 +341,8 @@ impl Shell {
             return true;
         }
         let lyrics = !matches!(app.lyrics, crate::app::LyricsState::Loading | crate::app::LyricsState::Waiting);
-        let art = app.art_loading.is_none() && app.artwork.as_ref().map(|a| &a.url) == self.art_url.as_ref();
-        let video = !self.animated.expecting() || self.animated.active().is_some();
+        let art = self.artwork.settled(app);
+        let video = !self.artwork.animated.expecting() || self.artwork.animated.active().is_some();
         lyrics && art && video
     }
 
@@ -463,11 +386,10 @@ impl Shell {
         if let Some(skipped) = self.ui.tour.done.take() {
             self.app().finish_onboarding(skipped);
         }
-        self.sync_artwork();
-        self.sync_video(now);
+        self.sync_artwork(now);
         self.sync_previews();
-        self.ui.cover_expected = self.animated.expecting();
-        self.ui.covers = self.animated.availability();
+        self.ui.cover_expected = self.artwork.animated.expecting();
+        self.ui.covers = self.artwork.animated.availability();
         self.sync_logo();
         self.sync_intro(now);
         self.ui.intro_on = self.intro.is_some();
@@ -1161,7 +1083,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             UserEvent::Cover(ev) => {
                 app.dirty = true;
-                self.animated.on_event(ev);
+                self.artwork.animated.on_event(ev);
             }
             UserEvent::Preview(ev) => {
                 app.dirty = true;
@@ -1391,17 +1313,17 @@ impl ApplicationHandler<UserEvent> for Shell {
         self.sync_title();
         let app = &mut self.core.as_mut().expect("core").app;
         let hidden = (self.occluded || self.beacon.hidden(now)) && app.cfg.desktop.pause_hidden;
-        self.animated.update(app, (self.ui.wants_immersive, self.ui.wants_upright), hidden, now);
-        if let Some(text) = self.animated.notice.take() {
+        self.artwork.animated.update(app, (self.ui.wants_immersive, self.ui.wants_upright), hidden, now);
+        if let Some(text) = self.artwork.animated.notice.take() {
             app.notify(text);
         }
         if self.previews.sync(&self.ui.reels, hidden, now) {
             app.dirty = true;
         }
-        if let Some((key, choice)) = self.animated.revised.take() {
+        if let Some((key, choice)) = self.artwork.animated.revised.take() {
             app.set_cover_choice(&key, Some(choice));
         }
-        if self.animated.holding(now) {
+        if self.artwork.animated.holding(now) {
             app.dirty = true;
         }
         let hide_cursor = self.fullscreen
