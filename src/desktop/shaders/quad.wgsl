@@ -12,6 +12,8 @@ struct Globals {
 @group(0) @binding(6) var video1: texture_2d<f32>;
 @group(0) @binding(7) var video2: texture_2d<f32>;
 @group(0) @binding(8) var video3: texture_2d<f32>;
+@group(0) @binding(9) var kept0: texture_2d<f32>;
+@group(0) @binding(10) var kept1: texture_2d<f32>;
 
 struct Inst {
     @location(0) rect: vec4<f32>,
@@ -28,15 +30,15 @@ struct Inst {
 struct Out {
     @builtin(position) pos: vec4<f32>,
     @location(0) screen: vec2<f32>,
-    @location(1) rect: vec4<f32>,
-    @location(2) shape: vec4<f32>,
-    @location(3) fill: vec4<f32>,
-    @location(4) stroke: vec4<f32>,
-    @location(5) shade: vec4<f32>,
-    @location(6) clip: vec4<f32>,
-    @location(7) extra: vec4<f32>,
-    @location(8) mat: vec4<f32>,
-    @location(9) edge: vec4<f32>,
+    @location(1) @interpolate(flat) rect: vec4<f32>,
+    @location(2) @interpolate(flat) shape: vec4<f32>,
+    @location(3) @interpolate(flat) fill: vec4<f32>,
+    @location(4) @interpolate(flat) stroke: vec4<f32>,
+    @location(5) @interpolate(flat) shade: vec4<f32>,
+    @location(6) @interpolate(flat) clip: vec4<f32>,
+    @location(7) @interpolate(flat) extra: vec4<f32>,
+    @location(8) @interpolate(flat) mat: vec4<f32>,
+    @location(9) @interpolate(flat) edge: vec4<f32>,
 }
 
 const LIGHT: vec2<f32> = vec2<f32>(-0.5, -0.866);
@@ -110,7 +112,7 @@ fn frosted(o: Out, half: vec2<f32>, n: vec2<f32>, d: f32) -> vec3<f32> {
     let small = min(half.x, half.y);
     let bend = min(small * 0.16, 7.0) * exp(d / max(small * 0.3, 1.0));
     let uv = (o.screen - n * bend) / g.screen;
-    var c = textureSample(backdrop, samp, uv).rgb;
+    var c = textureSampleLevel(backdrop, samp, uv, 0.0).rgb;
     let l = luma(c);
     c = max(mix(vec3<f32>(l), c, 1.28), vec3<f32>(0.0));
     c = mix(c, o.fill.rgb, clamp(o.fill.a, 0.0, 1.0));
@@ -219,56 +221,13 @@ fn immersive(o: Out, local: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn fs(o: Out) -> @location(0) vec4<f32> {
-    let half = o.rect.zw * 0.5;
-    let center = o.rect.xy + half;
-    let radius = min(o.shape.x, min(half.x, half.y));
-    let rel = o.screen - center;
-    let flip = select(1.0, -1.0, o.extra.w > 1.5);
-    let tri = triangle(vec2<f32>(rel.x * flip, rel.y), vec2<f32>(-half.x, -half.y), vec2<f32>(half.x, 0.0), vec2<f32>(-half.x, half.y)) - o.shape.x;
-    let turn = vec2<f32>(cos(o.extra.z), sin(o.extra.z));
-    let spun = vec2<f32>(turn.x * rel.x + turn.y * rel.y, -turn.y * rel.x + turn.x * rel.y);
-    let arc = sd_arc(spun, vec2<f32>(sin(o.shade.x), cos(o.shade.x)), o.shape.x, o.shape.y);
-    let is_arc = o.extra.w > 2.5 && o.extra.w < 3.5;
-    let is_immersive = o.extra.w > 4.5;
-    let d = select(select(rounded(rel, half, radius), tri, o.extra.w > 0.5 && o.extra.w < 2.5), arc, is_arc);
-    let n = rounded_normal(rel, half, radius);
-    let local = clamp((o.screen - o.rect.xy) / max(o.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
-    var pic = textureSample(picture, samp, vec2<f32>(o.extra.z + clamp(local.x, 0.001, 0.999) * 0.5, local.y));
-    let lyr = textureSample(lyrics, samp, (o.screen - o.rect.xy) / vec2<f32>(textureDimensions(lyrics)));
-    if o.extra.z > 1.5 && !is_immersive {
-        pic = video_at(o.extra.z - 2.0, o.fill.xy + local * o.fill.zw);
+    if o.extra.x > 2.5 {
+        let at = vec2<i32>(o.pos.xy);
+        if o.extra.z < 0.5 {
+            return textureLoad(kept0, at, 0) * o.extra.y;
+        }
+        return textureLoad(kept1, at, 0) * o.extra.y;
     }
-    var source = select(pic, lyr, o.extra.x > 1.5);
-    if is_immersive {
-        source = immersive(o, local);
-    }
-    let inside = clamp(0.5 - d, 0.0, 1.0);
-    let glass = clamp(o.shape.w, 0.0, 1.0);
-    let depth = max(-d, 0.0);
-    let facing = dot(n, LIGHT);
-    let lit = 0.16 + 0.84 * pow(0.5 + 0.5 * facing, 2.4) + 0.42 * pow(max(-facing, 0.0), 3.0);
-    let light = mix(1.0, lit, clamp(o.mat.x, 0.0, 1.0));
-    let frost = frosted(o, half, n, d);
-    var body = vec4<f32>(o.fill.rgb * o.fill.a, o.fill.a);
-    body = select(body, vec4<f32>(frost * glass, glass), glass > 0.0);
-    let sheen = o.mat.y * (1.0 - smoothstep(0.0, 0.62, local.y)) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, 1.0, abs(local.x - 0.35) * 1.6)));
-    let glow = o.mat.x * o.stroke.a * light * (0.32 * exp(-depth / max(o.shape.y * 2.0, 1.0)) + 0.14 * exp(-depth / max(o.shape.y * 9.0, 3.0)));
-    let shine = clamp(sheen + glow, 0.0, 1.0);
-    body = vec4<f32>(vec3<f32>(shine), shine) + body * (1.0 - shine);
-    let press = o.mat.w * (1.0 - smoothstep(0.0, max(min(half.x, half.y) * 0.5, 3.0), depth)) * (0.45 + 0.55 * max(-n.y, 0.0));
-    body = vec4<f32>(body.rgb * (1.0 - 0.5 * clamp(press, 0.0, 1.0)), body.a);
-    body = mix(body, source * o.extra.y, clamp(o.extra.x, 0.0, 1.0));
-    let ring = clamp(0.5 - abs(d + o.shape.y * 0.5) + o.shape.y * 0.5, 0.0, 1.0) * step(0.001, o.shape.y);
-    let edge_a = o.stroke.a * clamp(light, 0.0, 1.0) * ring;
-    let edge = vec4<f32>(o.stroke.rgb * edge_a, edge_a);
-    let soft = max(o.shape.z, 0.001);
-    let ds = rounded(o.screen - center - vec2<f32>(0.0, o.shade.z), half, radius) - o.shade.y;
-    let ambient = pow(1.0 - smoothstep(-soft * 0.35, soft, ds), 2.0);
-    let dc = rounded(o.screen - center - vec2<f32>(0.0, o.shade.z * 0.3), half, radius);
-    let grounded = select(1.0 - clamp(o.shade.x, 0.0, 1.0), 1.0, is_arc);
-    let contact = (1.0 - smoothstep(-1.0, max(soft * 0.16, 1.5), dc)) * grounded;
-    let shadow_alpha = o.shade.w * clamp(ambient * 0.8 + contact * 0.45, 0.0, 1.0) * (1.0 - inside) * step(0.001, o.shape.z);
-    let shadow = vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
     var clip_in = step(o.clip.x, o.screen.x) * step(o.clip.y, o.screen.y) * step(o.screen.x, o.clip.z) * step(o.screen.y, o.clip.w);
     if o.edge.x > 0.0 {
         clip_in = clip_in * smoothstep(o.clip.y, o.clip.y + o.edge.x, o.screen.y);
@@ -276,7 +235,86 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     if o.edge.y > 0.0 {
         clip_in = clip_in * (1.0 - smoothstep(o.clip.w - o.edge.y, o.clip.w, o.screen.y));
     }
-    let filled = body * inside;
-    let out = edge + filled * (1.0 - edge.a);
-    return (out + shadow * (1.0 - out.a)) * clip_in;
+    if clip_in <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    if o.extra.x > 1.5 {
+        let past = max(o.rect.xy - o.screen, o.screen - o.rect.xy - o.rect.zw);
+        let whole = clamp(0.5 - max(past.x, past.y), 0.0, 1.0);
+        return textureSampleLevel(lyrics, samp, (o.screen - o.rect.xy) / vec2<f32>(textureDimensions(lyrics)), 0.0) * (o.extra.y * clip_in * whole);
+    }
+    let half = o.rect.zw * 0.5;
+    let center = o.rect.xy + half;
+    let radius = min(o.shape.x, min(half.x, half.y));
+    let rel = o.screen - center;
+    let kind = o.extra.w;
+    let is_arc = kind > 2.5 && kind < 3.5;
+    let is_immersive = kind > 4.5;
+    var d = 0.0;
+    if is_arc {
+        let turn = vec2<f32>(cos(o.extra.z), sin(o.extra.z));
+        let spun = vec2<f32>(turn.x * rel.x + turn.y * rel.y, -turn.y * rel.x + turn.x * rel.y);
+        d = sd_arc(spun, vec2<f32>(sin(o.shade.x), cos(o.shade.x)), o.shape.x, o.shape.y);
+    } else if kind > 0.5 && kind < 2.5 {
+        let flip = select(1.0, -1.0, kind > 1.5);
+        d = triangle(vec2<f32>(rel.x * flip, rel.y), vec2<f32>(-half.x, -half.y), vec2<f32>(half.x, 0.0), vec2<f32>(-half.x, half.y)) - o.shape.x;
+    } else {
+        d = rounded(rel, half, radius);
+    }
+    let inside = clamp(0.5 - d, 0.0, 1.0);
+    var out = vec4<f32>(0.0);
+    if inside > 0.0 || o.shape.y > 0.0 {
+        let local = clamp((o.screen - o.rect.xy) / max(o.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
+        let glass = clamp(o.shape.w, 0.0, 1.0);
+        let depth = max(-d, 0.0);
+        var n = vec2<f32>(0.0);
+        var light = 1.0;
+        if glass > 0.0 || o.mat.x > 0.0 || o.mat.w > 0.0 {
+            n = rounded_normal(rel, half, radius);
+        }
+        if o.mat.x > 0.0 {
+            let facing = dot(n, LIGHT);
+            let lit = 0.16 + 0.84 * pow(0.5 + 0.5 * facing, 2.4) + 0.42 * pow(max(-facing, 0.0), 3.0);
+            light = mix(1.0, lit, clamp(o.mat.x, 0.0, 1.0));
+        }
+        var body = vec4<f32>(o.fill.rgb * o.fill.a, o.fill.a);
+        if glass > 0.0 {
+            body = vec4<f32>(frosted(o, half, n, d) * glass, glass);
+        }
+        if o.mat.x > 0.0 || o.mat.y > 0.0 {
+            let sheen = o.mat.y * (1.0 - smoothstep(0.0, 0.62, local.y)) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, 1.0, abs(local.x - 0.35) * 1.6)));
+            let glow = o.mat.x * o.stroke.a * light * (0.32 * exp(-depth / max(o.shape.y * 2.0, 1.0)) + 0.14 * exp(-depth / max(o.shape.y * 9.0, 3.0)));
+            let shine = clamp(sheen + glow, 0.0, 1.0);
+            body = vec4<f32>(vec3<f32>(shine), shine) + body * (1.0 - shine);
+        }
+        if o.mat.w > 0.0 && !is_immersive {
+            let press = o.mat.w * (1.0 - smoothstep(0.0, max(min(half.x, half.y) * 0.5, 3.0), depth)) * (0.45 + 0.55 * max(-n.y, 0.0));
+            body = vec4<f32>(body.rgb * (1.0 - 0.5 * clamp(press, 0.0, 1.0)), body.a);
+        }
+        if o.extra.x > 0.0 {
+            var source = vec4<f32>(0.0);
+            if is_immersive {
+                source = immersive(o, local);
+            } else if o.extra.z > 1.5 {
+                source = video_at(o.extra.z - 2.0, o.fill.xy + local * o.fill.zw);
+            } else {
+                source = textureSampleLevel(picture, samp, vec2<f32>(o.extra.z + clamp(local.x, 0.001, 0.999) * 0.5, local.y), 0.0);
+            }
+            body = mix(body, source * o.extra.y, clamp(o.extra.x, 0.0, 1.0));
+        }
+        let ring = clamp(0.5 - abs(d + o.shape.y * 0.5) + o.shape.y * 0.5, 0.0, 1.0) * step(0.001, o.shape.y);
+        let edge_a = o.stroke.a * clamp(light, 0.0, 1.0) * ring;
+        out = vec4<f32>(o.stroke.rgb * edge_a, edge_a) + body * inside * (1.0 - edge_a);
+    }
+    if o.shape.z > 0.001 && o.shade.w > 0.0 && inside < 1.0 {
+        let soft = o.shape.z;
+        let ds = rounded(rel - vec2<f32>(0.0, o.shade.z), half, radius) - o.shade.y;
+        let ambient = 1.0 - smoothstep(-soft * 0.35, soft, ds);
+        let dc = rounded(rel - vec2<f32>(0.0, o.shade.z * 0.3), half, radius);
+        let grounded = select(1.0 - clamp(o.shade.x, 0.0, 1.0), 1.0, is_arc);
+        let contact = (1.0 - smoothstep(-1.0, max(soft * 0.16, 1.5), dc)) * grounded;
+        let shadow_alpha = o.shade.w * clamp(ambient * ambient * 0.8 + contact * 0.45, 0.0, 1.0) * (1.0 - inside);
+        out = out + vec4<f32>(0.0, 0.0, 0.0, shadow_alpha) * (1.0 - out.a);
+    }
+    return out * clip_in;
 }

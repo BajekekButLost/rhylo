@@ -8,8 +8,11 @@ use super::text::{ATLAS_H, ATLAS_W, Text};
 pub const PICTURE: u32 = 512;
 const LEVELS: usize = 4;
 
+const SCENERY_STEP: u32 = 8;
+const KEPT_KIND: f32 = 3.0;
+
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod, Zeroable, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable, Default)]
 pub struct Quad {
     pub rect: [f32; 4],
     pub shape: [f32; 4],
@@ -35,7 +38,7 @@ pub struct GlyphInst {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod, Zeroable, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable, Default)]
 pub struct SceneryUniform {
     pub frame: [f32; 4],
     pub look: [f32; 4],
@@ -44,6 +47,12 @@ pub struct SceneryUniform {
     pub drift: [[f32; 4]; 2],
     pub now: [[f32; 4]; 6],
     pub before: [[f32; 4]; 6],
+}
+
+impl SceneryUniform {
+    fn only_drifted(&self, last: &Self) -> bool {
+        Self { seeds: last.seeds, drift: last.drift, ..*self } == *last
+    }
 }
 
 #[repr(C)]
@@ -212,8 +221,17 @@ pub struct Frame {
     pub blur: f32,
     pub dim: f32,
     pub scenery: SceneryUniform,
+    pub scenery_step: u32,
+    pub scenery_hold: bool,
     pub mask: Option<PostMask>,
     pub intro: Option<IntroDraw>,
+}
+
+#[derive(Default)]
+struct Kept {
+    view: Option<wgpu::TextureView>,
+    held: Option<(Quad, u64)>,
+    seen: Option<Quad>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -431,12 +449,16 @@ struct Pipelines {
     up: wgpu::RenderPipeline,
     quad_scene: wgpu::RenderPipeline,
     quad_surface: wgpu::RenderPipeline,
+    quad_kept: wgpu::RenderPipeline,
     glyph_scene: wgpu::RenderPipeline,
     glyph_surface: wgpu::RenderPipeline,
 }
 
 struct Targets {
     size: (u32, u32),
+    step: u32,
+    quad_kept: wgpu::BindGroup,
+    drawn: Option<SceneryUniform>,
     scenery: wgpu::TextureView,
     scene: wgpu::TextureView,
     levels: Vec<(wgpu::TextureView, (u32, u32))>,
@@ -471,6 +493,11 @@ pub struct Renderer {
     video_changed: bool,
     intro: Option<IntroGpu>,
     ink: InkPass,
+    kept: [Kept; 2],
+    blank: wgpu::TextureView,
+    covers: u64,
+    quads: Vec<Quad>,
+    glyphs: Vec<GlyphInst>,
 }
 
 fn texture(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -599,6 +626,8 @@ impl Renderer {
                 gpu::texture_entry(6),
                 gpu::texture_entry(7),
                 gpu::texture_entry(8),
+                gpu::texture_entry(9),
+                gpu::texture_entry(10),
             ],
         });
         let glyph_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -637,6 +666,7 @@ impl Renderer {
             up: make("up", &post, &post_layout, &[], SCENE_FORMAT, None, "fs_up"),
             quad_scene: make("quad-scene", &quad, &quad_layout, &quad_attrs, SCENE_FORMAT, gpu::premultiplied(), "fs"),
             quad_surface: make("quad-surface", &quad, &quad_layout, &quad_attrs, surface_format, gpu::premultiplied(), "fs"),
+            quad_kept: make("quad-kept", &quad, &quad_layout, &quad_attrs, LYRICS_FORMAT, None, "fs"),
             glyph_scene: make("glyph-scene", &glyph, &glyph_layout, &glyph_attrs, SCENE_FORMAT, gpu::premultiplied(), "fs"),
             glyph_surface: make("glyph-surface", &glyph, &glyph_layout, &glyph_attrs, surface_format, gpu::premultiplied(), "fs"),
         };
@@ -694,6 +724,11 @@ impl Renderer {
         let ink = InkPass::new(device, &sampler);
         Self {
             ink,
+            kept: Default::default(),
+            blank: gpu::target(device, "blank", 1, 1, LYRICS_FORMAT),
+            covers: 0,
+            quads: Vec::new(),
+            glyphs: Vec::new(),
             pipes,
             globals,
             scenery_buf,
@@ -731,6 +766,7 @@ impl Renderer {
                 p[2] = (p[2] as f32 * a).round() as u8;
             }
             upload(&gpu.queue, &self.picture, PICTURE * slot.min(1), 0, PICTURE, PICTURE, big.as_raw());
+            self.covers += 1;
         }
     }
 
@@ -761,7 +797,8 @@ impl Renderer {
         (buf, group)
     }
 
-    fn quad_group(&self, device: &wgpu::Device, backdrop: &wgpu::TextureView, lyrics: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn quad_group(&self, device: &wgpu::Device, backdrop: &wgpu::TextureView, lyrics: &wgpu::TextureView, kept: bool) -> wgpu::BindGroup {
+        let covers = [0, 1].map(|i: usize| self.kept[i].view.as_ref().filter(|_| kept).unwrap_or(&self.blank));
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("quad"),
             layout: &self.quad_layout,
@@ -802,6 +839,14 @@ impl Renderer {
                     binding: 8,
                     resource: wgpu::BindingResource::TextureView(&self.video[3].view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(covers[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(covers[1]),
+                },
             ],
         })
     }
@@ -810,10 +855,12 @@ impl Renderer {
         self.video_changed = false;
         let Some(t) = self.targets.as_ref() else { return };
         let lyrics_view = t.lyrics.create_view(&Default::default());
-        let quad_scene = self.quad_group(device, &t.scenery, &lyrics_view);
-        let quad_blur = self.quad_group(device, &t.levels[0].0, &lyrics_view);
-        let quad_plain = self.quad_group(device, &t.scene, &lyrics_view);
+        let quad_scene = self.quad_group(device, &t.scenery, &lyrics_view, true);
+        let quad_blur = self.quad_group(device, &t.levels[0].0, &lyrics_view, true);
+        let quad_plain = self.quad_group(device, &t.scene, &lyrics_view, true);
+        let quad_kept = self.quad_group(device, &t.scenery, &lyrics_view, false);
         if let Some(t) = self.targets.as_mut() {
+            t.quad_kept = quad_kept;
             t.quad_scene = quad_scene;
             t.quad_blur = quad_blur;
             t.quad_plain = quad_plain;
@@ -828,6 +875,7 @@ impl Renderer {
             self.video_changed = true;
         }
         self.video[slot].write(&gpu.queue, frame);
+        self.covers += 1;
     }
 
     pub fn set_intro_frame(&mut self, gpu: &Gpu, frame: &crate::covers::player::Frame) {
@@ -836,12 +884,13 @@ impl Renderer {
         intro.set_frame(gpu, sampler, frame);
     }
 
-    fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32)) {
-        if self.targets.as_ref().is_some_and(|t| t.size == size) {
+    fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32), step: u32) {
+        if self.targets.as_ref().is_some_and(|t| t.size == size && t.step == step) {
             return;
         }
         let (w, h) = (size.0.max(1), size.1.max(1));
-        let scenery = gpu::target(device, "scenery", w.div_ceil(2), h.div_ceil(2), SCENE_FORMAT);
+        self.kept = Default::default();
+        let scenery = gpu::target(device, "scenery", w.div_ceil(step), h.div_ceil(step), SCENE_FORMAT);
         let scene = gpu::target(device, "scene", w, h, SCENE_FORMAT);
         let mut levels = Vec::new();
         let (mut lw, mut lh) = (w, h);
@@ -875,12 +924,16 @@ impl Renderer {
             texture_binding_view_dimension: None,
         });
         let lyrics_view = lyrics.create_view(&Default::default());
-        let quad_scene = self.quad_group(device, &scenery, &lyrics_view);
-        let quad_blur = self.quad_group(device, &levels[0].0, &lyrics_view);
-        let quad_plain = self.quad_group(device, &scene, &lyrics_view);
+        let quad_scene = self.quad_group(device, &scenery, &lyrics_view, true);
+        let quad_blur = self.quad_group(device, &levels[0].0, &lyrics_view, true);
+        let quad_plain = self.quad_group(device, &scene, &lyrics_view, true);
+        let quad_kept = self.quad_group(device, &scenery, &lyrics_view, false);
         self.video_changed = false;
         self.targets = Some(Targets {
             size,
+            step,
+            quad_kept,
+            drawn: None,
             scenery,
             scene,
             levels,
@@ -916,7 +969,14 @@ impl Renderer {
         let device = &gpu.device;
         let queue = &gpu.queue;
         let size = gpu.size();
-        self.ensure_targets(device, size);
+        self.ensure_targets(device, size, if frame.scenery_step == 0 { SCENERY_STEP } else { frame.scenery_step });
+        let mut quads = std::mem::take(&mut self.quads);
+        quads.clear();
+        quads.extend(frame.scene.quads.iter().chain(frame.overlay.quads.iter()));
+        let mut glyphs = std::mem::take(&mut self.glyphs);
+        glyphs.clear();
+        glyphs.extend(frame.scene.glyphs.iter().chain(frame.overlay.glyphs.iter()));
+        let fresh_covers = self.keep_covers(device, &mut quads, frame.scene.quads.len(), size);
         if self.video_changed {
             self.rebind_quads(device);
         }
@@ -934,9 +994,16 @@ impl Renderer {
                 atlas: [ATLAS_W as f32, ATLAS_H as f32],
             }),
         );
-        queue.write_buffer(&self.scenery_buf, 0, bytemuck::bytes_of(&frame.scenery));
-        let quads: Vec<Quad> = frame.scene.quads.iter().chain(frame.overlay.quads.iter()).copied().collect();
-        let glyphs: Vec<GlyphInst> = frame.scene.glyphs.iter().chain(frame.overlay.glyphs.iter()).copied().collect();
+        let moved = match self.targets.as_ref().and_then(|t| t.drawn) {
+            Some(last) => frame.scenery != last && !(frame.scenery_hold && frame.scenery.only_drifted(&last)),
+            None => true,
+        };
+        if moved {
+            queue.write_buffer(&self.scenery_buf, 0, bytemuck::bytes_of(&frame.scenery));
+            if let Some(t) = self.targets.as_mut() {
+                t.drawn = Some(frame.scenery);
+            }
+        }
         Self::ensure_capacity(device, &mut self.quad_buf, std::mem::size_of_val(quads.as_slice()), "quads");
         Self::ensure_capacity(device, &mut self.glyph_buf, std::mem::size_of_val(glyphs.as_slice()), "glyphs");
         if !quads.is_empty() {
@@ -981,30 +1048,40 @@ impl Renderer {
                 );
             }
         }
-        queue.write_buffer(
-            &t.scene_copy.0,
-            0,
-            bytemuck::bytes_of(&post_final([1.0 / size.0 as f32, 1.0 / size.1 as f32], frame.dim, frame.mask)),
-        );
-        let spread = 0.5 + frame.blur.clamp(0.0, 1.0) * 2.5;
-        for (buf, _) in t.down.iter().chain(t.up.iter()) {
-            queue.write_buffer(buf, 8, bytemuck::bytes_of(&spread));
-        }
-        {
+        if moved {
             let mut pass = begin(&mut encoder, &t.scenery, "scenery");
             pass.set_pipeline(&self.pipes.scenery);
             pass.set_bind_group(0, &self.scenery_group, &[]);
             pass.draw(0..3, 0..1);
         }
-        {
+        for (kept, at) in self.kept.iter().zip(fresh_covers) {
+            let (Some(view), Some(at)) = (kept.view.as_ref(), at) else { continue };
+            let stride = std::mem::size_of::<Quad>() as u64;
+            let mut pass = begin(&mut encoder, view, "cover");
+            pass.set_pipeline(&self.pipes.quad_kept);
+            pass.set_bind_group(0, &t.quad_kept, &[]);
+            pass.set_vertex_buffer(0, self.quad_buf.0.slice(at as u64 * stride..(at as u64 + 1) * stride));
+            pass.draw(0..4, 0..1);
+        }
+        let blurred = frame.blur > 0.001;
+        let direct = !blurred && frame.intro.is_none() && frame.mask.is_none() && frame.dim >= 1.0;
+        if !direct {
+            queue.write_buffer(
+                &t.scene_copy.0,
+                0,
+                bytemuck::bytes_of(&post_final([1.0 / size.0 as f32, 1.0 / size.1 as f32], frame.dim, frame.mask)),
+            );
             let mut pass = begin(&mut encoder, &t.scene, "scene");
             pass.set_pipeline(&self.pipes.copy_scene);
             pass.set_bind_group(0, &t.scenery_copy, &[]);
             pass.draw(0..3, 0..1);
             self.draw_layer(&mut pass, &frame.scene, 0, 0, &t.quad_scene, false);
         }
-        let blurred = frame.blur > 0.001;
         if blurred {
+            let spread = 0.5 + frame.blur.clamp(0.0, 1.0) * 2.5;
+            for (buf, _) in t.down.iter().chain(t.up.iter()) {
+                queue.write_buffer(buf, 8, bytemuck::bytes_of(&spread));
+            }
             for i in 0..LEVELS {
                 let mut pass = begin(&mut encoder, &t.levels[i].0, "down");
                 pass.set_pipeline(&self.pipes.down);
@@ -1033,10 +1110,13 @@ impl Renderer {
                 }
                 None => {
                     pass.set_pipeline(&self.pipes.copy_surface);
-                    pass.set_bind_group(0, &t.scene_copy.1, &[]);
+                    pass.set_bind_group(0, if direct { &t.scenery_copy } else { &t.scene_copy.1 }, &[]);
                 }
             }
             pass.draw(0..3, 0..1);
+            if direct {
+                self.draw_layer(&mut pass, &frame.scene, 0, 0, &t.quad_scene, true);
+            }
             let backdrop = if blurred { &t.quad_blur } else { &t.quad_plain };
             self.draw_layer(&mut pass, &frame.overlay, frame.scene.quads.len(), frame.scene.glyphs.len(), backdrop, true);
             if let Some((draw, g)) = intro.as_ref()
@@ -1049,9 +1129,47 @@ impl Renderer {
             }
         }
         queue.submit(Some(encoder.finish()));
+        self.quads = quads;
+        self.glyphs = glyphs;
         if frame.intro.is_none() {
             self.intro = None;
         }
+    }
+
+    fn keep_covers(&mut self, device: &wgpu::Device, quads: &mut Vec<Quad>, scene: usize, size: (u32, u32)) -> [Option<u32>; 2] {
+        let mut fresh = [None; 2];
+        let mut slot = 0;
+        for i in 0..scene {
+            if quads[i].extra[3] < 4.5 {
+                continue;
+            }
+            let Some(kept) = self.kept.get_mut(slot) else { break };
+            let mut q = quads[i];
+            let alpha = std::mem::replace(&mut q.extra[1], 1.0);
+            let steady = kept.seen.replace(q) == Some(q);
+            let held = kept.held == Some((q, self.covers));
+            if held || steady {
+                if kept.view.is_none() {
+                    kept.view = Some(gpu::target(device, "cover", size.0, size.1, LYRICS_FORMAT));
+                    self.video_changed = true;
+                }
+                if !held {
+                    kept.held = Some((q, self.covers));
+                    fresh[slot] = Some(quads.len() as u32);
+                    quads.push(q);
+                }
+                quads[i] = Quad {
+                    rect: q.rect,
+                    extra: [KEPT_KIND, alpha, slot as f32, 0.0],
+                    ..Default::default()
+                };
+            }
+            slot += 1;
+        }
+        for kept in self.kept.iter_mut().skip(slot) {
+            kept.seen = None;
+        }
+        fresh
     }
 
     pub fn start_intro(&mut self, gpu: &Gpu) {
