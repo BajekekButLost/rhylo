@@ -1137,6 +1137,7 @@ fn own_syncs(ui: &mut Ui, pen: &mut Pen, app: &App, col: Col, ink: &Ink) -> f32 
                     alpha: a,
                     icon: None,
                     save: Some(Hit::GuideSave),
+                    clear: None,
                 }, ink);
                 y += r.h + 8.0 * s;
             }

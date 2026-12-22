@@ -8,7 +8,8 @@ use super::ui::{Hit, Ink, Ui};
 use crate::app::{App, Overlay};
 use crate::providers::provider_name;
 use crate::ui::draw::{self, Target};
-use crate::ui::settings::{self, Direct, Item, Kind, SettingsAction};
+use crate::ui::settings::{self, Direct, Item, Kind, Section, SettingsAction, SettingsState};
+use crate::ui::settings_search::{self, Found, Search, Spot};
 
 const SIDEBAR: f32 = 212.0;
 const RAIL: f32 = 48.0;
@@ -20,10 +21,39 @@ const NOTES_GAP: f32 = 30.0;
 const NOTES_HEAD: f32 = 40.0;
 const NOTES_PAD: f32 = 22.0;
 
+const SEARCH_H: f32 = 34.0;
+const SEARCH_GAP: f32 = 12.0;
+const RESULT_ROW: f32 = 34.0;
+const RESULT_HEAD: f32 = 26.0;
+const RESULT_GAP: f32 = 10.0;
+const FOUND_HOLD: f32 = 1.2;
+const FOUND_FADE: f32 = 0.6;
+const FOUND_MARGIN: f32 = 32.0;
+
 struct RowBox {
     y: f32,
     h: f32,
     desc_h: f32,
+}
+
+#[derive(Default)]
+pub struct Results {
+    query: String,
+    order: Vec<String>,
+    list: Vec<Found>,
+    opens: u32,
+}
+
+impl Results {
+    fn refresh(&mut self, cfg: &crate::config::Config, state: &SettingsState) {
+        let order = crate::providers::ordered_ids(cfg);
+        let query = state.search.query();
+        if self.query != query || self.order != order {
+            self.list = settings_search::search(cfg, state.pixel, query);
+            self.query = query.to_string();
+            self.order = order;
+        }
+    }
 }
 
 pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, open: f32) -> bool {
@@ -68,55 +98,22 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         ui.nav_narrow = Some(narrow);
         ui.nav_choice = None;
     }
-    let collapsed = ui.nav_choice.unwrap_or(narrow);
+    let finding = state.search.active();
+    let collapsed = ui.nav_choice.unwrap_or(narrow) && !finding && !state.search.focused;
     ui.nav_collapsed = collapsed;
     let fold = ui.motion.latch(motion::key("settings-nav-fold", 0), collapsed, motion::OPEN, motion::CLOSE, EASE_OUT);
     let label_alpha = (1.0 - fold * 1.6).clamp(0.0, 1.0);
     let nav_w = motion_mix(SIDEBAR, RAIL, fold) * s;
-    let nav = Rect::new(f.inner.x - 10.0 * s, f.inner.y, nav_w, f.inner.h - NAV_ROW * s - 12.0 * s);
-    let nav_key = motion::key("settings-nav", 0);
-    let nav_total = secs.len() as f32 * NAV_ROW * s;
-    if ui.keyboard {
-        ui.scroll.reveal(nav_key, section as f32 * NAV_ROW * s, (section as f32 + 1.0) * NAV_ROW * s, nav.h);
+    let search = Rect::new(f.inner.x - 10.0 * s, f.inner.y, nav_w, SEARCH_H * s);
+    search_bar(ui, pen, &state.search, search, label_alpha, ink, fade);
+    let nav_top = search.bottom() + SEARCH_GAP * s;
+    let nav = Rect::new(search.x, nav_top, nav_w, f.inner.bottom() - NAV_ROW * s - 12.0 * s - nav_top);
+    let swap = ui.motion.latch(motion::key("settings-results", 0), finding, motion::FADE, motion::FADE, motion::EASE);
+    if swap < 0.5 {
+        categories(ui, pen, &secs, section, nav, collapsed, label_alpha, !finding, ink, fade * (1.0 - swap * 2.0));
+    } else {
+        results(ui, pen, app, &state, nav, finding, ink, fade * (swap * 2.0 - 1.0) * label_alpha);
     }
-    let nav_off = ui.scroll.view(nav_key, nav, nav_total);
-    let nav_keep = ui.hits.len();
-    pen.clip = nav.clip();
-    pen.edge = ui.scroll.edges(nav_key, 28.0 * s);
-    let mut hots = Vec::with_capacity(secs.len());
-    for (i, sec) in secs.iter().enumerate() {
-        let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
-        let hot = ui.hover("nav", i, r);
-        let down = ui.press("nav", i, r);
-        if hot > 0.0 && i != section {
-            pen.panel(r.scale_about_center(1.0 - 0.02 * down), &ink.pane(12.0 * s, s, 0.0).faded(hot * fade));
-        }
-        hots.push(hot);
-        ui.hits.push((r, Hit::Target(Target::Section(i))));
-        if collapsed {
-            ui.tip(r, sec.title);
-        }
-    }
-    let pill_y = ui.motion.glide(motion::key("nav-pill", 0), section as f32 * NAV_ROW * s, false);
-    let pill = Rect::new(nav.x, nav.y - nav_off + pill_y, nav.w, (NAV_ROW - 4.0) * s);
-    pen.panel(pill, &ink.tinted(12.0 * s, s, 0.0).faded(fade));
-    pen.fill(Rect::new(pill.x + 4.0 * s, pill.y + 9.0 * s, 3.0 * s, pill.h - 18.0 * s), ink.a(0.9 * fade), 2.0 * s);
-    for (i, sec) in secs.iter().enumerate() {
-        let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
-        let on = i == section;
-        let lit = ui.motion.latch(motion::key("nav-on", i), on, motion::FADE, motion::FADE, motion::EASE);
-        let hot = hots[i];
-        let color = ink.t((0.62 + 0.18 * hot * (1.0 - lit) + 0.38 * lit) * fade);
-        pen.icon(Icon::section(sec.title), r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, mix_color(color, ink.a(fade), lit));
-        if label_alpha > 0.0 {
-            let [cr, cg, cb, ca] = color;
-            pen.label_mid(sec.title, r.x + 44.0 * s, r.y + r.h / 2.0, 14.0, if on { 600 } else { 500 }, [cr, cg, cb, ca * label_alpha]);
-        }
-    }
-    pen.clip = NO_CLIP;
-    pen.edge = [0.0; 2];
-    ui.clip_hits(nav_keep, nav);
-    ui.scroll.indicator(pen, nav_key, nav, nav.right() + 5.0 * s, ink, fade);
     fold_button(ui, pen, Rect::new(nav.x, f.inner.bottom() - (NAV_ROW - 4.0) * s, nav.w, (NAV_ROW - 4.0) * s), collapsed, label_alpha, ink, fade);
     pen.fill(Rect::new(nav.right() + 14.0 * s, f.inner.y, s.max(1.0), f.inner.h - 30.0 * s), ink.t(0.08 * fade), 0.0);
 
@@ -124,7 +121,8 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let mut top = body.y;
     let mark = pen.layer.mark();
     let (sec_in, sec_dir) = ui.motion.enter(motion::key("settings-section", 0), section as i64, motion::OPEN);
-    let (page_in, page_dir) = ui.motion.enter(motion::key("settings-page", 0), state.page.is_some() as i64, motion::OPEN);
+    let page = state.page.as_ref().and_then(|id| crate::providers::KNOWN_PROVIDERS.iter().position(|p| p.id == id.as_str())).map_or(0, |i| i as i64 + 1);
+    let (page_in, page_dir) = ui.motion.enter(motion::key("settings-page", 0), page, motion::OPEN);
     match &state.page {
         Some(id) => {
             let back = Rect::new(body.x - 8.0 * s, top - 4.0 * s, 34.0 * s, 34.0 * s);
@@ -162,7 +160,8 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let text_w = list.w - control_w - 56.0 * s;
     let mut boxes = Vec::with_capacity(items.len());
     let mut y = 0.0;
-    let keyboard = ui.keyboard;
+    let keyboard = ui.keyboard && !state.search.focused;
+    let focus = ui.motion.toward(motion::key("settings-focus", 0), keyboard, motion::HOVER_IN, motion::HOVER_OUT, motion::EASE);
     for (i, it) in items.iter().enumerate() {
         let desc = row_desc(app, &state, &items, it, i, selected, keyboard);
         let desc_h = if desc.is_empty() { 0.0 } else { pen.shape(&desc, 12.5, 500, Some(text_w), TextAlign::Left).height };
@@ -183,9 +182,20 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let trail = if notes_h > 0.0 { (NOTES_GAP + NOTES_HEAD) * s + notes_h + NOTES_PAD * 2.0 * s } else { 0.0 };
     let sel_box = boxes.get(selected).map(|b| (b.y, b.h)).unwrap_or((0.0, 0.0));
     let scroll_key = motion::key(&format!("scroll-{section}-{}", state.page.as_deref().unwrap_or("")), 0);
-    if ui.keyboard {
+    if keyboard {
         ui.scroll.reveal(scroll_key, lead + sel_box.0, lead + sel_box.0 + sel_box.1, list.h);
     }
+    let found = state.search.opened.as_ref().is_some_and(|spot| is_open(&state, spot));
+    if ui.results.opens != state.search.opens {
+        ui.results.opens = state.search.opens;
+        if found {
+            let margin = FOUND_MARGIN * s;
+            ui.scroll.extent(scroll_key, list.h, lead + total + trail);
+            ui.scroll.reveal(scroll_key, lead + sel_box.0 - margin, lead + sel_box.0 + sel_box.1 + margin, list.h);
+        }
+    }
+    let (held, _) = ui.motion.enter(motion::key("found-hold", 0), state.search.opens as i64, FOUND_HOLD);
+    let flash = ui.motion.toward(motion::key("found-flash", 0), found && held < 0.999, motion::HOVER_IN, FOUND_FADE, motion::EASE);
     let offset = ui.scroll.view(scroll_key, list, lead + total + trail);
     let list_keep = ui.hits.len();
 
@@ -200,9 +210,11 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     pen.panel(card, &ink.pane(18.0 * s, s, 0.0).faded(fade));
     let sel_y = ui.motion.glide(motion::key("sel-y", section), sel_box.0, false);
     let sel_h = ui.motion.glide(motion::key("sel-h", section), sel_box.1, false);
-    if !items.is_empty() && ui.focus > 0.0 {
-        let r = Rect::new(card.x + 4.0 * s, card.y + sel_y + 4.0 * s, card.w - 8.0 * s, sel_h - 8.0 * s);
-        pen.panel(r, &ink.tinted(14.0 * s, s, 0.0).faded(ui.focus * fade));
+    let mark_k = if found { focus.max(flash) } else { focus };
+    if !items.is_empty() && mark_k > 0.0 {
+        let (y, h) = if found { sel_box } else { (sel_y, sel_h) };
+        let r = Rect::new(card.x + 4.0 * s, card.y + y + 4.0 * s, card.w - 8.0 * s, h - 8.0 * s);
+        pen.panel(r, &ink.tinted(14.0 * s, s, 0.0).faded(mark_k * fade));
     }
     for (i, (it, b)) in items.iter().zip(&boxes).enumerate() {
         let r = Rect::new(card.x, card.y + b.y, card.w, b.h);
@@ -214,7 +226,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         }
         let visible = Rect::new(r.x, r.y.max(list.y), r.w, (r.bottom().min(list.bottom()) - r.y.max(list.y)).max(0.0));
         let hot = ui.hover("set-row", i, visible);
-        let dim = if i == selected { 1.0 - ui.focus } else { 1.0 };
+        let dim = if i == selected { 1.0 - mark_k } else { 1.0 };
         if hot > 0.0 && dim > 0.0 && !matches!(it.kind, Kind::Info) {
             let down = ui.press("set-row", i, visible);
             let pane = Rect::new(r.x + 4.0 * s, r.y + 4.0 * s, r.w - 8.0 * s, r.h - 8.0 * s).scale_about_center(1.0 - 0.006 * down);
@@ -250,7 +262,7 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
         if locked {
             pen.icon(Icon::LOCK, left - 18.0 * s, r.y + r.h / 2.0, 14.0, ink.t(0.5 * fade));
         } else if !is_default(&app.cfg, &defaults, &it.kind) {
-            let show = hot.max(if is_sel && ui.keyboard { 1.0 } else { 0.0 });
+            let show = hot.max(if is_sel && keyboard { 1.0 } else { 0.0 });
             if show > 0.01 {
                 let b = Rect::new(left - 12.0 * s - 28.0 * s, r.y + r.h / 2.0 - 14.0 * s, 28.0 * s, 28.0 * s);
                 let own = ui.hover("reset", i, b);
@@ -288,6 +300,162 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     ui.clip_hits(list_keep, list);
     ui.scroll.indicator(pen, scroll_key, list, list.right() + 8.0 * s, ink, fade);
     false
+}
+
+fn search_bar(ui: &mut Ui, pen: &mut Pen, search: &Search, r: Rect, label_alpha: f32, ink: &Ink, fade: f32) {
+    let s = pen.scale;
+    let rail = 1.0 - label_alpha;
+    if rail > 0.0 {
+        let hot = ui.hover("nav-search", 0, r);
+        let down = ui.press("nav-search", 0, r);
+        if hot > 0.0 {
+            pen.panel(r.scale_about_center(1.0 - 0.02 * down), &ink.pane(12.0 * s, s, 0.0).faded(hot * rail * fade));
+        }
+        pen.icon(Icon::SEARCH, r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, ink.t((0.62 + 0.18 * hot) * rail * fade));
+        ui.tip(r, "Search settings");
+    }
+    ui.hits.push((r, Hit::Search));
+    if label_alpha > 0.0 {
+        super::field::draw(ui, pen, super::field::Field {
+            rect: r,
+            text: search.edit.text(),
+            placeholder: "Search settings",
+            edit: search.focused.then_some(&search.edit),
+            secret: false,
+            id: motion::key("settings-search", 0),
+            alpha: label_alpha * fade,
+            icon: Some(Icon::SEARCH),
+            save: None,
+            clear: Some(Hit::ClearSearch),
+        }, ink);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn categories(ui: &mut Ui, pen: &mut Pen, secs: &[Section], section: usize, nav: Rect, collapsed: bool, label_alpha: f32, live: bool, ink: &Ink, fade: f32) {
+    let s = pen.scale;
+    let nav_key = motion::key("settings-nav", 0);
+    let nav_total = secs.len() as f32 * NAV_ROW * s;
+    if ui.keyboard {
+        ui.scroll.reveal(nav_key, section as f32 * NAV_ROW * s, (section as f32 + 1.0) * NAV_ROW * s, nav.h);
+    }
+    let nav_off = ui.scroll.view(nav_key, nav, nav_total);
+    let nav_keep = ui.hits.len();
+    pen.clip = nav.clip();
+    pen.edge = ui.scroll.edges(nav_key, 28.0 * s);
+    let mut hots = Vec::with_capacity(secs.len());
+    for (i, sec) in secs.iter().enumerate() {
+        let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
+        let hot = ui.hover("nav", i, r);
+        let down = ui.press("nav", i, r);
+        if hot > 0.0 && i != section {
+            pen.panel(r.scale_about_center(1.0 - 0.02 * down), &ink.pane(12.0 * s, s, 0.0).faded(hot * fade));
+        }
+        hots.push(hot);
+        if live {
+            ui.hits.push((r, Hit::Target(Target::Section(i))));
+        }
+        if collapsed {
+            ui.tip(r, sec.title);
+        }
+    }
+    let pill_y = ui.motion.glide(motion::key("nav-pill", 0), section as f32 * NAV_ROW * s, false);
+    let pill = Rect::new(nav.x, nav.y - nav_off + pill_y, nav.w, (NAV_ROW - 4.0) * s);
+    pen.panel(pill, &ink.tinted(12.0 * s, s, 0.0).faded(fade));
+    pen.fill(Rect::new(pill.x + 4.0 * s, pill.y + 9.0 * s, 3.0 * s, pill.h - 18.0 * s), ink.a(0.9 * fade), 2.0 * s);
+    for (i, sec) in secs.iter().enumerate() {
+        let r = Rect::new(nav.x, nav.y - nav_off + i as f32 * NAV_ROW * s, nav.w, (NAV_ROW - 4.0) * s);
+        let on = i == section;
+        let lit = ui.motion.latch(motion::key("nav-on", i), on, motion::FADE, motion::FADE, motion::EASE);
+        let hot = hots[i];
+        let color = ink.t((0.62 + 0.18 * hot * (1.0 - lit) + 0.38 * lit) * fade);
+        pen.icon(Icon::section(sec.title), r.x + 24.0 * s, r.y + r.h / 2.0, 17.0, mix_color(color, ink.a(fade), lit));
+        if label_alpha > 0.0 {
+            let [cr, cg, cb, ca] = color;
+            pen.label_mid(sec.title, r.x + 44.0 * s, r.y + r.h / 2.0, 14.0, if on { 600 } else { 500 }, [cr, cg, cb, ca * label_alpha]);
+        }
+    }
+    pen.clip = NO_CLIP;
+    pen.edge = [0.0; 2];
+    ui.clip_hits(nav_keep, nav);
+    ui.scroll.indicator(pen, nav_key, nav, nav.right() + 5.0 * s, ink, fade);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn results(ui: &mut Ui, pen: &mut Pen, app: &App, state: &SettingsState, nav: Rect, live: bool, ink: &Ink, fade: f32) {
+    let s = pen.scale;
+    if live {
+        ui.results.refresh(&app.cfg, state);
+    }
+    let shown = std::mem::take(&mut ui.results);
+    let pad = 12.0 * s;
+    let text_w = nav.w - pad * 2.0;
+    if shown.list.is_empty() {
+        let line = format!("No settings match “{}”", shown.query);
+        pen.paragraph(&line, Rect::new(nav.x + pad, nav.y + 6.0 * s, text_w, nav.h), 13.0, 500, ink.t(0.55 * fade), TextAlign::Left);
+        ui.results = shown;
+        return;
+    }
+    let mut y = 0.0;
+    let mut heads: Vec<(f32, &str)> = Vec::new();
+    let mut rows: Vec<(f32, f32)> = Vec::with_capacity(shown.list.len());
+    for found in &shown.list {
+        let top = y;
+        if heads.last().is_none_or(|(_, g)| *g != found.group) {
+            y += if heads.is_empty() { 0.0 } else { RESULT_GAP * s };
+            heads.push((y, &found.group));
+            y += RESULT_HEAD * s;
+        }
+        rows.push((top, y));
+        y += RESULT_ROW * s;
+    }
+    let key = motion::key(&format!("settings-found-{}", shown.query), 0);
+    let picking = ui.keyboard && state.search.focused;
+    if picking && let Some((top, row)) = rows.get(state.search.pick) {
+        ui.scroll.extent(key, nav.h, y);
+        ui.scroll.reveal(key, *top, row + RESULT_ROW * s, nav.h);
+    }
+    let off = ui.scroll.view(key, nav, y);
+    let keep = ui.hits.len();
+    pen.clip = nav.clip();
+    pen.edge = ui.scroll.edges(key, 28.0 * s);
+    for (top, group) in &heads {
+        let cy = nav.y - off + top + RESULT_HEAD * s / 2.0;
+        pen.fitted_mid(&group.to_uppercase(), nav.x + pad, cy, text_w, 11.0, 700, ink.t(0.5 * fade));
+    }
+    for (i, (found, (_, top))) in shown.list.iter().zip(&rows).enumerate() {
+        let r = Rect::new(nav.x, nav.y - off + top, nav.w, (RESULT_ROW - 2.0) * s);
+        if r.bottom() < nav.y || r.y > nav.bottom() {
+            continue;
+        }
+        let on = is_open(state, &found.spot);
+        let hot = ui.hover("found", i, r);
+        let down = ui.press("found", i, r);
+        let picked = state.search.focused && i == state.search.pick;
+        let look = if picked { hot.max(0.8) } else { hot };
+        if on {
+            pen.panel(r, &ink.tinted(10.0 * s, s, 0.0).faded(fade));
+        } else if look > 0.0 {
+            pen.panel(r.scale_about_center(1.0 - 0.02 * down), &ink.pane(10.0 * s, s, 0.0).faded(look * fade));
+        }
+        let color = ink.t(if on { 1.0 } else { 0.78 + 0.18 * look } * fade);
+        pen.fitted_mid(&found.label, r.x + pad, r.y + r.h / 2.0, text_w, 13.5, if on { 600 } else { 500 }, color);
+        if live {
+            ui.hits.push((r, Hit::Found(i)));
+            if pen.measure(&found.label, 13.5, 500) > text_w {
+                ui.tip(r, &found.label);
+            }
+        }
+    }
+    pen.clip = NO_CLIP;
+    pen.edge = [0.0; 2];
+    ui.clip_hits(keep, nav);
+    ui.scroll.indicator(pen, key, nav, nav.right() + 5.0 * s, ink, fade);
+    ui.results = shown;
+}
+
+fn is_open(state: &SettingsState, spot: &Spot) -> bool {
+    state.search.opened.as_ref() == Some(spot) && state.section == spot.section && state.page == spot.page && state.item == spot.item
 }
 
 fn hero(ui: &Ui, pen: &mut Pen, r: Rect, ink: &Ink, fade: f32) {
@@ -342,7 +510,8 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             }
         }
         Kind::Number { .. } => {
-            let track = Rect::new(ctl.right() - 74.0 * s - 190.0 * s, cy - 2.0 * s, 190.0 * s, 4.0 * s);
+            let track_w = (ctl.w - 84.0 * s).clamp(50.0 * s, 190.0 * s);
+            let track = Rect::new(ctl.right() - 74.0 * s - track_w, cy - 2.0 * s, track_w, 4.0 * s);
             slider(ui, pen, cfg, it, i, track, is_sel, ink, alpha, Hit::Slider(i, track))
         }
         Kind::Text { get, placeholder, secret, .. } => {
@@ -362,6 +531,7 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
                 alpha,
                 icon: None,
                 save: Some(Hit::Key(i, KeyCode::Enter)),
+                clear: None,
             }, ink);
             r.x
         }

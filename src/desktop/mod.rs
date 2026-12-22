@@ -910,8 +910,11 @@ impl Shell {
                 }
                 Some(Hit::NavCollapse) => {
                     self.ui.nav_choice = Some(!self.ui.nav_collapsed);
-                    self.app().dirty = true;
+                    self.app().clear_settings_search(false);
                 }
+                Some(Hit::Search) => self.app().focus_settings_search(),
+                Some(Hit::ClearSearch) => self.app().clear_settings_search(true),
+                Some(Hit::Found(i)) => self.app().open_settings_result(i),
                 Some(Hit::Key(row, code)) => self.app().settings_key(row, code),
                 Some(Hit::RowKey(row, code)) => self.app().overlay_key(row, code),
                 Some(Hit::Set(row, value)) => self.app().settings_direct(row, value),
@@ -1014,6 +1017,10 @@ impl Shell {
             } else {
                 self.app().on_action(Action::Settings);
             }
+            return true;
+        }
+        if ctrl && is("f") && matches!(self.app().overlay, Overlay::Settings(_)) {
+            self.app().focus_settings_search();
             return true;
         }
         match key {
