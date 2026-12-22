@@ -4,7 +4,7 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{App, AppMsg, Overlay};
-use crate::covers::own::{Artwork, Draft, Shelf};
+use crate::covers::own::{self, Artwork, Draft, Shelf};
 use crate::covers::store::{Found, Store};
 use crate::covers::{self, CoverChoice, Offer, Subject};
 use crate::ui::covers::{self as covers_ui, CoverPicker, Outcome, Row, Slot, Tile, View};
@@ -103,10 +103,27 @@ impl App {
     }
 
     pub(super) fn covers_drop(&mut self, path: &Path) -> bool {
+        self.covers_drop_in(path.display().to_string())
+    }
+
+    fn covers_drop_in(&mut self, location: String) -> bool {
         let Overlay::Covers(p) = &mut self.overlay else { return false };
-        let outcome = p.drop_in(path.display().to_string());
+        let outcome = p.drop_in(location);
         self.covers_outcome(outcome);
         true
+    }
+
+    pub fn drop_sources(&mut self, sources: &[String]) {
+        let picking = matches!(self.overlay, Overlay::Covers(_));
+        for source in sources.iter().take(if picking { 2 } else { 1 }) {
+            if source.starts_with("file://") {
+                if let Ok(path) = own::local_path(source) {
+                    self.drop_file(&path);
+                }
+            } else if picking {
+                self.covers_drop_in(source.clone());
+            }
+        }
     }
 
     pub(super) fn covers_select(&mut self, i: usize) {

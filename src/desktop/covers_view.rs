@@ -4,7 +4,7 @@ use super::dialogs::modal;
 use super::icons::Icon;
 use super::library_view::primary;
 use super::motion::{self, EASE, EASE_OUT};
-use super::paint::{NO_CLIP, Panel, Pen, Rect, TextAlign};
+use super::paint::{NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color};
 use super::previews::{FIRST_SLOT, Reel};
 use super::syncs_view::dots;
 use super::ui::{Hit, Ink, Ui};
@@ -196,7 +196,7 @@ fn grid_page(ui: &mut Ui, pen: &mut Pen, p: &CoverPicker, body: Rect, foot: Rect
     pen.edge = [0.0; 2];
     ui.clip_hits(keep, list);
     ui.scroll.indicator(pen, key, list, list.right() + 2.0 * s, ink, fade);
-    grid_foot(pen, p, foot, wall, ink, fade);
+    grid_foot(pen, p, ui.dropping, foot, wall, ink, fade);
 }
 
 struct Look {
@@ -210,14 +210,16 @@ fn draw_tile(ui: &mut Ui, pen: &mut Pen, i: usize, tile: &Tile, f: &Face, base: 
     let s = pen.scale;
     let area = Rect::new(base.x, base.y, base.w, base.h + TILE_TEXT * s);
     let visible = area.intersect(&list).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
-    let hot = ui.hover("cover-tile", i, visible);
+    let invited = ui.dropping && *tile == Tile::Add;
+    let invite = ui.motion.toward(motion::key("cover-invited", i), invited, motion::FADE, motion::FADE, EASE);
+    let hot = ui.hover("cover-tile", i, visible).max(invite);
     let down = ui.press("cover-tile", i, visible);
     let lift = hot * (1.0 - down);
     let r = Rect::new(base.x, base.y - 2.0 * s * lift, base.w, base.h).scale_about_center(1.0 - 0.015 * down);
     let radius = RADIUS * s;
     let ring = ui.motion.latch(motion::key("cover-chosen", i), look.chosen, motion::FADE, motion::FADE, EASE_OUT);
     let focus = if look.focused { ui.focus } else { 0.0 };
-    let halo = ring.max(focus);
+    let halo = ring.max(focus).max(invite);
     pen.panel(r, &Panel {
         shadow: (5.0 + 12.0 * lift) * s,
         shadow_alpha: 0.14 + 0.12 * lift,
@@ -304,7 +306,8 @@ fn draw_tile(ui: &mut Ui, pen: &mut Pen, i: usize, tile: &Tile, f: &Face, base: 
     }
 }
 
-fn grid_foot(pen: &mut Pen, p: &CoverPicker, r: Rect, wall: f64, ink: &Ink, fade: f32) {
+#[allow(clippy::too_many_arguments)]
+fn grid_foot(pen: &mut Pen, p: &CoverPicker, dropping: bool, r: Rect, wall: f64, ink: &Ink, fade: f32) {
     let s = pen.scale;
     let cy = r.y + r.h / 2.0 + 4.0 * s;
     if let Some(e) = &p.error {
@@ -315,6 +318,10 @@ fn grid_foot(pen: &mut Pen, p: &CoverPicker, r: Rect, wall: f64, ink: &Ink, fade
     if p.pending {
         dots(pen, r.x + 2.0 * s, cy, ink.a(fade), wall, false);
         pen.fitted_mid("Searching Apple Music", r.x + 30.0 * s, cy, r.w - 30.0 * s, 13.0, 500, ink.t(0.6 * fade));
+        return;
+    }
+    if dropping {
+        pen.fitted_mid("Drop it to use it as your own artwork", r.x, cy, r.w, 13.0, 600, ink.t(0.85 * fade));
         return;
     }
     let text = match p.offers.len() {
@@ -408,7 +415,16 @@ fn slot_card(ui: &mut Ui, pen: &mut Pen, p: &CoverPicker, i: usize, card: Rect, 
     let radius = RADIUS * s;
     let cx = r.x + r.w / 2.0;
     let mid = r.y + r.h / 2.0;
-    pen.panel(r, &ink.well(radius, s).faded(fade));
+    let open = ui.dropping && matches!(form.slot, Slot::Empty | Slot::Failed(_));
+    let invite = ui.motion.toward(motion::key("cover-invite", i), open, motion::FADE, motion::FADE, EASE);
+    let well = ink.well(radius, s);
+    pen.panel(r, &Panel {
+        fill: mix_color(well.fill, ink.a(0.2), invite),
+        stroke: mix_color(well.stroke, ink.a(0.9), invite),
+        border: well.border * (1.0 + invite),
+        ..well
+    }
+    .faded(fade));
     let live = ui.live_reels[i].as_ref().filter(|(reel, _)| ui.reels[i].as_ref() == Some(reel)).map(|(_, a)| *a);
     let other = 1 - i;
     let borrowed = ui.live_reels[other].as_ref().filter(|(reel, _)| ui.reels[other].as_ref() == Some(reel)).map(|(_, a)| *a);

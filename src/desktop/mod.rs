@@ -3,6 +3,7 @@ mod avatars;
 mod check_view;
 mod covers_view;
 mod dialogs;
+mod drops;
 mod field;
 pub(crate) mod gpu;
 mod icons;
@@ -76,6 +77,7 @@ pub enum UserEvent {
     Notice(String),
     Cover(animated::CoverEvent),
     Preview(previews::PreviewEvent),
+    Dropped(Vec<String>),
     Check,
     Avatar,
 }
@@ -166,6 +168,7 @@ struct Shell {
     art_changed: bool,
     animated: animated::Animated,
     previews: previews::Previews,
+    drops: Option<drops::Drops>,
     shown_key: Option<String>,
     still_colors: [(crate::anim::Rgb, f32); 6],
     video_colors: Option<Instant>,
@@ -226,6 +229,7 @@ impl Shell {
             art_changed: false,
             animated,
             previews,
+            drops: None,
             shown_key: None,
             still_colors: scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
             video_colors: None,
@@ -282,6 +286,7 @@ impl Shell {
         self.gpu = Some(gpu);
         self.renderer = Some(renderer);
         window.request_redraw();
+        self.drops = drops::Drops::new(&window, self.proxy.clone());
         self.window = Some(window);
         self.icon = None;
         self.measure_refresh();
@@ -848,6 +853,13 @@ impl Shell {
         self.app().dirty = true;
     }
 
+    fn hover_drop(&mut self, over: bool) {
+        if self.ui.dropping != over {
+            self.ui.dropping = over;
+            self.app().dirty = true;
+        }
+    }
+
     fn flush_outbox(&mut self) {
         if let Some(text) = self.app().clipboard_out.take() {
             std::thread::spawn(move || {
@@ -1155,6 +1167,12 @@ impl ApplicationHandler<UserEvent> for Shell {
                 app.dirty = true;
                 self.previews.on_event(ev);
             }
+            UserEvent::Dropped(sources) => {
+                app.drop_sources(&sources);
+                if let Some(d) = self.drops.as_mut() {
+                    d.finish();
+                }
+            }
             UserEvent::Check | UserEvent::Avatar => app.dirty = true,
         }
     }
@@ -1332,7 +1350,12 @@ impl ApplicationHandler<UserEvent> for Shell {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
-            WindowEvent::DroppedFile(path) => self.app().drop_file(&path),
+            WindowEvent::DroppedFile(path) => {
+                self.hover_drop(false);
+                self.app().drop_file(&path);
+            }
+            WindowEvent::HoveredFile(_) => self.hover_drop(true),
+            WindowEvent::HoveredFileCancelled => self.hover_drop(false),
             _ => {}
         }
     }
@@ -1340,6 +1363,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if !self.x11 {
             self.sync_fullscreen();
+        }
+        if let Some(over) = self.drops.as_mut().map(|d| d.poll()) {
+            self.hover_drop(over);
         }
         let now = Instant::now();
         if now >= self.refresh_check {
@@ -1422,6 +1448,7 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.drops = None;
         if let Some(core) = self.core.as_mut() {
             core.app.state.save();
         }

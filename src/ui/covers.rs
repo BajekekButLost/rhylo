@@ -232,6 +232,7 @@ impl CoverPicker {
         let slot = self.slots.iter().position(|s| matches!(s.slot, Slot::Empty | Slot::Failed(_))).unwrap_or(0);
         let outcome = self.set_location(slot, location);
         self.slots[slot].by_shape = true;
+        self.editing = None;
         self.selected = SAVE;
         outcome
     }
@@ -241,17 +242,10 @@ impl CoverPicker {
         if form.ticket != ticket || !matches!(form.slot, Slot::Busy) {
             return Outcome::None;
         }
-        let by_shape = std::mem::take(&mut form.by_shape);
         match result {
             Ok(draft) => {
-                let tall = draft.is_tall() as usize;
                 form.slot = Slot::Ready(draft);
-                if by_shape && tall != slot && matches!(self.slots[tall].slot, Slot::Empty) {
-                    self.slots.swap(0, 1);
-                    let next = self.slots[0].ticket.max(self.slots[1].ticket) + 1;
-                    self.slots[0].ticket = next;
-                    self.slots[1].ticket = next + 1;
-                }
+                self.arrange();
             }
             Err(e) => {
                 form.slot = Slot::Failed(e);
@@ -259,6 +253,20 @@ impl CoverPicker {
             }
         }
         if self.waiting { self.save() } else { Outcome::None }
+    }
+
+    fn arrange(&mut self) {
+        let misplaced = |i: usize| match &self.slots[i].slot {
+            Slot::Empty => true,
+            Slot::Ready(d) => self.slots[i].by_shape && d.is_tall() != (i == 1),
+            _ => false,
+        };
+        if misplaced(0) && misplaced(1) {
+            self.slots.swap(0, 1);
+            let next = self.slots[0].ticket.max(self.slots[1].ticket) + 1;
+            self.slots[0].ticket = next;
+            self.slots[1].ticket = next;
+        }
     }
 
     pub fn save(&mut self) -> Outcome {
@@ -580,6 +588,32 @@ mod tests {
         assert_eq!(p.taken(0, ticket, Err("no".into())), Outcome::None);
         assert!(!p.waiting);
         assert!(matches!(p.slots[0].slot, Slot::Failed(_)));
+    }
+
+    #[test]
+    fn dropped_files_land_where_they_fit() {
+        let mut p = picker(None, Vec::new());
+        assert_eq!(p.drop_in("/x/tall.mp4".into()), Outcome::Take(0));
+        assert_eq!(p.drop_in("/x/wide.mp4".into()), Outcome::Take(1));
+        let tickets = [p.slots[0].ticket, p.slots[1].ticket];
+        p.taken(1, tickets[1], Ok(Draft::sample(1920, 1080)));
+        assert_eq!(p.slots[1].text, "/x/wide.mp4");
+        p.taken(0, tickets[0], Ok(Draft::sample(1080, 1920)));
+        assert_eq!([p.slots[0].text.as_str(), p.slots[1].text.as_str()], ["/x/wide.mp4", "/x/tall.mp4"]);
+
+        let mut p = picker(None, Vec::new());
+        p.drop_in("/x/tall.mp4".into());
+        let ticket = p.slots[0].ticket;
+        p.taken(0, ticket, Ok(Draft::sample(1080, 1920)));
+        assert!(matches!(p.slots[0].slot, Slot::Empty));
+        assert_eq!(p.slots[1].text, "/x/tall.mp4");
+
+        let mut p = picker(None, Vec::new());
+        p.open_add();
+        p.set_location(0, "/x/tall.mp4".into());
+        let ticket = p.slots[0].ticket;
+        p.taken(0, ticket, Ok(Draft::sample(1080, 1920)));
+        assert_eq!(p.slots[0].text, "/x/tall.mp4");
     }
 
     #[test]

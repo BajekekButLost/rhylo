@@ -450,6 +450,7 @@ pub struct Ui {
     pub reels: [Option<Reel>; 2],
     pub live_reels: [Option<(Reel, f32)>; 2],
     pub last_reel: Option<(Reel, f32)>,
+    pub dropping: bool,
 }
 
 impl Default for Ui {
@@ -522,6 +523,7 @@ impl Default for Ui {
             reels: [None, None],
             live_reels: [None, None],
             last_reel: None,
+            dropping: false,
         }
     }
 }

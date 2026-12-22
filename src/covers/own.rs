@@ -98,6 +98,23 @@ impl Draft {
         (self.clip.width as f32) < self.clip.height as f32 * 0.9
     }
 
+    #[cfg(test)]
+    pub fn sample(width: u32, height: u32) -> Self {
+        let dir = std::env::temp_dir().join(format!("rhylo-sample-{}", fresh_id()));
+        Self {
+            path: dir.join("x.mp4"),
+            clip: Clip {
+                file: String::new(),
+                from: "x.mp4".into(),
+                width,
+                height,
+                fps: 30.0,
+                matrix: Matrix::Auto,
+            },
+            staging: Arc::new(Staging { dir }),
+        }
+    }
+
     fn poster(&self) -> PathBuf {
         self.staging.dir.join(POSTER)
     }
