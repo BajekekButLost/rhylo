@@ -40,6 +40,7 @@ pub const NAMES: &[&str] = &[
     "ndi-scale",
     "cover",
     "animated-cover",
+    "title",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,18 +54,21 @@ pub enum Show {
 pub enum Part {
     Cover,
     AnimatedCover,
+    Title,
 }
 
 impl Part {
     pub const ALL: &[Part] = &[
         Part::Cover,
         Part::AnimatedCover,
+        Part::Title,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Part::Cover => "cover",
             Part::AnimatedCover => "animated-cover",
+            Part::Title => "title",
         }
     }
 

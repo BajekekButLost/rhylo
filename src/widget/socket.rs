@@ -147,7 +147,7 @@ fn layer(pairs: &[(&str, &str, bool)]) -> Vec<Override> {
 pub fn defaults(opts: &Options) -> Vec<Override> {
     let auto = |part: Part| opts.part(part) == Show::Auto;
     layer(&[
-        ("appearance.showHeader", "off", !auto(Part::Cover)),
+        ("appearance.showHeader", "off", !auto(Part::Cover) && !auto(Part::Title)),
         ("appearance.albumArt", "off", !auto(Part::Cover)),
         ("appearance.showProgress", "off", true),
         ("appearance.showStatus", "off", true),

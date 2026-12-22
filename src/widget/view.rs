@@ -129,7 +129,7 @@ pub fn parts(cfg: &Config, opts: &Options) -> Parts {
     Parts {
         cover,
         art: cover && on(Part::Cover, app.art),
-        title: false,
+        title: on(Part::Title, app.title),
         progress: false,
         buttons,
         modes: false,
