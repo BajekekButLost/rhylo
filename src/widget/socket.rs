@@ -162,6 +162,8 @@ pub fn forced(opts: &Options) -> Vec<Override> {
         ("appearance.albumArt", "on", is(Part::Cover, Show::On)),
         ("desktop.animatedCovers.enabled", "on", is(Part::AnimatedCover, Show::On)),
         ("desktop.animatedCovers.enabled", "off", is(Part::AnimatedCover, Show::Off)),
+        ("appearance.sourceInHeader", "on", is(Part::Source, Show::On)),
+        ("appearance.sourceInHeader", "off", is(Part::Source, Show::Off)),
     ])
 }
 
