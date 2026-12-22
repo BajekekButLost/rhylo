@@ -1,7 +1,6 @@
 pub mod chooser;
 pub mod clipboard;
 pub mod console;
-pub mod msi;
 pub mod stats;
 pub mod system;
 

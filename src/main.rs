@@ -106,10 +106,6 @@ fn main() {
     }
     win::identify();
     win::report_panics();
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.first().is_some_and(|a| a == win::msi::ACTION) {
-        std::process::exit(win::msi::worker(&args[1..]));
-    }
     let result = match setup::launch() {
         Some(launch) => tokio::runtime::Runtime::new().map_err(Into::into).and_then(|runtime| {
             let _guard = runtime.enter();

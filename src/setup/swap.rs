@@ -63,15 +63,15 @@ pub fn drop_unlisted_tools(dir: &Path, files: &[PathBuf]) {
     }
 }
 
-pub fn clean(dir: &Path) {
-    for folder in [dir.to_path_buf(), dir.join(TOOLS)] {
-        let Ok(entries) = fs::read_dir(folder) else { continue };
-        for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().ends_with(&format!(".{OLD}")) {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-    }
+pub fn clean(dir: &Path) -> Vec<PathBuf> {
+    [dir.to_path_buf(), dir.join(TOOLS)]
+        .iter()
+        .filter_map(|folder| fs::read_dir(folder).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(&format!(".{OLD}")))
+        .map(|entry| entry.path())
+        .filter(|path| fs::remove_file(path).is_err())
+        .collect()
 }
 
 #[cfg(test)]
@@ -103,7 +103,7 @@ mod tests {
         drop_unlisted_tools(&dir, &files);
         assert_eq!(read(dir.join("rhylo.exe")), "new");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
-        clean(&dir);
+        assert!(clean(&dir).is_empty());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
         assert_eq!(fs::read_dir(dir.join(TOOLS)).unwrap().count(), 1);
         assert_eq!(read(dir.join("notes.txt")), "mine");

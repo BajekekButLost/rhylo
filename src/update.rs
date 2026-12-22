@@ -510,23 +510,17 @@ pub const DECLINED: &str = "the Windows permission prompt was dismissed";
 
 #[cfg(windows)]
 fn install_windows(package: crate::origin::Package, name: &str, data: &[u8], exe: &Path, version: &str) -> Result<(), String> {
-    use crate::origin::Package;
     let home = exe.parent().ok_or("the program has no folder")?;
     let dir = BuildDir::create()?;
     let file = dir.0.join(name);
     std::fs::write(&file, data).map_err(|e| format!("could not save {name} ({e})"))?;
     let want = format!("rhylo {version}");
     let runs = |path: &Path| run_version(path).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    match package {
-        Package::Msi { machine } => crate::win::msi::update(&file, home, machine)?,
-        Package::Portable | Package::Setup { .. } => {
-            let got = runs(&file).map_err(|e| format!("the downloaded installer does not run ({e})"))?;
-            if got != want {
-                return Err(format!("the downloaded installer reports “{got}”, expected “{want}”"));
-            }
-            run_setup(&file, package, home)?;
-        }
+    let got = runs(&file).map_err(|e| format!("the downloaded installer does not run ({e})"))?;
+    if got != want {
+        return Err(format!("the downloaded installer reports “{got}”, expected “{want}”"));
     }
+    run_setup(&file, package, home)?;
     let got = runs(exe).map_err(|e| format!("the installed Rhylo does not run ({e})"))?;
     if got != want {
         return Err(format!("the installer left “{got}” installed, expected “{want}”"));

@@ -99,7 +99,7 @@ fn install(plan: &Plan, source: &Source, report: &mut dyn FnMut(Report)) -> Resu
     files.sort_by_key(|f| f == Path::new(PROGRAM));
     swap::swap_in(dir, &files).map_err(failed)?;
     swap::drop_unlisted_tools(dir, &files);
-    swap::clean(dir);
+    system::remove_on_reboot(&swap::clean(dir));
     report(Report::Progress(0.97));
     if plan.task == Task::Portable {
         return Ok(());

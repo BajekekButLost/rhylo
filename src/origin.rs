@@ -16,7 +16,6 @@ pub enum Manager {
 pub enum Package {
     Portable,
     Setup { machine: bool },
-    Msi { machine: bool },
 }
 
 impl Package {
@@ -25,16 +24,15 @@ impl Package {
             Package::Portable => "portable",
             Package::Setup { machine: false } => "setup-user",
             Package::Setup { machine: true } => "setup-machine",
-            Package::Msi { .. } => "msi",
         }
     }
 
     pub fn machine(self) -> bool {
-        matches!(self, Package::Setup { machine: true } | Package::Msi { machine: true })
+        self == Package::Setup { machine: true }
     }
 
     fn read(marker: &str) -> Option<Self> {
-        [Package::Portable, Package::Setup { machine: false }, Package::Setup { machine: true }, Package::Msi { machine: false }]
+        [Package::Portable, Package::Setup { machine: false }, Package::Setup { machine: true }]
             .into_iter()
             .find(|p| p.marker() == marker)
     }
@@ -72,10 +70,7 @@ fn on_windows(exe: &Path) -> Origin {
     }
     let dir = exe.parent().unwrap_or(exe);
     let package = std::fs::read_to_string(dir.join(WINDOWS_MARKER)).ok().and_then(|m| Package::read(m.trim()));
-    Origin::Windows(match package.unwrap_or(Package::Portable) {
-        Package::Msi { .. } => Package::Msi { machine: crate::win::msi::for_everyone(dir) },
-        other => other,
-    })
+    Origin::Windows(package.unwrap_or(Package::Portable))
 }
 
 pub fn detect(exe: Option<&Path>, env: &dyn Fn(&str) -> Option<OsString>, read: &dyn Fn(&Path) -> Option<String>) -> Origin {
@@ -136,7 +131,6 @@ impl Origin {
     pub fn asset_name(self, tag: &str, arch: &str) -> Option<String> {
         let ext = match self {
             Origin::Standalone => return Some(format!("rhylo-{tag}-{arch}-linux")),
-            Origin::Windows(Package::Msi { .. }) => return Some(format!("rhylo-{tag}-{arch}-windows.msi")),
             Origin::Windows(_) => return Some(format!("rhylo-{tag}-{arch}-windows-setup.exe")),
             Origin::Release(Manager::Pacman) => "pkg.tar.zst",
             Origin::Release(Manager::Rpm) => "rpm",
@@ -177,7 +171,6 @@ impl Origin {
             Origin::Dev => "a development build",
             Origin::Windows(Package::Portable) => "the portable version",
             Origin::Windows(Package::Setup { .. }) => "the Windows installer",
-            Origin::Windows(Package::Msi { .. }) => "the MSI package",
             Origin::Standalone => "the Rhylo installer",
             Origin::AppImage => "an AppImage",
             Origin::Flatpak { .. } => "a Flatpak",
@@ -265,9 +258,7 @@ mod tests {
         assert_eq!(Origin::Copr.asset_name("v1.2.2", "x86_64"), None);
         let windows = |p| Origin::Windows(p).asset_name("v1.2.2", "x86_64").unwrap();
         assert_eq!(windows(Package::Portable), "rhylo-v1.2.2-x86_64-windows-setup.exe");
-        assert_eq!(windows(Package::Setup { machine: true }), "rhylo-v1.2.2-x86_64-windows-setup.exe");
-        assert_eq!(windows(Package::Msi { machine: false }), "rhylo-v1.2.2-x86_64-windows.msi");
-        assert_eq!(
+        assert_eq!(windows(Package::Setup { machine: true }), "rhylo-v1.2.2-x86_64-windows-setup.exe");        assert_eq!(
             Origin::Flatpak { user: true }.command(Some("rhylo-v1.2.2-x86_64.flatpak")).as_deref(),
             Some("flatpak install --user --reinstall ~/Downloads/rhylo-v1.2.2-x86_64.flatpak")
         );
@@ -280,11 +271,7 @@ mod tests {
     fn windows_copies_update_quietly_unless_they_belong_to_everyone() {
         for (package, quiet) in [
             (Package::Portable, true),
-            (Package::Setup { machine: false }, true),
-            (Package::Msi { machine: false }, true),
-            (Package::Setup { machine: true }, false),
-            (Package::Msi { machine: true }, false),
-        ] {
+            (Package::Setup { machine: false }, true),            (Package::Setup { machine: true }, false),        ] {
             let origin = Origin::Windows(package);
             assert!(origin.installs());
             assert_eq!((origin.auto_installs(), origin.consent().is_none()), (quiet, quiet), "{package:?}");

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, HWND, LPARAM, WAIT_TIMEOUT, WPARAM};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
@@ -216,6 +216,15 @@ pub fn wait_for(id: u32, limit: Duration) -> bool {
         let gone = WaitForSingleObject(process, limit.as_millis() as u32) != WAIT_TIMEOUT;
         let _ = CloseHandle(process);
         gone
+    }
+}
+
+pub fn remove_on_reboot(files: &[PathBuf]) {
+    if files.is_empty() || !is_elevated() {
+        return;
+    }
+    for file in files {
+        let _ = unsafe { MoveFileExW(&HSTRING::from(file.as_path()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
     }
 }
 
