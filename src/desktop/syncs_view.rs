@@ -403,7 +403,7 @@ fn loading_pill(pen: &mut Pen, right: f32, cy: f32, wall: f64, ink: &Ink, fade: 
     w
 }
 
-fn dots(pen: &mut Pen, x: f32, cy: f32, color: Color, wall: f64, from_right: bool) {
+pub(super) fn dots(pen: &mut Pen, x: f32, cy: f32, color: Color, wall: f64, from_right: bool) {
     let s = pen.scale;
     let d = 5.0 * s;
     let step = 7.5 * s;

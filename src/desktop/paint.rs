@@ -247,7 +247,24 @@ impl Pen<'_> {
             stroke: [0.0; 4],
             shade: [0.0; 4],
             clip: self.clip,
-            extra: [1.0, alpha, 2.0 + tex.min(3) as f32, 0.0],
+            extra: [1.0, alpha, 2.0 + tex.min(5) as f32, 0.0],
+            mat: [0.0; 4],
+            edge: [self.edge[0], self.edge[1], 0.0, 0.0],
+        });
+    }
+
+    pub fn poster(&mut self, r: Rect, radius: f32, alpha: f32, tile: u32) {
+        if alpha <= 0.001 {
+            return;
+        }
+        self.layer.quads.push(Quad {
+            rect: [r.x, r.y, r.w, r.h],
+            shape: [radius, 0.0, 0.0, 0.0],
+            fill: super::posters::uv(tile),
+            stroke: [0.0; 4],
+            shade: [0.0; 4],
+            clip: self.clip,
+            extra: [1.0, alpha, 10.0, 0.0],
             mat: [0.0; 4],
             edge: [self.edge[0], self.edge[1], 0.0, 0.0],
         });

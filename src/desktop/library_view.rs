@@ -282,7 +282,7 @@ fn now_playing(ui: &mut Ui, pen: &mut Pen, app: &App, d: &LibraryDialog, r: Rect
 }
 
 #[allow(clippy::too_many_arguments)]
-fn primary(ui: &mut Ui, pen: &mut Pen, r: Rect, label: &str, icon: Icon, strong: bool, focused: bool, tag: &str, ink: &Ink, fade: f32) {
+pub(super) fn primary(ui: &mut Ui, pen: &mut Pen, r: Rect, label: &str, icon: Icon, strong: bool, focused: bool, tag: &str, ink: &Ink, fade: f32) {
     let s = pen.scale;
     let hot = ui.hover(tag, 0, r);
     let down = ui.press(tag, 0, r);

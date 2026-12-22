@@ -15,6 +15,7 @@ pub enum Command {
     App(Action),
     CopyLine,
     CopyTitle,
+    Artwork,
     Fullscreen,
     Performance,
 }

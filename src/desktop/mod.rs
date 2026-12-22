@@ -1,6 +1,7 @@
 mod animated;
 mod avatars;
 mod check_view;
+mod covers_view;
 mod dialogs;
 mod field;
 pub(crate) mod gpu;
@@ -19,6 +20,8 @@ pub(crate) mod paint;
 mod perf;
 mod player_menu;
 mod players_view;
+mod posters;
+mod previews;
 pub(crate) mod renderer;
 pub(crate) mod scenery;
 mod scroll;
@@ -72,6 +75,7 @@ pub enum UserEvent {
     Paste(String),
     Notice(String),
     Cover(animated::CoverEvent),
+    Preview(previews::PreviewEvent),
     Check,
     Avatar,
 }
@@ -161,6 +165,7 @@ struct Shell {
     logo_themed: bool,
     art_changed: bool,
     animated: animated::Animated,
+    previews: previews::Previews,
     shown_key: Option<String>,
     still_colors: [(crate::anim::Rgb, f32); 6],
     video_colors: Option<Instant>,
@@ -183,6 +188,9 @@ impl Shell {
     fn new(core: Core, display: OwnedDisplayHandle, proxy: EventLoopProxy<UserEvent>, start_fullscreen: bool) -> Self {
         let now = Instant::now();
         let animated = animated::Animated::new(proxy.clone(), core.app.client.clone());
+        let previews = previews::Previews::new(proxy.clone(), core.app.client.clone());
+        let mut ui = Ui::default();
+        ui.posters.wake_with(proxy.clone());
         Self {
             core: Some(core),
             display,
@@ -192,7 +200,7 @@ impl Shell {
             renderer: None,
             text: None,
             scenery: Scenery::default(),
-            ui: Ui::default(),
+            ui,
             frame: Frame::default(),
             perf: perf::Perf::default(),
             mods: ModifiersState::empty(),
@@ -217,6 +225,7 @@ impl Shell {
             logo_themed: false,
             art_changed: false,
             animated,
+            previews,
             shown_key: None,
             still_colors: scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
             video_colors: None,
@@ -360,7 +369,11 @@ impl Shell {
                 self.release_video_colors();
             }
             _ if key.is_none() || (settled && !self.animated.resolving()) => {
-                self.ui.art.hide_clip();
+                if key.is_some() {
+                    self.ui.art.fade_clip();
+                } else {
+                    self.ui.art.hide_clip();
+                }
                 self.release_video_colors();
                 if key.is_none() {
                     self.shown_key = None;
@@ -368,6 +381,13 @@ impl Shell {
             }
             _ => {}
         }
+    }
+
+    fn sync_previews(&mut self) {
+        if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
+            self.previews.frames(|slot, frame| r.set_video(gpu, slot, frame));
+        }
+        self.ui.live_reels = self.previews.live();
     }
 
     fn sync_logo(&mut self) {
@@ -440,6 +460,7 @@ impl Shell {
         }
         self.sync_artwork();
         self.sync_video(now);
+        self.sync_previews();
         self.ui.cover_expected = self.animated.expecting();
         self.ui.covers = self.animated.availability();
         self.sync_logo();
@@ -617,8 +638,11 @@ impl Shell {
             menu::entry("Choose a sync", Command::App(Action::Syncs)),
             menu::entry("Local library", Command::App(Action::Library)),
             menu::entry("Choose a player", Command::App(Action::Players)),
-            None,
         ];
+        if app.cover_subject().is_some() {
+            entries.push(menu::entry("Choose animated artwork", Command::Artwork));
+        }
+        entries.push(None);
         if track {
             entries.push(shift("Lyrics earlier", 1));
             entries.push(shift("Lyrics later", -1));
@@ -725,6 +749,7 @@ impl Shell {
             Command::App(action) => self.app().on_action(action),
             Command::Fullscreen => self.toggle_fullscreen(),
             Command::Performance => self.toggle_performance(),
+            Command::Artwork => self.app().open_covers(),
             Command::CopyLine => {
                 if let Some(text) = self.current_line() {
                     self.copy(text, "Copied the lyric line");
@@ -912,8 +937,16 @@ impl Shell {
                     self.ui.nav_choice = Some(!self.ui.nav_collapsed);
                     self.app().clear_settings_search(false);
                 }
-                Some(Hit::Search) => self.app().focus_settings_search(),
-                Some(Hit::ClearSearch) => self.app().clear_settings_search(true),
+                Some(Hit::Search) => {
+                    if !self.app().focus_covers_search() {
+                        self.app().focus_settings_search();
+                    }
+                }
+                Some(Hit::ClearSearch) => {
+                    if !self.app().clear_covers_search() {
+                        self.app().clear_settings_search(true);
+                    }
+                }
                 Some(Hit::Found(i)) => self.app().open_settings_result(i),
                 Some(Hit::Key(row, code)) => self.app().settings_key(row, code),
                 Some(Hit::RowKey(row, code)) => self.app().overlay_key(row, code),
@@ -1023,6 +1056,9 @@ impl Shell {
             self.app().focus_settings_search();
             return true;
         }
+        if ctrl && is("f") && self.app().focus_covers_search() {
+            return true;
+        }
         match key {
             Key::Named(NamedKey::F11) => {
                 self.app().on_action(Action::Fullscreen);
@@ -1114,6 +1150,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::Cover(ev) => {
                 app.dirty = true;
                 self.animated.on_event(ev);
+            }
+            UserEvent::Preview(ev) => {
+                app.dirty = true;
+                self.previews.on_event(ev);
             }
             UserEvent::Check | UserEvent::Avatar => app.dirty = true,
         }
@@ -1328,6 +1368,12 @@ impl ApplicationHandler<UserEvent> for Shell {
         self.animated.update(app, (self.ui.wants_immersive, self.ui.wants_upright), hidden, now);
         if let Some(text) = self.animated.notice.take() {
             app.notify(text);
+        }
+        if self.previews.sync(&self.ui.reels, hidden, now) {
+            app.dirty = true;
+        }
+        if let Some((key, choice)) = self.animated.revised.take() {
+            app.set_cover_choice(&key, Some(choice));
         }
         if self.animated.holding(now) {
             app.dirty = true;

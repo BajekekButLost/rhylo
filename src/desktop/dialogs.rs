@@ -50,6 +50,7 @@ pub fn overlay(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink,
         Overlay::Players { .. } => super::players_view::draw(ui, pen, app, full, ink, open),
         Overlay::Syncs(_) => super::syncs_view::draw(ui, pen, app, full, ink, open),
         Overlay::Library(_) => super::library_view::draw(ui, pen, app, full, ink, open),
+        Overlay::Covers(_) => super::covers_view::draw(ui, pen, app, full, ink, open),
         Overlay::Update(_) => super::update_view::draw(ui, pen, app, full, ink, open),
     }
 }

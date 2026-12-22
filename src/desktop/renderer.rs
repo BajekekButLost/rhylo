@@ -228,6 +228,7 @@ pub struct Frame {
     pub scenery_every: Duration,
     pub mask: Option<PostMask>,
     pub intro: Option<IntroDraw>,
+    pub posters: super::posters::Uploads,
 }
 
 #[derive(Default)]
@@ -493,8 +494,9 @@ pub struct Renderer {
     glyph_buf: (wgpu::Buffer, usize),
     atlas_generation: u64,
     lyrics_stale: bool,
-    video: [Video; 4],
+    video: [Video; 6],
     video_changed: bool,
+    posters: Option<(wgpu::Texture, wgpu::TextureView)>,
     intro: Option<IntroGpu>,
     ink: InkPass,
     kept: [Kept; 2],
@@ -643,6 +645,9 @@ impl Renderer {
                 gpu::texture_entry(8),
                 gpu::texture_entry(9),
                 gpu::texture_entry(10),
+                gpu::texture_entry(11),
+                gpu::texture_entry(12),
+                gpu::texture_entry(13),
             ],
         });
         let glyph_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -762,7 +767,30 @@ impl Renderer {
             lyrics_stale: true,
             video: std::array::from_fn(|_| Video::new(device, 2, 2)),
             video_changed: false,
+            posters: None,
             intro: None,
+        }
+    }
+
+    fn load_posters(&mut self, gpu: &Gpu, uploads: &mut super::posters::Uploads) {
+        if std::mem::take(&mut uploads.release) && self.posters.take().is_some() {
+            for slot in 4..6 {
+                self.video[slot] = Video::new(&gpu.device, 2, 2);
+            }
+            self.video_changed = true;
+        }
+        for (tile, img) in uploads.fresh.drain(..) {
+            if self.posters.is_none() {
+                let (w, h) = super::posters::SIZE;
+                let tex = texture(&gpu.device, "posters", w, h, wgpu::TextureFormat::Rgba8Unorm);
+                let view = tex.create_view(&Default::default());
+                self.posters = Some((tex, view));
+                self.video_changed = true;
+            }
+            if let Some((tex, _)) = self.posters.as_ref() {
+                let (x, y) = super::posters::origin(tile);
+                upload(&gpu.queue, tex, x, y, img.width(), img.height(), img.as_raw());
+            }
         }
     }
 
@@ -848,6 +876,18 @@ impl Renderer {
                     binding: 10,
                     resource: wgpu::BindingResource::TextureView(covers[1]),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&self.video[4].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(&self.video[5].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(self.posters.as_ref().map_or(&self.blank, |p| &p.1)),
+                },
             ],
         })
     }
@@ -870,13 +910,15 @@ impl Renderer {
 
     pub fn set_video(&mut self, gpu: &Gpu, slot: u32, frame: &crate::covers::player::Frame) {
         let (w, h) = (frame.width, frame.height);
-        let slot = slot.min(3) as usize;
+        let slot = slot.min(5) as usize;
         if (self.video[slot].width, self.video[slot].height) != (w, h) {
             self.video[slot] = Video::new(&gpu.device, w, h);
             self.video_changed = true;
         }
         self.video[slot].write(&gpu.queue, frame);
-        self.covers += 1;
+        if slot < 4 {
+            self.covers += 1;
+        }
     }
 
     pub fn set_intro_frame(&mut self, gpu: &Gpu, frame: &crate::covers::player::Frame) {
@@ -971,6 +1013,7 @@ impl Renderer {
         let device = &gpu.device;
         let queue = &gpu.queue;
         let size = gpu.size();
+        self.load_posters(gpu, &mut frame.posters);
         self.ensure_targets(device, size, if frame.scenery_step == 0 { SCENERY_STEP } else { frame.scenery_step });
         let mut quads = std::mem::take(&mut self.quads);
         quads.clear();

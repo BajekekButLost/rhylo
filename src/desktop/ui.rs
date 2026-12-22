@@ -7,6 +7,7 @@ use super::logo::{self, Tint, Variant};
 use super::lyrics::{self, LyricsView};
 use super::motion::{self, Motion};
 use super::paint::{Color, Cover, NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color, rgba, with_alpha};
+use super::previews::Reel;
 use super::renderer::Frame;
 use super::scroll::Scrolls;
 use super::text::Text;
@@ -445,6 +446,10 @@ pub struct Ui {
     pub intro_hiding: bool,
     pub intro_on: bool,
     pub covers: super::animated::Availability,
+    pub posters: super::posters::Posters,
+    pub reels: [Option<Reel>; 2],
+    pub live_reels: [Option<(Reel, f32)>; 2],
+    pub last_reel: Option<(Reel, f32)>,
 }
 
 impl Default for Ui {
@@ -513,6 +518,10 @@ impl Default for Ui {
             intro_hiding: false,
             intro_on: false,
             covers: Default::default(),
+            posters: Default::default(),
+            reels: [None, None],
+            live_reels: [None, None],
+            last_reel: None,
         }
     }
 }
@@ -673,6 +682,8 @@ impl Ui {
 
         self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
         self.scroll.begin(ctx.dt);
+        self.posters.begin();
+        self.reels = [None, None];
         self.focus = self.motion.toward(motion::key("focus-visible", 0), self.keyboard, motion::HOVER_IN, motion::HOVER_OUT, motion::EASE);
         self.logo_dark = self.motion.latch(motion::key("logo-dark", 0), self.logo == Variant::Dark, motion::OPEN * 2.5, motion::OPEN * 2.5, motion::EASE);
         let overlay_open = !matches!(app.overlay, Overlay::None);
@@ -1039,6 +1050,7 @@ impl Ui {
             frame.blur = frame.blur.max(app.cfg.desktop.glass_blur.clamp(0.05, 1.0));
         }
         self.draw_lyric_hover(frame, app, &ink, ctx);
+        self.posters.hand_over(&mut frame.posters);
         animating |= self.motion.busy || self.scroll.busy;
         Built { animating }
     }
