@@ -47,6 +47,7 @@ pub const NAMES: &[&str] = &[
     "modes",
     "volume",
     "lyrics",
+    "messages",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +68,7 @@ pub enum Part {
     Modes,
     Volume,
     Lyrics,
+    Messages,
 }
 
 impl Part {
@@ -80,6 +82,7 @@ impl Part {
         Part::Modes,
         Part::Volume,
         Part::Lyrics,
+        Part::Messages,
     ];
 
     pub fn name(self) -> &'static str {
@@ -93,6 +96,7 @@ impl Part {
             Part::Modes => "modes",
             Part::Volume => "volume",
             Part::Lyrics => "lyrics",
+            Part::Messages => "messages",
         }
     }
 
@@ -649,5 +653,14 @@ mod tests {
             again.set(n, &o.show(n)).unwrap();
         }
         assert_eq!(again.describe(), o.describe());
+    }
+
+    #[test]
+    fn a_plain_widget_shows_only_lyrics() {
+        let o = Options::default();
+        for part in [Part::Cover, Part::Title, Part::Progress, Part::Buttons, Part::Volume, Part::Messages] {
+            assert_eq!(o.part(part), Show::Off, "{}", part.name());
+        }
+        assert_eq!(o.part(Part::Lyrics), Show::On);
     }
 }

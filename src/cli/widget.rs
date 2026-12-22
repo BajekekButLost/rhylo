@@ -80,6 +80,8 @@ pub struct Parts {
     pub volume: Option<String>,
     #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The lyrics; off leaves a now playing card [default: on]")]
     pub lyrics: Option<String>,
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "Messages such as “Looking for lyrics” or “Nothing is playing” [default: off]")]
+    pub messages: Option<String>,
 }
 
 #[derive(Args, Debug, Default)]
@@ -224,6 +226,7 @@ impl WidgetArgs {
             ("modes", s.modes.clone()),
             ("volume", s.volume.clone()),
             ("lyrics", s.lyrics.clone()),
+            ("messages", s.messages.clone()),
             ("name", p.name.clone()),
             ("output", p.output.clone()),
             ("layer", p.layer.clone()),
