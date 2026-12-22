@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod bench;
 pub mod raster;
 
 use std::collections::HashMap;
@@ -21,7 +23,8 @@ use crate::lyrics::{LyricLine, SyncKind, VocalGroup};
 const RASTER_STEP: f32 = 0.05;
 const BLUR_KEY_SCALE: f32 = 100.0;
 const SUBPIXEL_STEPS: f32 = 4.0;
-const MASK_TTL_FRAMES: u64 = 120;
+const MASK_TTL_SECS: f64 = 2.0;
+const BLUR_STEPS: f32 = 4.0;
 pub const BLEED_CELLS: u16 = 1;
 const MARK_ASCENT: f32 = 0.86;
 const MARK_DESCENT: f32 = 0.14;
@@ -233,12 +236,13 @@ pub struct PixelRenderer {
     layout: Option<PLayout>,
     scroller: Scroller,
     space: InterludeSpace,
-    masks: HashMap<MaskKey, (Mask, u64)>,
+    masks: HashMap<MaskKey, (Mask, f64)>,
     glows: HashMap<CacheKey, Mask>,
     anims: HashMap<AnimKey, SylAnim>,
     letters: HashMap<LetterKey, SylAnim>,
     lines: LineAnims,
     springs_settled: HashMap<usize, bool>,
+    unsung: HashMap<usize, u64>,
     prepared_id: usize,
     frame: u64,
     face: (f32, bool),
@@ -475,6 +479,7 @@ impl PixelRenderer {
             letters: HashMap::new(),
             lines: LineAnims::default(),
             springs_settled: HashMap::new(),
+            unsung: HashMap::new(),
             prepared_id: 0,
             frame: 0,
             face: (0.0, false),
@@ -494,6 +499,7 @@ impl PixelRenderer {
         self.anims.clear();
         self.letters.clear();
         self.springs_settled.clear();
+        self.unsung.clear();
     }
 
     fn forget_block(&mut self, bi: usize) {
@@ -710,6 +716,10 @@ impl PixelRenderer {
     fn part_mask(&mut self, key: MaskKey, input: &FrameInput) -> Option<&mut Mask> {
         let MaskKey { block: bi, part: pi, blur, idle, sub_x, sub_y } = key;
         let (fx, fy) = (sub_x as f32 / SUBPIXEL_STEPS, sub_y as f32 / SUBPIXEL_STEPS);
+        if !self.masks.contains_key(&key) && blur > 0 {
+            let blurred = self.part_mask(MaskKey { blur: 0, ..key }, input)?.blurred(blur as f32 / BLUR_KEY_SCALE);
+            self.masks.insert(key, (blurred, input.wall));
+        }
         if !self.masks.contains_key(&key) {
             let part = self.layout.as_ref()?.blocks.get(bi)?.parts.get(pi)?.clone();
             let mut mask = self.layer_for(bi)?;
@@ -759,12 +769,10 @@ impl PixelRenderer {
                 let origin = zoom.apply((origin.0 + fx, origin.1 + fy));
                 self.stamp_glyph(&mut mask, &g.glyph, origin, scale * zoom.k, |_| 1.0);
             }
-            let blurred = if blur > 0 { mask.blurred(blur as f32 / BLUR_KEY_SCALE) } else { mask };
-            self.masks.insert(key, (blurred, self.frame));
+            self.masks.insert(key, (mask, input.wall));
         }
-        let frame = self.frame;
         self.masks.get_mut(&key).map(|(m, used)| {
-            *used = frame;
+            *used = input.wall;
             m
         })
     }
@@ -1061,7 +1069,8 @@ impl PixelRenderer {
             let line = &prepared.lyrics.lines[li];
             let bloom_settling = style == VisualStyle::Flow && state == State::Sung && t - line.full_end() < 1.5;
             let springs_busy = !self.springs_settled.get(&bi).copied().unwrap_or(true);
-            let live = !static_kind && (state == State::Active || !look.settled || springs_busy || bloom_settling);
+            let refocusing = !look.settled && state != State::Active && look.active < 0.001;
+            let live = !static_kind && (state == State::Active || (!look.settled && !refocusing) || springs_busy || bloom_settling);
             let fade = if input.appearance.fade_previous && !manual && state == State::Sung && item_idx < target {
                 1.0 - ((t - it.end) / 0.4).clamp(0.0, 1.0) as f32
             } else {
@@ -1093,8 +1102,14 @@ impl PixelRenderer {
                 continue;
             }
             self.forget_block(bi);
+            animating |= refocusing;
+            if state == State::NotSung {
+                self.unsung.insert(bi, self.frame);
+            }
             let rest = if state == State::Active { State::NotSung } else { state };
-            let blur = (look.depth.max(0.0) as f32 * BLUR_KEY_SCALE).round() as u16;
+            let depth = look.depth.max(0.0) as f32;
+            let depth = if look.settled { depth } else { (depth * BLUR_STEPS).round() / BLUR_STEPS };
+            let blur = (depth * BLUR_KEY_SCALE).round() as u16;
             let idle = state == State::NotSung;
             for pi in 0..part_count {
                 let alpha = {
@@ -1108,7 +1123,7 @@ impl PixelRenderer {
                 if let Some(mask) = self.part_mask(key, input) {
                     let (mw, mh, mx, my) = (mask.w, mask.h, mask.x, mask.y);
                     let data = std::mem::take(&mut mask.data);
-                    self.canvas.draw_alpha(&data, mw, mh, ix + mx, iy + my, clip, |_| (text, alpha));
+                    self.canvas.draw_alpha(&data, mw, mh, ix + mx, iy + my, clip, (text, alpha));
                     if let Some((mask, _)) = self.masks.get_mut(&key) {
                         mask.data = data;
                     }
@@ -1118,8 +1133,7 @@ impl PixelRenderer {
         if input.theme.paint == Background::None {
             self.canvas.underlay(look.shadow, size, look.outline);
         }
-        let frame = self.frame;
-        self.masks.retain(|_, (_, used)| frame - *used <= MASK_TTL_FRAMES);
+        self.masks.retain(|_, (_, used)| input.wall - *used <= MASK_TTL_SECS);
         info.animating = animating;
         let last = item_tops.len().checked_sub(1);
         let credits_offset = last.map(|last| self.scroller.item_offset(last, input.wall)).unwrap_or(0.0);
@@ -1162,7 +1176,7 @@ impl PixelRenderer {
                         block.ix + gx + m.x,
                         block.iy + gy + m.y,
                         block.clip,
-                        |_| (block.glow_color, a),
+                        (block.glow_color, a),
                     );
                 }
             }
@@ -1180,7 +1194,7 @@ impl PixelRenderer {
             block.ix + layer.x,
             block.iy + layer.y,
             block.clip,
-            |_| (text, 1.0),
+            (text, 1.0),
         );
         settled
     }
@@ -1301,13 +1315,14 @@ impl PixelRenderer {
 
         if style == VisualStyle::Rise {
             let dt = input.dt;
+            let from_rest = self.unsung.get(&bi).is_some_and(|f| f + 1 == self.frame);
             let rest_scale = effects::SPLINES.letter_scale.at(0.0);
             let rest_lift = effects::SPLINES.letter_lift.at(0.0);
             for si in 0..group.syllables.len() {
                 let s = &group.syllables[si];
                 let p = process::progress(t, s.start, s.end);
                 let goal = (effects::SPLINES.word_scale.at(p), effects::SPLINES.word_lift.at(p), effects::glow(p));
-                let anim = self.anims.entry((bi, part.kind, si)).or_insert_with(|| SylAnim::at(goal.0, goal.1, goal.2));
+                let anim = self.anims.entry((bi, part.kind, si)).or_insert_with(|| if from_rest { SylAnim::new() } else { SylAnim::at(goal.0, goal.1, goal.2) });
                 settled &= anim.drive(goal.0, goal.1, goal.2, dt);
                 if !(emphasis_on && process::spring_emphasis(s)) {
                     continue;
@@ -1349,7 +1364,7 @@ impl PixelRenderer {
                             v
                         }
                     };
-                    let letter = self.letters.entry((bi, part.kind, si, k)).or_insert_with(|| SylAnim::at(ts, tl, tg));
+                    let letter = self.letters.entry((bi, part.kind, si, k)).or_insert_with(|| if from_rest { SylAnim::letter() } else { SylAnim::at(ts, tl, tg) });
                     settled &= letter.drive(ts, tl, tg, dt);
                 }
             }
