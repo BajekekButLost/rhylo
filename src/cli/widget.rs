@@ -66,6 +66,14 @@ pub struct WidgetArgs {
 pub struct Whole {
     #[arg(long, help = "Show Rhylo's whole fullscreen view: covers the monitor on the overlay layer, with the scenery behind and every part following the app's settings. Any other flag still wins, e.g. --layer background or --volume off")]
     pub full: bool,
+    #[arg(
+        long,
+        value_name = "all|parts|off",
+        num_args = 0..=1,
+        default_missing_value = "all",
+        help = "Let the mouse control playback: all takes every click on the widget, parts only takes clicks on the buttons, bars and lyrics and lets the rest through [default: off]"
+    )]
+    pub interactive: Option<String>,
 }
 
 #[derive(Args, Debug, Default)]
@@ -227,6 +235,7 @@ impl WidgetArgs {
         let s = &self.parts;
         [
             ("full", on(self.whole.full)),
+            ("interactive", self.whole.interactive.clone()),
             ("cover", s.cover.clone()),
             ("animated-cover", s.animated_cover.clone()),
             ("title", s.title.clone()),

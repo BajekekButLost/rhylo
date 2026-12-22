@@ -3,10 +3,12 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::options::{Options, Part, Show};
+use super::options::{Input, Options, Part, Show};
 use super::view::Geometry;
 use crate::overrides::{self, Override};
 use crate::setting_keys::normalize;
+
+const CONTROLS_HINT: &str = "playback control has its own option, set interactive to all, parts or off";
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "kebab-case")]
@@ -124,7 +126,7 @@ pub fn settings(key: &str, value: &str) -> Result<Vec<Override>, String> {
         "renderer" => Some("appearance.renderer"),
         "offset" => Some("sync.offsetMs"),
         "player" => return Ok(vec![make("player.mode", "fixed")?, make("player.target", value)?]),
-        "nocontrols" | "controls" => return Err("the widget never controls playback".into()),
+        "nocontrols" | "controls" => return Err(CONTROLS_HINT.into()),
         _ => None,
     };
     if let Some(k) = short {
@@ -135,7 +137,7 @@ pub fn settings(key: &str, value: &str) -> Result<Vec<Override>, String> {
     }
     let o = make(key, value)?;
     if o.key.starts_with("controls.") {
-        return Err("the widget never controls playback".into());
+        return Err(CONTROLS_HINT.into());
     }
     Ok(vec![o])
 }
@@ -158,7 +160,7 @@ pub fn defaults(opts: &Options) -> Vec<Override> {
 pub fn forced(opts: &Options) -> Vec<Override> {
     let is = |part: Part, show: Show| opts.part(part) == show;
     layer(&[
-        ("controls.enabled", "off", true),
+        ("controls.enabled", "off", opts.interactive == Input::Off),
         ("appearance.albumArt", "on", is(Part::Cover, Show::On)),
         ("desktop.animatedCovers.enabled", "on", is(Part::AnimatedCover, Show::On)),
         ("desktop.animatedCovers.enabled", "off", is(Part::AnimatedCover, Show::Off)),
@@ -201,5 +203,23 @@ mod tests {
         assert!(settings("bogus", "1").is_err());
         assert_eq!(defaults(&Options::default()).len(), 5);
         assert_eq!(forced(&Options::default()).len(), 1);
+    }
+
+    #[test]
+    fn parts_reach_the_settings_they_need() {
+        let mut o = Options::default();
+        o.set("full", "on").unwrap();
+        o.set("interactive", "on").unwrap();
+        assert_eq!(defaults(&o).len(), 2);
+        assert!(forced(&o).is_empty());
+        o.set("cover", "on").unwrap();
+        o.set("animated-cover", "off").unwrap();
+        o.set("source", "off").unwrap();
+        let list = forced(&o);
+        let found = |key: &str| list.iter().find(|f| f.key == key).map(|f| f.value.as_str());
+        assert_eq!(found("appearance.albumArt"), Some("on"));
+        assert_eq!(found("desktop.animatedCovers.enabled"), Some("off"));
+        assert_eq!(found("appearance.sourceInHeader"), Some("off"));
+        assert_eq!(found("controls.enabled"), None);
     }
 }

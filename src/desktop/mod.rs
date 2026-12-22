@@ -9,7 +9,7 @@ mod field;
 pub(crate) mod gpu;
 mod icons;
 mod ink;
-mod input;
+pub(crate) mod input;
 mod intro;
 mod library_view;
 pub(crate) mod logo;

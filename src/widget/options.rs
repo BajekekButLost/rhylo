@@ -41,6 +41,7 @@ pub const NAMES: &[&str] = &[
     "ndi-fps",
     "ndi-scale",
     "full",
+    "interactive",
     "cover",
     "animated-cover",
     "title",
@@ -122,6 +123,13 @@ impl Part {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Off,
+    Parts,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
     Background,
     Bottom,
@@ -189,6 +197,7 @@ pub struct Options {
     pub ndi_fps: f32,
     pub ndi_scale: f32,
     pub full: bool,
+    pub interactive: Input,
     parts: Vec<Show>,
     given: BTreeSet<&'static str>,
 }
@@ -232,6 +241,7 @@ impl Default for Options {
             ndi_fps: 60.0,
             ndi_scale: 1.0,
             full: false,
+            interactive: Input::Off,
             parts: Part::ALL.iter().map(|p| p.preset(false)).collect(),
             given: BTreeSet::new(),
         }
@@ -487,6 +497,12 @@ impl Options {
             "ndi-fps" => trim(self.ndi_fps),
             "ndi-scale" => trim(self.ndi_scale),
             "full" => if self.full { "on" } else { "off" }.into(),
+            "interactive" => match self.interactive {
+                Input::Off => "off",
+                Input::Parts => "parts",
+                Input::All => "all",
+            }
+            .into(),
             other => match Part::named(other).map(|p| self.part(p)) {
                 Some(Show::Off) => "off",
                 Some(Show::On) => "on",
@@ -625,6 +641,17 @@ impl Options {
             "ndi-fps" => self.ndi_fps = number(flag, v, 1.0, 240.0, "frames per second")?,
             "ndi-scale" => self.ndi_scale = number(flag, v, 0.25, 4.0, "a multiple of the size")?,
             "full" => self.full = switch(flag, v)?,
+            "interactive" => {
+                self.interactive = match parse_bool(v) {
+                    Some(true) => Input::All,
+                    Some(false) => Input::Off,
+                    None => match one_of(flag, v, &["all", "parts", "off"])? {
+                        "all" => Input::All,
+                        "parts" => Input::Parts,
+                        _ => Input::Off,
+                    },
+                }
+            }
             other => {
                 let Some(part) = Part::named(other) else {
                     return Err(format!("unknown widget option “{name}”"));
@@ -705,7 +732,7 @@ mod tests {
     #[test]
     fn shown_values_read_back_the_same() {
         let mut o = Options::default();
-        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("inner-fade", "top"), ("inner-fade-size", "42.5"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on"), ("ndi", "Stage"), ("ndi-fps", "30"), ("ndi-scale", "1.5"), ("focus", "auto"), ("cover", "on"), ("lyrics", "off")] {
+        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("inner-fade", "top"), ("inner-fade-size", "42.5"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on"), ("ndi", "Stage"), ("ndi-fps", "30"), ("ndi-scale", "1.5"), ("focus", "auto"), ("cover", "on"), ("lyrics", "off"), ("interactive", "parts")] {
             o.set(k, v).unwrap();
         }
         let mut again = Options::default();
@@ -722,6 +749,7 @@ mod tests {
             assert_eq!(o.part(part), Show::Off, "{}", part.name());
         }
         assert_eq!(o.part(Part::Lyrics), Show::On);
+        assert_eq!(o.interactive, Input::Off);
         assert!(!o.full);
     }
 
@@ -745,5 +773,7 @@ mod tests {
         assert_eq!((o.part(Part::Cover), o.part(Part::Title)), (Show::On, Show::Off));
         assert_eq!(o.layer, Layer::Background);
         assert!(o.set("cover", "maybe").unwrap_err().contains("on, off or auto"));
+        o.set("interactive", "on").unwrap();
+        assert_eq!(o.interactive, Input::All);
     }
 }

@@ -166,7 +166,7 @@ pub enum Command {
     Tui(TuiArgs),
     #[command(
         about = "Show the lyrics, or the whole player, on a layer-shell surface for Wayland bars and shells such as Quickshell",
-        after_help = "The widget follows the player and fetches lyrics on its own, with your config, cache, library, chosen syncs and offsets. Without flags it shows only the lyrics; --full shows everything Rhylo's fullscreen window does, and each part can be turned on or off by itself. It is display only: clicks go through it and it never controls playback.\nSettings stack up: config.json (live reloaded), then the widget's defaults (lyrics only, no background, or the --full view), then these flags and --set, then changes sent over its socket. Nothing is saved.\nSee CLI.md for the socket commands and QML.md for using it from Quickshell."
+        after_help = "The widget follows the player and fetches lyrics on its own, with your config, cache, library, chosen syncs and offsets. Without flags it shows only the lyrics; --full shows everything Rhylo's fullscreen window does, and each part can be turned on or off by itself. It is display only unless you add --interactive: clicks go through it and it never controls playback.\nSettings stack up: config.json (live reloaded), then the widget's defaults (lyrics only, no background, or the --full view), then these flags and --set, then changes sent over its socket. Nothing is saved.\nSee CLI.md for the socket commands and QML.md for using it from Quickshell."
     )]
     Widget(Box<widget::WidgetArgs>),
     #[command(about = "Show where Rhylo keeps its files")]

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::options::{Fill, Ink, Options, Part, Show};
+use super::options::{Fill, Ink, Input, Options, Part, Show};
 use crate::anim::{Rgb, Spring};
 use crate::app::{App, LyricsState};
 use crate::config::Config;
@@ -65,6 +65,7 @@ pub struct View {
     last_lyrics: usize,
     shown: f64,
     next_tick: Option<Instant>,
+    pub cursor: Option<(f32, f32)>,
 }
 
 fn scaled(r: [f32; 4], s: f32) -> Rect {
@@ -140,7 +141,7 @@ pub fn parts(cfg: &Config, opts: &Options) -> Parts {
 }
 
 fn plain(parts: &Parts, opts: &Options) -> bool {
-    parts.only_lyrics() && !opts.full
+    parts.only_lyrics() && opts.interactive == Input::Off && !opts.full
 }
 
 impl View {
@@ -156,6 +157,7 @@ impl View {
             last_lyrics: 0,
             shown: 0.0,
             next_tick: None,
+            cursor: None,
         }
     }
 
@@ -238,8 +240,8 @@ impl View {
             dt: ctx.dt,
             wall: ctx.wall,
             fullscreen: opts.full,
-            cursor: None,
-            cursor_hidden: true,
+            cursor: self.cursor,
+            cursor_hidden: self.cursor.is_none(),
             family: text::ui_family(&cfg.desktop.ui_font_family),
         };
         let own = std::mem::replace(&mut app.cfg, cfg);
