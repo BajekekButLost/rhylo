@@ -160,6 +160,8 @@ pub fn forced(opts: &Options) -> Vec<Override> {
     layer(&[
         ("controls.enabled", "off", true),
         ("appearance.albumArt", "on", is(Part::Cover, Show::On)),
+        ("desktop.animatedCovers.enabled", "on", is(Part::AnimatedCover, Show::On)),
+        ("desktop.animatedCovers.enabled", "off", is(Part::AnimatedCover, Show::Off)),
     ])
 }
 

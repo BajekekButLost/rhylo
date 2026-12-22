@@ -39,6 +39,7 @@ pub const NAMES: &[&str] = &[
     "ndi-fps",
     "ndi-scale",
     "cover",
+    "animated-cover",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,16 +52,19 @@ pub enum Show {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Cover,
+    AnimatedCover,
 }
 
 impl Part {
     pub const ALL: &[Part] = &[
         Part::Cover,
+        Part::AnimatedCover,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Part::Cover => "cover",
+            Part::AnimatedCover => "animated-cover",
         }
     }
 
@@ -69,7 +73,10 @@ impl Part {
     }
 
     fn preset(self) -> Show {
-        Show::Off
+        match self {
+            Part::AnimatedCover => Show::Auto,
+            _ => Show::Off,
+        }
     }
 }
 

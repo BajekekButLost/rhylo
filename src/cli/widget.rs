@@ -64,6 +64,8 @@ pub struct WidgetArgs {
 pub struct Parts {
     #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The album cover [default: off]")]
     pub cover: Option<String>,
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "Play the cover's animated artwork when there is one; needs ffmpeg and the cover [default: auto]")]
+    pub animated_cover: Option<String>,
 }
 
 #[derive(Args, Debug, Default)]
@@ -200,6 +202,7 @@ impl WidgetArgs {
         let s = &self.parts;
         [
             ("cover", s.cover.clone()),
+            ("animated-cover", s.animated_cover.clone()),
             ("name", p.name.clone()),
             ("output", p.output.clone()),
             ("layer", p.layer.clone()),
