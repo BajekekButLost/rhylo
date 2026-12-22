@@ -90,7 +90,7 @@ fn lyric_frame_times() {
                 appearance: &appearance,
                 lyrics: &LyricsConfig::default(),
                 scroll: &ScrollConfig::default(),
-                follow: &Follow { manual, offset: (t - 3.0) * 20.0 },
+                follow: &Follow { manual, direct: false, offset: (t - 3.0) * 20.0 },
                 screen_height: cells.height,
                 show_cursor: true,
                 hover: &[],

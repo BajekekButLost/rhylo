@@ -1077,6 +1077,7 @@ impl PixelRenderer {
             silence,
             viewport: lh as f64,
             manual,
+            direct: input.follow.direct,
             speed: input.scroll.speed,
             physics: (style == VisualStyle::Flow).then_some(ScrollPhysics {
                 spring: bloom::LINE_CHANGE_SPRING,

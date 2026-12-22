@@ -2146,7 +2146,13 @@ impl App {
         let max = (self.frame.total - self.frame.viewport * 0.4).max(0.0);
         let min = -(self.frame.viewport * 0.4).floor();
         self.follow.offset = (self.follow.offset + rows).clamp(min, max);
+        self.follow.direct = false;
         self.last_scroll = Instant::now();
+    }
+
+    pub fn drag_by(&mut self, rows: f64) {
+        self.scroll_by(rows);
+        self.follow.direct = true;
     }
 
     fn progress_position(&self, column: u16) -> Option<f64> {

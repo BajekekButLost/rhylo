@@ -1077,11 +1077,13 @@ impl Shell {
             self.app().nudge_volume(steps, false);
             return;
         }
-        let rows = match delta {
-            MouseScrollDelta::LineDelta(_, l) => -l as f64 * 3.0,
-            MouseScrollDelta::PixelDelta(p) => -p.y / lyrics::row_height(&self.app().cfg, scale) as f64,
-        };
-        self.app().scroll_by(rows);
+        match delta {
+            MouseScrollDelta::LineDelta(_, l) => self.app().scroll_by(-l as f64 * 3.0),
+            MouseScrollDelta::PixelDelta(p) => {
+                let row = lyrics::row_height(&self.app().cfg, scale) as f64;
+                self.app().drag_by(-p.y / row);
+            }
+        }
     }
 }
 

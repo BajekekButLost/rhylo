@@ -13,6 +13,7 @@ use crate::theme::Theme;
 #[derive(Debug, Clone, Default)]
 pub struct Follow {
     pub manual: bool,
+    pub direct: bool,
     pub offset: f64,
 }
 
