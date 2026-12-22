@@ -125,7 +125,7 @@ pub fn parts(cfg: &Config, opts: &Options) -> Parts {
         Show::Auto => auto,
     };
     let cover = on(Part::Cover, app.cover);
-    let buttons = false;
+    let buttons = on(Part::Buttons, app.buttons);
     Parts {
         cover,
         art: cover && on(Part::Cover, app.art),

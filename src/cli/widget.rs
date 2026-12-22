@@ -72,6 +72,8 @@ pub struct Parts {
     pub source: Option<String>,
     #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The progress bar and times [default: off]")]
     pub progress: Option<String>,
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The previous, play and next buttons [default: off]")]
+    pub buttons: Option<String>,
 }
 
 #[derive(Args, Debug, Default)]
@@ -212,6 +214,7 @@ impl WidgetArgs {
             ("title", s.title.clone()),
             ("source", s.source.clone()),
             ("progress", s.progress.clone()),
+            ("buttons", s.buttons.clone()),
             ("name", p.name.clone()),
             ("output", p.output.clone()),
             ("layer", p.layer.clone()),
