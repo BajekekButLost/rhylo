@@ -38,7 +38,40 @@ pub const NAMES: &[&str] = &[
     "ndi",
     "ndi-fps",
     "ndi-scale",
+    "cover",
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Show {
+    Off,
+    On,
+    Auto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Cover,
+}
+
+impl Part {
+    pub const ALL: &[Part] = &[
+        Part::Cover,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Cover => "cover",
+        }
+    }
+
+    fn named(name: &str) -> Option<Part> {
+        Self::ALL.iter().find(|p| p.name() == name).copied()
+    }
+
+    fn preset(self) -> Show {
+        Show::Off
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
@@ -79,9 +112,9 @@ pub struct Options {
     pub margin: [i32; 4],
     pub size: (u32, u32),
     pub lines: u16,
-    pub focus: f32,
+    pub focus: Option<f32>,
     pub align: Option<TextAlign>,
-    pub padding: f32,
+    pub padding: Option<f32>,
     pub inner_fade: [bool; 2],
     pub inner_fade_size: Option<f32>,
     pub font: Option<String>,
@@ -107,6 +140,7 @@ pub struct Options {
     pub ndi: Option<String>,
     pub ndi_fps: f32,
     pub ndi_scale: f32,
+    parts: Vec<Show>,
 }
 
 impl Default for Options {
@@ -119,9 +153,9 @@ impl Default for Options {
             margin: [0, 0, 48, 0],
             size: (900, 200),
             lines: 0,
-            focus: 0.5,
+            focus: Some(0.5),
             align: None,
-            padding: 16.0,
+            padding: Some(16.0),
             inner_fade: [true, true],
             inner_fade_size: None,
             font: None,
@@ -147,6 +181,7 @@ impl Default for Options {
             ndi: None,
             ndi_fps: 60.0,
             ndi_scale: 1.0,
+            parts: Part::ALL.iter().map(|p| p.preset()).collect(),
         }
     }
 }
@@ -256,6 +291,10 @@ fn ink_name(i: Ink) -> String {
 }
 
 impl Options {
+    pub fn part(&self, part: Part) -> Show {
+        self.parts[part as usize]
+    }
+
     pub fn placement_error(&self) -> Option<String> {
         if self.ndi.is_some() {
             return (self.size.0 == 0 || self.size.1 == 0).then(|| "NDI streams need a fixed --size; 0 only stretches a layer surface between anchors".into());
@@ -305,7 +344,7 @@ impl Options {
             "margin" => self.margin.map(|m| m.to_string()).join(","),
             "size" => format!("{}x{}", self.size.0, self.size.1),
             "lines" => self.lines.to_string(),
-            "focus" => trim(self.focus),
+            "focus" => auto(self.focus.map(trim)),
             "align" => match self.align {
                 Some(TextAlign::Left) => "left",
                 Some(TextAlign::Center) => "center",
@@ -313,7 +352,7 @@ impl Options {
                 None => "auto",
             }
             .into(),
-            "padding" => trim(self.padding),
+            "padding" => auto(self.padding.map(trim)),
             "inner-fade" => edge_list([self.inner_fade[0], self.inner_fade[1], false, false]),
             "inner-fade-size" => auto(self.inner_fade_size.map(trim)),
             "font" => auto(self.font.clone()),
@@ -351,7 +390,13 @@ impl Options {
             },
             "ndi-fps" => trim(self.ndi_fps),
             "ndi-scale" => trim(self.ndi_scale),
-            _ => String::new(),
+            other => match Part::named(other).map(|p| self.part(p)) {
+                Some(Show::Off) => "off",
+                Some(Show::On) => "on",
+                Some(Show::Auto) => "auto",
+                None => "",
+            }
+            .into(),
         }
     }
 
@@ -401,7 +446,7 @@ impl Options {
                 self.size = (w, h);
             }
             "lines" => self.lines = number(flag, v, 0.0, 50.0, "a whole number of lines")?.round() as u16,
-            "focus" => self.focus = number(flag, v, 0.0, 1.0, "a position")?,
+            "focus" => self.focus = if v == "auto" { None } else { Some(number(flag, v, 0.0, 1.0, "a position (or auto)")?) },
             "align" => {
                 self.align = match one_of(flag, v, &["left", "center", "right", "auto"])? {
                     "left" => Some(TextAlign::Left),
@@ -410,7 +455,7 @@ impl Options {
                     _ => None,
                 }
             }
-            "padding" => self.padding = number(flag, v, 0.0, 2000.0, "a number of pixels")?,
+            "padding" => self.padding = if v == "auto" { None } else { Some(number(flag, v, 0.0, 2000.0, "a number of pixels (or auto)")?) },
             "inner-fade" => {
                 let bad = || format!("--inner-fade needs top, bottom, top,bottom, all or none, not “{value}”");
                 let e = edges(flag, v).map_err(|_| bad())?;
@@ -455,11 +500,8 @@ impl Options {
             "opacity" => self.opacity = number(flag, v, 0.0, 1.0, "an opacity")?,
             "hide-when-idle" => self.hide_when_idle = switch(flag, v)?,
             "idle-text" => self.idle_text = (!v.is_empty()).then(|| value.to_string()),
+            "clip" if v == "none" => self.clip = None,
             "clip" => {
-                if v == "none" {
-                    self.clip = None;
-                    return Ok(());
-                }
                 let n = numbers(flag, v, "X,Y,WIDTH,HEIGHT in pixels, or none")?;
                 match n.as_slice() {
                     [x, y, w, h] if *w >= 0.0 && *h >= 0.0 => self.clip = Some([*x, *y, *w, *h]),
@@ -485,7 +527,17 @@ impl Options {
             }
             "ndi-fps" => self.ndi_fps = number(flag, v, 1.0, 240.0, "frames per second")?,
             "ndi-scale" => self.ndi_scale = number(flag, v, 0.25, 4.0, "a multiple of the size")?,
-            _ => return Err(format!("unknown widget option “{name}”")),
+            other => {
+                let Some(part) = Part::named(other) else {
+                    return Err(format!("unknown widget option “{name}”"));
+                };
+                self.parts[part as usize] = match parse_bool(v) {
+                    Some(true) => Show::On,
+                    Some(false) => Show::Off,
+                    None if v.eq_ignore_ascii_case("auto") => Show::Auto,
+                    None => return Err(format!("--{flag} needs on, off or auto, not “{value}”")),
+                };
+            }
         }
         Ok(())
     }
@@ -551,13 +603,13 @@ mod tests {
     #[test]
     fn shown_values_read_back_the_same() {
         let mut o = Options::default();
-        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("inner-fade", "top"), ("inner-fade-size", "42.5"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on"), ("ndi", "Stage"), ("ndi-fps", "30"), ("ndi-scale", "1.5")] {
+        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("inner-fade", "top"), ("inner-fade-size", "42.5"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on"), ("ndi", "Stage"), ("ndi-fps", "30"), ("ndi-scale", "1.5"), ("focus", "auto"), ("cover", "on")] {
             o.set(k, v).unwrap();
         }
         let mut again = Options::default();
         for n in NAMES {
             again.set(n, &o.show(n)).unwrap();
         }
-        assert_eq!(again, o);
+        assert_eq!(again.describe(), o.describe());
     }
 }

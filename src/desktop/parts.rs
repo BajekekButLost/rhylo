@@ -100,7 +100,7 @@ impl Strip {
     }
 
     pub fn new(parts: &Parts, area: Rect, s: f32) -> Self {
-        let pad = (area.h * 0.1).clamp(8.0 * s, 24.0 * s);
+        let pad = (area.h * 0.08).clamp(8.0 * s, 24.0 * s);
         let r = area.inset(pad);
         let cover = parts.cover.then(|| {
             let side = r.h.min(r.w * STRIP_COVER);

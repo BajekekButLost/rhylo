@@ -43,7 +43,7 @@ struct InFlight {
 
 pub struct Capture {
     pub gpu: Gpu,
-    renderer: Renderer,
+    pub renderer: Renderer,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     slots: Vec<Slot>,

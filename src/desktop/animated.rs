@@ -138,6 +138,12 @@ impl Animated {
         self.ticket += 1;
     }
 
+    pub fn stop(&mut self) {
+        if self.key.is_some() {
+            self.reset();
+        }
+    }
+
     fn carry(&mut self) {
         let players = [self.running.take(), self.next.take(), self.standby.take()];
         self.reset();

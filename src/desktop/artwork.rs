@@ -46,6 +46,12 @@ impl Artwork {
         }
     }
 
+    pub fn forget(&mut self) {
+        self.animated.stop();
+        self.url = None;
+        self.shown_key = None;
+    }
+
     pub fn settled(&self, app: &App) -> bool {
         app.art_loading.is_none() && app.artwork.as_ref().map(|a| &a.url) == self.url.as_ref()
     }

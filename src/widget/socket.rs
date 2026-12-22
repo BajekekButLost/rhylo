@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use super::options::{Options, Part, Show};
 use super::view::Geometry;
 use crate::overrides::{self, Override};
 use crate::setting_keys::normalize;
@@ -139,21 +140,27 @@ pub fn settings(key: &str, value: &str) -> Result<Vec<Override>, String> {
     Ok(vec![o])
 }
 
-pub fn defaults() -> Vec<Override> {
-    [
-        ("appearance.showHeader", "off"),
-        ("appearance.albumArt", "off"),
-        ("appearance.showProgress", "off"),
-        ("appearance.showStatus", "off"),
-        ("appearance.background", "none"),
-    ]
-    .iter()
-    .filter_map(|(k, v)| overrides::make(k, v, "widget").ok())
-    .collect()
+fn layer(pairs: &[(&str, &str, bool)]) -> Vec<Override> {
+    pairs.iter().filter(|(_, _, wanted)| *wanted).filter_map(|(k, v, _)| overrides::make(k, v, "widget").ok()).collect()
 }
 
-pub fn forced() -> Vec<Override> {
-    overrides::make("controls.enabled", "off", "widget").into_iter().collect()
+pub fn defaults(opts: &Options) -> Vec<Override> {
+    let auto = |part: Part| opts.part(part) == Show::Auto;
+    layer(&[
+        ("appearance.showHeader", "off", !auto(Part::Cover)),
+        ("appearance.albumArt", "off", !auto(Part::Cover)),
+        ("appearance.showProgress", "off", true),
+        ("appearance.showStatus", "off", true),
+        ("appearance.background", "none", true),
+    ])
+}
+
+pub fn forced(opts: &Options) -> Vec<Override> {
+    let is = |part: Part, show: Show| opts.part(part) == show;
+    layer(&[
+        ("controls.enabled", "off", true),
+        ("appearance.albumArt", "on", is(Part::Cover, Show::On)),
+    ])
 }
 
 #[cfg(test)]
@@ -188,7 +195,7 @@ mod tests {
         assert!(settings("no-controls", "off").is_err());
         assert!(settings("appearance.fontScale", "99").is_err());
         assert!(settings("bogus", "1").is_err());
-        assert_eq!(defaults().len(), 5);
-        assert_eq!(forced().len(), 1);
+        assert_eq!(defaults(&Options::default()).len(), 5);
+        assert_eq!(forced(&Options::default()).len(), 1);
     }
 }

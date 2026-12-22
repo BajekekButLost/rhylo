@@ -99,8 +99,8 @@ impl Ndi {
     }
 
     fn draw(&mut self, now: Instant) {
-        self.core.build(self.capture.gpu.size(), self.core.opts.ndi_scale, now);
         let Self { core, capture, sender, .. } = self;
+        core.build(&capture.gpu, &mut capture.renderer, core.opts.ndi_scale, now);
         capture.render(&mut core.view.frame, &mut core.text, &mut |w, h, data: &[u8]| sender.send(w, h, |dst| pack(data, w, h, dst)));
         let step = Duration::from_secs_f64(self.core.interval);
         let next = self.next_frame + step;

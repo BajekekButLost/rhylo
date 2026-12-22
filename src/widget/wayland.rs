@@ -282,7 +282,8 @@ impl Widget {
         match Gpu::for_target(target, self.display, phys, &[wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate, wgpu::PresentMode::Fifo], card) {
             Ok(gpu) => {
                 surf.renderer = Some(Renderer::new(&gpu));
-                self.core.view.frame.lyrics = Default::default();
+                self.core.view.renewed();
+                self.core.text.atlas = Default::default();
                 surf.gpu = Some(gpu);
                 true
             }
@@ -302,7 +303,7 @@ impl Widget {
         let Some(surf) = self.surface.as_mut() else { return };
         let scale = surf.scale() as f32;
         let (Some(gpu), Some(renderer)) = (surf.gpu.as_mut(), surf.renderer.as_mut()) else { return };
-        self.core.build(gpu.size(), scale, now);
+        self.core.build(gpu, renderer, scale, now);
         let Some(texture) = gpu.acquire() else {
             self.core.animating = true;
             return;
