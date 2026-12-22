@@ -42,6 +42,7 @@ pub const NAMES: &[&str] = &[
     "animated-cover",
     "title",
     "source",
+    "progress",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,7 @@ pub enum Part {
     AnimatedCover,
     Title,
     Source,
+    Progress,
 }
 
 impl Part {
@@ -65,6 +67,7 @@ impl Part {
         Part::AnimatedCover,
         Part::Title,
         Part::Source,
+        Part::Progress,
     ];
 
     pub fn name(self) -> &'static str {
@@ -73,6 +76,7 @@ impl Part {
             Part::AnimatedCover => "animated-cover",
             Part::Title => "title",
             Part::Source => "source",
+            Part::Progress => "progress",
         }
     }
 

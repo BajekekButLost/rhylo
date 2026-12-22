@@ -70,6 +70,8 @@ pub struct Parts {
     pub title: Option<String>,
     #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "Where the lyrics come from, next to the title; off moves it under the lyrics [default: auto]")]
     pub source: Option<String>,
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The progress bar and times [default: off]")]
+    pub progress: Option<String>,
 }
 
 #[derive(Args, Debug, Default)]
@@ -209,6 +211,7 @@ impl WidgetArgs {
             ("animated-cover", s.animated_cover.clone()),
             ("title", s.title.clone()),
             ("source", s.source.clone()),
+            ("progress", s.progress.clone()),
             ("name", p.name.clone()),
             ("output", p.output.clone()),
             ("layer", p.layer.clone()),

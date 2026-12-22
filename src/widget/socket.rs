@@ -149,7 +149,7 @@ pub fn defaults(opts: &Options) -> Vec<Override> {
     layer(&[
         ("appearance.showHeader", "off", !auto(Part::Cover) && !auto(Part::Title)),
         ("appearance.albumArt", "off", !auto(Part::Cover)),
-        ("appearance.showProgress", "off", true),
+        ("appearance.showProgress", "off", !auto(Part::Progress)),
         ("appearance.showStatus", "off", true),
         ("appearance.background", "none", true),
     ])
