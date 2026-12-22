@@ -133,7 +133,7 @@ pub fn parts(cfg: &Config, opts: &Options) -> Parts {
         progress: on(Part::Progress, app.progress),
         buttons,
         modes: on(Part::Modes, buttons),
-        volume: false,
+        volume: on(Part::Volume, app.volume),
         lyrics: true,
         messages: false,
     }
