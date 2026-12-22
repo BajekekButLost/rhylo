@@ -17,6 +17,18 @@ Item {
     property real radius: 0
     property bool shown: true
 
+    property var full
+    property var interactive
+    property var cover
+    property var animatedCover
+    property var title
+    property var source
+    property var progress
+    property var buttons
+    property var modes
+    property var volume
+    property var lyrics
+    property var messages
     property var lines
     property var lineFocus
     property var align
@@ -56,8 +68,11 @@ Item {
 
     signal failed(string message)
 
+    readonly property var switches: ["full", "italic", "hide-when-idle"]
     readonly property var options: [
-        ["lines", "lines"], ["lineFocus", "focus"], ["align", "align"], ["padding", "padding"],
+        ["full", "full"], ["interactive", "interactive"], ["cover", "cover"], ["animatedCover", "animated-cover"],
+        ["title", "title"], ["source", "source"], ["progress", "progress"], ["buttons", "buttons"], ["modes", "modes"],
+        ["volume", "volume"], ["lyrics", "lyrics"], ["messages", "messages"], ["lines", "lines"], ["lineFocus", "focus"], ["align", "align"], ["padding", "padding"],
         ["innerFade", "inner-fade"], ["innerFadeSize", "inner-fade-size"],
         ["fontFamily", "font"], ["fontWeight", "font-weight"], ["fontSize", "font-size"], ["lineHeight", "line-height"],
         ["letterSpacing", "letter-spacing"], ["italic", "italic"], ["textColor", "color"], ["highlightColor", "highlight-color"],
@@ -111,10 +126,10 @@ Item {
 
     function flag(key, v) {
         const text = value(key, v);
-        if (text === true)
-            return [`--${key}`];
-        if (text === false)
-            return [];
+        if (switches.includes(key))
+            return text === true || text === "on" ? [`--${key}`] : [];
+        if (typeof text === "boolean")
+            return [`--${key}`, text ? "on" : "off"];
         return [`--${key}`, String(text)];
     }
 
