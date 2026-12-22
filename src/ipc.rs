@@ -1,11 +1,26 @@
+#[cfg(windows)]
+#[path = "ipc/pipe.rs"]
+pub mod link;
+#[cfg(not(windows))]
+#[path = "ipc/unix.rs"]
+mod link;
+
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    NotRunning,
+    NoAnswer,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "kebab-case")]
@@ -58,27 +73,14 @@ pub fn error(msg: impl Into<String>) -> Value {
 }
 
 pub struct Server {
-    path: PathBuf,
+    address: link::Address,
+    task: JoinHandle<()>,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
-fn alive(path: &Path) -> bool {
-    std::os::unix::net::UnixStream::connect(path).is_ok()
-}
-
-fn reclaim(path: &Path) -> bool {
-    use std::os::unix::fs::FileTypeExt;
-    match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
-        Err(_) => false,
-        Ok(meta) if !meta.file_type().is_socket() => false,
-        Ok(_) if alive(path) => false,
-        Ok(_) => std::fs::remove_file(path).is_ok(),
+        self.task.abort();
+        self.address.release(&self.task);
     }
 }
 
@@ -86,32 +88,22 @@ pub fn serve<R>(path: PathBuf, tx: mpsc::UnboundedSender<Incoming<R>>) -> Option
 where
     R: serde::de::DeserializeOwned + Send + 'static,
 {
-    if !reclaim(&path) {
-        return None;
-    }
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let listener = tokio::net::UnixListener::bind(&path).ok()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
+    let (mut listener, address) = link::bind(&path)?;
+    let task = tokio::spawn(async move {
+        while let Ok(stream) = listener.accept().await {
             let tx = tx.clone();
             tokio::spawn(handle(stream, tx));
         }
     });
-    Some(Server { path })
+    Some(Server { address, task })
 }
 
-async fn handle<R>(stream: UnixStream, tx: mpsc::UnboundedSender<Incoming<R>>)
+async fn handle<S, R>(stream: S, tx: mpsc::UnboundedSender<Incoming<R>>)
 where
+    S: AsyncRead + AsyncWrite,
     R: serde::de::DeserializeOwned + Send + 'static,
 {
-    let (read, mut write) = stream.into_split();
+    let (read, mut write) = tokio::io::split(stream);
     let mut lines = BufReader::new(read).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let answer = match serde_json::from_str::<R>(&line) {
@@ -133,16 +125,16 @@ where
 }
 
 pub struct Client {
-    lines: tokio::io::Lines<BufReader<OwnedReadHalf>>,
-    write: OwnedWriteHalf,
+    lines: tokio::io::Lines<BufReader<ReadHalf<link::Stream>>>,
+    write: WriteHalf<link::Stream>,
 }
 
 pub const NOT_RUNNING: &str = "Rhylo isn't running";
 
 impl Client {
     pub async fn connect(path: &Path) -> Result<Self, String> {
-        let stream = UnixStream::connect(path).await.map_err(|_| NOT_RUNNING.to_string())?;
-        let (read, write) = stream.into_split();
+        let stream = link::connect(path).await.map_err(|_| NOT_RUNNING.to_string())?;
+        let (read, write) = tokio::io::split(stream);
         Ok(Self {
             lines: BufReader::new(read).lines(),
             write,
@@ -173,16 +165,12 @@ pub async fn call(request: &Request) -> Result<Value, String> {
 }
 
 pub fn call_blocking(request: &Request) -> Result<Value, String> {
-    use std::io::{BufRead, Write};
-    let stream = std::os::unix::net::UnixStream::connect(crate::config::socket_path()).map_err(|_| NOT_RUNNING.to_string())?;
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
     let mut text = serde_json::to_string(request).map_err(|e| e.to_string())?;
     text.push('\n');
-    (&stream).write_all(text.as_bytes()).map_err(|_| NOT_RUNNING.to_string())?;
-    let mut line = String::new();
-    std::io::BufReader::new(&stream)
-        .read_line(&mut line)
-        .map_err(|_| "Rhylo did not answer".to_string())?;
+    let line = link::exchange(&crate::config::socket_path(), &text, ANSWER_WAIT).map_err(|e| match e {
+        Lost::NotRunning => NOT_RUNNING.to_string(),
+        Lost::NoAnswer => "Rhylo did not answer".to_string(),
+    })?;
     let v: Value = serde_json::from_str(&line).map_err(|e| format!("unexpected answer from Rhylo ({e})"))?;
     if v["ok"].as_bool() == Some(true) {
         Ok(v)
@@ -195,7 +183,7 @@ pub fn call_blocking(request: &Request) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn answers_requests_over_the_socket() {
         let path = std::env::temp_dir().join(format!("rhylo-ipc-{}.sock", std::process::id()));
         let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
@@ -217,6 +205,7 @@ mod tests {
         assert_eq!(Client::connect(&path).await.err().as_deref(), Some(NOT_RUNNING));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn leaves_files_that_are_not_sockets_alone() {
         let path = std::env::temp_dir().join(format!("rhylo-ipc-file-{}", std::process::id()));

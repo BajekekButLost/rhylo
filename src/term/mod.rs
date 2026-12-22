@@ -2,6 +2,7 @@ pub mod kitty;
 
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use crate::anim::Rgb;

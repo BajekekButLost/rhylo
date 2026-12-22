@@ -280,8 +280,13 @@ fn common_prefix(a: &str, b: &str) -> usize {
         .unwrap_or(0)
 }
 
+fn dir_uses_forward_slash(input: &str) -> bool {
+    input.contains('/') && !input.contains('\\')
+}
+
 pub fn complete_path(input: &str, dirs_only: bool) -> Option<String> {
-    let split = input.rfind('/').map(|i| i + 1).unwrap_or(0);
+    let split = input.rfind(std::path::is_separator).map(|i| i + 1).unwrap_or(0);
+    let slash = if cfg!(windows) && !dir_uses_forward_slash(input) { "\\" } else { "/" };
     let (dir_part, prefix) = input.split_at(split);
     let dir = if dir_part.is_empty() { expand_path(".") } else { expand_path(dir_part) };
     let mut matches: Vec<(String, bool)> = std::fs::read_dir(dir)
@@ -300,7 +305,7 @@ pub fn complete_path(input: &str, dirs_only: bool) -> Option<String> {
     matches.sort();
     let (first, first_dir) = matches[0].clone();
     if matches.len() == 1 {
-        return Some(format!("{dir_part}{first}{}", if first_dir { "/" } else { "" }));
+        return Some(format!("{dir_part}{first}{}", if first_dir { slash } else { "" }));
     }
     let len = matches.iter().skip(1).fold(first.len(), |n, (m, _)| n.min(common_prefix(&first[..n], m)));
     (len > prefix.len()).then(|| format!("{dir_part}{}", &first[..len]))

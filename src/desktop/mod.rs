@@ -4,6 +4,7 @@ mod avatars;
 mod check_view;
 mod covers_view;
 mod dialogs;
+#[cfg(not(windows))]
 mod drops;
 mod field;
 pub(crate) mod gpu;
@@ -44,6 +45,8 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
+#[cfg(windows)]
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
 
 use self::gpu::Gpu;
@@ -165,6 +168,7 @@ struct Shell {
     logo_themed: bool,
     artwork: artwork::Artwork,
     previews: previews::Previews,
+    #[cfg(not(windows))]
     drops: Option<drops::Drops>,
     icon: Option<logo::Variant>,
     intro: Option<intro::Intro>,
@@ -223,6 +227,7 @@ impl Shell {
             logo_themed: false,
             artwork,
             previews,
+            #[cfg(not(windows))]
             drops: None,
             icon: None,
             intro: None,
@@ -260,6 +265,11 @@ impl Shell {
             attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, APP_ID);
             self.x11 = event_loop.is_x11();
         }
+        #[cfg(windows)]
+        {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attrs = attrs.with_no_redirection_bitmap(true).with_class_name(APP_ID).with_theme(Some(winit::window::Theme::Dark));
+        }
         if self.start_fullscreen {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
             self.fullscreen = true;
@@ -277,7 +287,14 @@ impl Shell {
         self.gpu = Some(gpu);
         self.renderer = Some(renderer);
         window.request_redraw();
-        self.drops = drops::Drops::new(&window, self.proxy.clone());
+        #[cfg(not(windows))]
+        {
+            self.drops = drops::Drops::new(&window, self.proxy.clone());
+        }
+        #[cfg(windows)]
+        if let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) {
+            crate::win::set_window(handle.hwnd.get());
+        }
         self.window = Some(window);
         self.icon = None;
         self.measure_refresh();
@@ -1092,6 +1109,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             UserEvent::Dropped(sources) => {
                 app.drop_sources(&sources);
+                #[cfg(not(windows))]
                 if let Some(d) = self.drops.as_mut() {
                     d.finish();
                 }
@@ -1287,6 +1305,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         if !self.x11 {
             self.sync_fullscreen();
         }
+        #[cfg(not(windows))]
         if let Some(over) = self.drops.as_mut().map(|d| d.poll()) {
             self.hover_drop(over);
         }
@@ -1371,7 +1390,10 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        self.drops = None;
+        #[cfg(not(windows))]
+        {
+            self.drops = None;
+        }
         if let Some(core) = self.core.as_mut() {
             core.app.state.save();
         }

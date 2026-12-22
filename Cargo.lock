@@ -1299,6 +1299,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
+ "windows",
 ]
 
 [[package]]
@@ -2923,6 +2924,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "range-alloc"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
+
+[[package]]
 name = "rangemap"
 version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3211,6 +3218,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wgpu",
+ "windows",
  "winit",
  "zbus",
 ]
@@ -4690,6 +4698,7 @@ dependencies = [
  "android_system_properties",
  "arrayvec",
  "ash",
+ "bit-set 0.11.1",
  "bitflags 2.13.2",
  "bytemuck",
  "cfg-if",
@@ -4709,6 +4718,7 @@ dependencies = [
  "objc2 0.6.5",
  "ordered-float",
  "profiling",
+ "range-alloc",
  "raw-window-handle",
  "raw-window-metal",
  "renderdoc-sys",

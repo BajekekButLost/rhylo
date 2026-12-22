@@ -112,7 +112,8 @@ pub fn set_enabled(enabled: bool) {
 }
 
 fn webview_dir() -> PathBuf {
-    crate::config::data_dir().join("spicy-webview")
+    let dir = if cfg!(windows) { crate::config::state_dir() } else { crate::config::data_dir() };
+    dir.join("spicy-webview")
 }
 
 pub async fn clear_check() -> std::io::Result<()> {

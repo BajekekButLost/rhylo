@@ -156,7 +156,7 @@ fn tolerance(meta: VideoMeta) -> u64 {
 }
 
 fn command(source: &Source, meta: VideoMeta, from: u64) -> Command {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = crate::tools::ffmpeg();
     cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error"]);
     if from > 0 {
         cmd.arg("-ss").arg(format!("{:.4}", (from as f64 - 0.5) / meta.fps.max(1.0) as f64));
@@ -254,7 +254,7 @@ fn kill(slot: &Mutex<Option<Child>>) {
 }
 
 fn download(shared: &Shared, url: &str, save: &Save, meta: VideoMeta) {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = crate::tools::ffmpeg();
     cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-i", url, "-map", "0:v:0", "-c", "copy", "-movflags", "+faststart", "-f", "mp4", "-y"])
         .arg(&save.part)
         .stdin(Stdio::null())
@@ -287,7 +287,7 @@ fn download(shared: &Shared, url: &str, save: &Save, meta: VideoMeta) {
 }
 
 fn complete(path: &Path, meta: VideoMeta) -> bool {
-    let out = Command::new("ffprobe")
+    let out = crate::tools::ffprobe()
         .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
         .arg(path)
         .stdin(Stdio::null())

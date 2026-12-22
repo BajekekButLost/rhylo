@@ -177,6 +177,8 @@ pub async fn load_artwork(client: &reqwest::Client, url: &str) -> Result<Artwork
         crate::demo::cover().to_vec()
     } else if let Some(path) = url.strip_prefix("file://") {
         let path = percent_decode(path);
+        #[cfg(windows)]
+        let path = path.trim_start_matches('/').to_string();
         tokio::fs::read(&path).await.with_context(|| format!("reading {path}"))?
     } else if url.starts_with("http://") || url.starts_with("https://") {
         let resp = client.get(url).send().await?;

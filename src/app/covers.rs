@@ -7,6 +7,10 @@ use super::{App, AppMsg, Overlay};
 use crate::covers::own::{self, Artwork, Draft, Shelf};
 use crate::covers::store::{Found, Store};
 use crate::covers::{self, CoverChoice, Offer, Subject};
+#[cfg(not(windows))]
+use crate::portal as chooser;
+#[cfg(windows)]
+use crate::win::chooser;
 use crate::ui::covers::{self as covers_ui, CoverPicker, Outcome, Row, Slot, Tile, View};
 
 pub enum CoverMsg {
@@ -216,7 +220,7 @@ impl App {
         self.spawn_covers(async move {
             CoverMsg::Picked {
                 slot,
-                result: crate::portal::pick_video(title).await,
+                result: chooser::pick_video(title).await,
             }
         });
     }

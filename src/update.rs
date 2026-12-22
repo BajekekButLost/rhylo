@@ -357,7 +357,7 @@ pub fn install_path() -> Result<PathBuf, String> {
         });
     }
     let exe = std::env::current_exe().map_err(|e| format!("could not find the running binary ({e})"))?;
-    Ok(std::fs::canonicalize(&exe).unwrap_or(exe))
+    Ok(crate::tools::real_path(&exe).unwrap_or(exe))
 }
 
 pub fn is_dev_build(exe: &Path) -> bool {
@@ -367,16 +367,21 @@ pub fn is_dev_build(exe: &Path) -> bool {
     })
 }
 
+#[cfg(windows)]
+const BUSY: i32 = windows::Win32::Foundation::ERROR_SHARING_VIOLATION.0 as i32;
+#[cfg(not(windows))]
+const BUSY: i32 = libc::ETXTBSY;
+
 fn run_version(path: &Path) -> std::io::Result<std::process::Output> {
     let mut tries = 0;
     loop {
-        let out = std::process::Command::new(path)
+        let out = crate::tools::command(path)
             .arg("--version")
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output();
         match out {
-            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 20 => {
+            Err(e) if e.raw_os_error() == Some(BUSY) && tries < 20 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -614,6 +619,7 @@ impl BuildDir {
             h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
             h.write_u32(std::process::id());
             let dir = root.join(format!("rhylo-build-{:016x}", h.finish()));
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
             builder.mode(0o700);

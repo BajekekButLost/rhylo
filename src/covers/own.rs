@@ -281,7 +281,7 @@ impl Shelf {
             return Err("That playlist does not lead to a video".into());
         }
         let video = staging.dir.join("stream.mp4");
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::from(crate::tools::ffmpeg());
         cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-protocol_whitelist", "http,https,tcp,tls,crypto", "-i", &stream]);
         cmd.args(["-map", "0:v:0", "-c", "copy", "-movflags", "+faststart", "-fs", &MAX_BYTES.to_string(), "-f", "mp4", "-y"]).arg(&video);
         run(cmd).await.map_err(|e| if e == NEED_FFMPEG { e } else { "Could not download that stream".into() })?;
@@ -345,7 +345,7 @@ pub fn local_path(location: &str) -> Result<PathBuf, String> {
 }
 
 fn extension(path: &str) -> String {
-    let name = path.rsplit('/').next().unwrap_or_default();
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
     name.rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .filter(|e| (2..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()))
@@ -372,7 +372,7 @@ async fn run(mut cmd: Command) -> Result<Vec<u8>, String> {
 }
 
 async fn draft(staging: Arc<Staging>, path: PathBuf, from: String) -> Result<Draft, String> {
-    let mut cmd = Command::new("ffprobe");
+    let mut cmd = Command::from(crate::tools::ffprobe());
     cmd.args(["-v", "error", "-select_streams", "v:0", "-count_packets", "-read_intervals", "%+#2", "-show_entries"])
         .arg("stream=width,height,avg_frame_rate,r_frame_rate,nb_read_packets,color_space,pix_fmt:stream_disposition=attached_pic:stream_side_data=rotation")
         .args(["-of", "json"])
@@ -381,7 +381,7 @@ async fn draft(staging: Arc<Staging>, path: PathBuf, from: String) -> Result<Dra
     let probed: Value = serde_json::from_slice(&out).map_err(|_| "That file is not a video or GIF".to_string())?;
     let clip = read_clip(&probed, from)?;
     let (w, h) = fitted((clip.width, clip.height), POSTER_SIDE);
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::from(crate::tools::ffmpeg());
     cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-i"]).arg(&path);
     cmd.args(["-map", "0:v:0", "-vf", &format!("thumbnail=30,scale={w}:{h}"), "-frames:v", "1", "-c:v", "png", "-f", "image2", "-update", "1", "-y"]);
     cmd.arg(staging.dir.join(POSTER));
@@ -469,7 +469,7 @@ pub fn spec_of(master: &str, short: u32) -> Option<Spec> {
 }
 
 pub fn is_local(master: &str) -> bool {
-    master.starts_with('/')
+    Path::new(master).is_absolute()
 }
 
 #[cfg(test)]
@@ -534,7 +534,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let make = |args: &[&str], name: &str| {
             let path = dir.join(name);
-            let ok = std::process::Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i"]).args(args).arg("-y").arg(&path).status().unwrap();
+            let ok = crate::tools::ffmpeg().args(["-v", "error", "-f", "lavfi", "-i"]).args(args).arg("-y").arg(&path).status().unwrap();
             assert!(ok.success(), "{name}");
             path.to_string_lossy().into_owned()
         };

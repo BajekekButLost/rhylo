@@ -21,11 +21,7 @@ pub fn prepare(temp: bool, legacy: Option<crate::migrate::Found>) -> Launch {
     let stamp = Config::stamp();
     let cfg = match Config::load() {
         Ok(c) => c,
-        Err(e) => {
-            eprintln!("rhylo: {e:#}");
-            eprintln!("Fix or delete the file to start with defaults.");
-            std::process::exit(1);
-        }
+        Err(e) => crate::cli::fail(format!("{e:#}\nFix or delete the file to start with defaults.")),
     };
     Launch {
         cfg,

@@ -55,7 +55,7 @@ impl Gpu {
     where
         D: wgpu::wgt::WgpuHasDisplayHandle,
     {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display)));
+        let instance = wgpu::Instance::new(platform(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display))));
         let surface = instance.create_surface(target).context("creating the window surface")?;
         let adapter = match pick_adapter(&instance, &surface, card) {
             Some(a) => a,
@@ -160,6 +160,23 @@ impl Gpu {
     }
 }
 
+#[cfg(windows)]
+const NATIVE: wgpu::Backend = wgpu::Backend::Dx12;
+#[cfg(not(windows))]
+const NATIVE: wgpu::Backend = wgpu::Backend::Vulkan;
+
+#[cfg(windows)]
+fn platform(mut desc: wgpu::InstanceDescriptor) -> wgpu::InstanceDescriptor {
+    desc.backends &= wgpu::Backends::DX12 | wgpu::Backends::VULKAN;
+    desc.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual.with_env();
+    desc
+}
+
+#[cfg(not(windows))]
+fn platform(desc: wgpu::InstanceDescriptor) -> wgpu::InstanceDescriptor {
+    desc
+}
+
 fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
     futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("rhylo"),
@@ -178,7 +195,7 @@ pub fn cards() -> &'static str {
 fn describe_cards(adapters: &[wgpu::Adapter]) -> String {
     let mut out = String::new();
     for (kind, label) in [(wgpu::DeviceType::IntegratedGpu, "Integrated"), (wgpu::DeviceType::DiscreteGpu, "Dedicated")] {
-        let found = adapters.iter().map(wgpu::Adapter::get_info).find(|i| i.device_type == kind && i.backend == wgpu::Backend::Vulkan);
+        let found = adapters.iter().map(wgpu::Adapter::get_info).find(|i| i.device_type == kind && i.backend == NATIVE);
         if let Some(info) = found {
             out.push_str(&format!(" {label} here is {}.", info.name));
         }
@@ -198,8 +215,8 @@ fn pick_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface, card: Graphi
     let rank = |a: &wgpu::Adapter| {
         let info = a.get_info();
         let backend = match info.backend {
-            wgpu::Backend::Vulkan => 0,
-            wgpu::Backend::Gl => 1,
+            b if b == NATIVE => 0,
+            wgpu::Backend::Vulkan | wgpu::Backend::Gl => 1,
             _ => 2,
         };
         (wanted != Some(info.device_type), backend)
@@ -214,6 +231,10 @@ fn pick_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface, card: Graphi
         .min_by_key(rank)
 }
 
+#[cfg(windows)]
+use crate::win::stats::display_gpus;
+
+#[cfg(not(windows))]
 fn display_gpus() -> Vec<(u32, u32)> {
     let hex = |p: std::path::PathBuf| std::fs::read_to_string(p).ok().and_then(|s| u32::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok());
     let Ok(entries) = std::fs::read_dir("/sys/class/drm") else { return Vec::new() };

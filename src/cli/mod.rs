@@ -194,6 +194,11 @@ pub fn non_empty(s: &str) -> Result<String, String> {
 }
 
 pub fn fail(msg: impl std::fmt::Display) -> ! {
+    #[cfg(windows)]
+    if !crate::win::console::attached() && !crate::win::console::has_stderr() {
+        crate::win::alert(&msg.to_string());
+        std::process::exit(1);
+    }
     eprintln!("rhylo: {msg}");
     std::process::exit(1);
 }

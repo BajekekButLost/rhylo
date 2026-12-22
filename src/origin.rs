@@ -27,7 +27,7 @@ pub enum Origin {
 pub fn current() -> Origin {
     static ORIGIN: OnceLock<Origin> = OnceLock::new();
     *ORIGIN.get_or_init(|| {
-        let exe = std::env::current_exe().ok().map(|e| std::fs::canonicalize(&e).unwrap_or(e));
+        let exe = std::env::current_exe().ok().map(|e| crate::tools::real_path(&e).unwrap_or(e));
         detect(exe.as_deref(), &|k| std::env::var_os(k), &|p| std::fs::read_to_string(p).ok())
     })
 }

@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows", allow(dead_code))]
+
 mod anim;
 mod app;
 mod cli;
@@ -15,6 +17,7 @@ mod now_playing;
 mod origin;
 mod overrides;
 mod player;
+#[cfg(not(windows))]
 mod portal;
 mod providers;
 mod release_notes;
@@ -25,10 +28,14 @@ mod state;
 mod term;
 mod theme;
 mod title;
+mod tools;
 mod tui;
 mod ui;
 mod update;
+#[cfg(not(windows))]
 mod widget;
+#[cfg(windows)]
+mod win;
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser};
@@ -85,7 +92,29 @@ fn file_arg(flag: &str, value: &str) -> std::path::PathBuf {
     path
 }
 
+#[cfg(not(windows))]
 fn main() -> Result<()> {
+    start()
+}
+
+#[cfg(windows)]
+fn main() {
+    if std::env::args_os().len() > 1 {
+        win::console::attach();
+    }
+    win::identify();
+    win::report_panics();
+    if let Err(e) = start() {
+        cli::fail(format!("{e:#}"));
+    }
+}
+
+#[cfg(windows)]
+fn unsupported(what: &str) -> ! {
+    cli::fail(format!("{what} isn't supported on Windows yet. Run rhylo without a command to open the window."))
+}
+
+fn start() -> Result<()> {
     let mut args = cli::Cli::parse();
     let (command, launch) = args.split();
     if matches!(command, Some(cli::Entry::Command(_))) && launch.any() {
@@ -105,10 +134,17 @@ fn main() -> Result<()> {
     if matches!(command, Some(cli::Entry::SpicyBridge)) {
         std::process::exit(spicy_bridge::run());
     }
+    #[cfg(windows)]
+    match command {
+        Some(cli::Entry::Tui) => unsupported("rhylo tui"),
+        Some(cli::Entry::Widget(_)) => unsupported("rhylo widget"),
+        _ => {}
+    }
     setup_base(&args.global);
     let runtime = tokio::runtime::Runtime::new()?;
     match command {
         Some(cli::Entry::Command(command)) => {
+            #[cfg(unix)]
             unsafe {
                 libc::signal(libc::SIGPIPE, libc::SIG_DFL);
             }
@@ -120,6 +156,9 @@ fn main() -> Result<()> {
             runtime.block_on(tui::run(launch))
         }
         Some(cli::Entry::SpicyBridge) => Ok(()),
+        #[cfg(windows)]
+        Some(cli::Entry::Widget(_)) => Ok(()),
+        #[cfg(not(windows))]
         Some(cli::Entry::Widget(widget)) => {
             let options = widget.options().unwrap_or_else(|e| cli::Cli::command().error(clap::error::ErrorKind::InvalidValue, e).exit());
             let launch = launch::prepare(args.global.temp_base_directory, None);
