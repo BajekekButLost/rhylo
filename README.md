@@ -79,7 +79,8 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
   - **Fullscreen** with `F11`, the button in the status bar, a double-click or your desktop's own fullscreen shortcut. The status bar steps aside, so only the song, its controls and the lyrics remain; move the pointer to the bottom-right corner and a fullscreen button fades in to leave again.
   - **Notifications** at the top, the bottom or any corner, always clear of the buttons.
   - **See-through window**: lower the window opacity and compositors such as Hyprland blur what is behind it.
-  - Your own font, weight and lyrics size, a layout that splits the window into a song half and a lyrics half (either way round) or stacks them, and a frame rate limit.
+  - Your own font, weight and lyrics size, a layout that splits the window into a song half and a lyrics half (either way round) or stacks them.
+  - **Performance settings**: a frame rate limit up to 360 fps, even above your screen's refresh rate, a lower one while the window is unfocused, and a choice of what the CPU and the graphics card do.
 - **A terminal mode** (`rhylo tui`) with two renderers:
   - **Pixel**: real fonts with blur, scaling and glow, drawn with the kitty graphics protocol (the GIFs above).
   - **Cell**: truecolor terminal text that works in any modern terminal. Rhylo falls back to it when the terminal can't show images.
@@ -101,7 +102,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 ## Requirements
 
 - **Linux** with a D-Bus session bus (MPRIS).
-- **For the window**: a Wayland or X11 desktop and a graphics driver with Vulkan or OpenGL ES 3 (Mesa, or the NVIDIA driver). With more than one GPU, Rhylo draws on the one your screens are plugged into. A sans-serif font such as Inter, Adwaita Sans, Noto Sans or DejaVu Sans; any other font can be chosen in Settings → Window.
+- **For the window**: a Wayland or X11 desktop and a graphics driver with Vulkan or OpenGL ES 3 (Mesa, or the NVIDIA driver). With more than one GPU, Rhylo draws on the one your screens are plugged into, unless you pick another in Settings → Performance. A sans-serif font such as Inter, Adwaita Sans, Noto Sans or DejaVu Sans; any other font can be chosen in Settings → Window.
 - **For `rhylo tui`**: a truecolor terminal. For the pixel renderer and cover art, the terminal also needs the kitty graphics protocol, such as kitty, Ghostty or WezTerm. It doesn't work inside tmux or screen. Without it, Rhylo uses the cell renderer and hides the settings that only work with images.
 - **A music player that speaks MPRIS**: Spotifast, Spotify, most browsers, mpv with an MPRIS plugin, and so on.
 - **Optional, for importing from the clipboard**: `wl-paste` (Wayland), `xclip` or `xsel`.
@@ -470,7 +471,19 @@ In Settings → Window:
 | Animation speed | Speed of every transition: scrolling lines, words, panels and the background fade |
 | Start in fullscreen | Open the window in fullscreen. `F11`, the status bar button or a double-click switch at any time |
 | Hide idle pointer | In fullscreen, hide the pointer after a few seconds without moving the mouse |
-| Frame rate limit | `display` follows the screen's refresh rate; a lower cap saves power on fast screens. The screen's refresh rate is always the ceiling, so `120 fps` only matters on 120 Hz and faster screens |
+
+In Settings → Performance:
+
+| Setting | What it does |
+| --- | --- |
+| Frame rate limit | `display` (the default) follows the screen's refresh rate. You can also pick a limit from `30 fps` to `360 fps`. One above the refresh rate draws more frames than the screen shows, so what you see is always the newest one, and uses more power. A lower one saves power |
+| Limit when unfocused | A lower frame rate while another window has the focus, `no limit` by default. Fullscreen always runs at the full rate |
+| Allow tearing | Shows each frame the moment it's ready, even halfway through a screen refresh (off by default). The lowest delay, but a cut line may show. Only matters when the frame rate limit is above the refresh rate |
+| Draw lyrics on | `GPU` (the default) is the smoothest and leaves the processor almost idle. `CPU` draws the lyrics on the processor and only uses the graphics card to put the window together |
+| Graphics card | `automatic` (the default) uses the one your screens are plugged into; `integrated` and `dedicated` pick one yourself. Takes effect the next time Rhylo starts |
+| Background quality | The resolution the background colours are drawn at: `low`, `balanced` (the default) or `full` |
+| Background frame rate | Redraws the drifting background less often than the lyrics to save power. `every frame` by default |
+| Pause when hidden | Stops drawing and playing animated covers while the window is on another workspace or fully covered (on by default). The music is not affected |
 | Performance overlay | A box in the top corner next to the song with the frame rate, a frame-time graph, build and render times, CPU and memory use and the graphics adapter. `F3` or the right-click menu toggle it |
 
 ### The terminal (`rhylo tui`)
@@ -526,7 +539,7 @@ In Settings → Appearance:
 In Settings → Scrolling:
 
 - **Animation**: `staggered` (each line follows the one above it, rippling down the screen) or `smooth` (the page glides as one).
-- **Speed**: how fast the lyrics move to the next line.
+- **Speed**: how fast the lyrics move to the next line. Scrolling by hand always responds at the same speed.
 - **Scroll ahead**: start moving to a line slightly before it's sung.
 - **Resume following after**: how long after you stop scrolling before the lyrics follow the song again (5 s by default).
 
@@ -593,7 +606,7 @@ Settings are best changed in the app or with `rhylo settings`, but the file is p
 **The window stays black or empty, or doesn't open**
 
 - Make sure your graphics driver has Vulkan or OpenGL ES 3 support (for Mesa, the `vulkan-radeon`, `vulkan-intel` or `mesa` packages; for NVIDIA, its own driver).
-- With more than one GPU, Rhylo draws on the one your screens are plugged into. To try another, pass the driver to use, e.g. `VK_LOADER_DRIVERS_SELECT='*nvidia*' rhylo`.
+- With more than one GPU, Rhylo draws on the one your screens are plugged into. To try another, run `rhylo settings set desktop.graphicsCard integrated` (or `dedicated`, or `automatic` to go back) and start Rhylo again. You can also pass the driver to use, e.g. `VK_LOADER_DRIVERS_SELECT='*nvidia*' rhylo`.
 - `rhylo tui` keeps working in a terminal either way.
 
 **The pixel renderer or cover art doesn't show in `rhylo tui`**
