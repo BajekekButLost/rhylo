@@ -46,6 +46,7 @@ pub const NAMES: &[&str] = &[
     "buttons",
     "modes",
     "volume",
+    "lyrics",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,7 @@ pub enum Part {
     Buttons,
     Modes,
     Volume,
+    Lyrics,
 }
 
 impl Part {
@@ -77,6 +79,7 @@ impl Part {
         Part::Buttons,
         Part::Modes,
         Part::Volume,
+        Part::Lyrics,
     ];
 
     pub fn name(self) -> &'static str {
@@ -89,6 +92,7 @@ impl Part {
             Part::Buttons => "buttons",
             Part::Modes => "modes",
             Part::Volume => "volume",
+            Part::Lyrics => "lyrics",
         }
     }
 
@@ -101,6 +105,7 @@ impl Part {
             Part::AnimatedCover => Show::Auto,
             Part::Source => Show::Auto,
             Part::Modes => Show::Auto,
+            Part::Lyrics => Show::On,
             _ => Show::Off,
         }
     }
@@ -636,7 +641,7 @@ mod tests {
     #[test]
     fn shown_values_read_back_the_same() {
         let mut o = Options::default();
-        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("inner-fade", "top"), ("inner-fade-size", "42.5"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on"), ("ndi", "Stage"), ("ndi-fps", "30"), ("ndi-scale", "1.5"), ("focus", "auto"), ("cover", "on")] {
+        for (k, v) in [("color", "#ffd479"), ("highlight-color", "album"), ("clip", "10,20,300,40.5"), ("fade-edges", "top,bottom"), ("inner-fade", "top"), ("inner-fade-size", "42.5"), ("font-weight", "bold"), ("idle-text", "♪"), ("italic", "on"), ("ndi", "Stage"), ("ndi-fps", "30"), ("ndi-scale", "1.5"), ("focus", "auto"), ("cover", "on"), ("lyrics", "off")] {
             o.set(k, v).unwrap();
         }
         let mut again = Options::default();

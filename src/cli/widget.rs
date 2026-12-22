@@ -78,6 +78,8 @@ pub struct Parts {
     pub modes: Option<String>,
     #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The volume slider, when the player has a volume and there is room [default: off]")]
     pub volume: Option<String>,
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The lyrics; off leaves a now playing card [default: on]")]
+    pub lyrics: Option<String>,
 }
 
 #[derive(Args, Debug, Default)]
@@ -221,6 +223,7 @@ impl WidgetArgs {
             ("buttons", s.buttons.clone()),
             ("modes", s.modes.clone()),
             ("volume", s.volume.clone()),
+            ("lyrics", s.lyrics.clone()),
             ("name", p.name.clone()),
             ("output", p.output.clone()),
             ("layer", p.layer.clone()),

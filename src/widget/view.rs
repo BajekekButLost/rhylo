@@ -134,7 +134,7 @@ pub fn parts(cfg: &Config, opts: &Options) -> Parts {
         buttons,
         modes: on(Part::Modes, buttons),
         volume: on(Part::Volume, app.volume),
-        lyrics: true,
+        lyrics: on(Part::Lyrics, app.lyrics),
         messages: false,
     }
 }
