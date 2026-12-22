@@ -31,7 +31,7 @@ pub fn ffprobe() -> Command {
 #[cfg(windows)]
 fn bundled(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.join("ffmpeg").join(format!("{name}.exe"))).filter(|p| p.is_file())
+    Some(exe.parent()?.join(crate::setup::swap::TOOLS).join(format!("{name}.exe"))).filter(|p| p.is_file())
 }
 
 #[cfg(not(windows))]

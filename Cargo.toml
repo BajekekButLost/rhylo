@@ -40,7 +40,11 @@ wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 zbus ={ version = "6.4.0", default-features = false, features = ["tokio", "proxy"] }
 
+[dev-dependencies]
+ruzstd = "0.9.1"
+
 [target.'cfg(windows)'.dependencies]
+ruzstd = "0.9.1"
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = [
     "Foundation_Collections",
@@ -50,16 +54,22 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_Console",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_Variant",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-registry = "0.6.1"

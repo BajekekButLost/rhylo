@@ -155,6 +155,11 @@ impl Gpu {
         }
     }
 
+    #[cfg(windows)]
+    pub fn settle(&self) {
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+    }
+
     pub fn size(&self) -> (u32, u32) {
         (self.config.width, self.config.height)
     }

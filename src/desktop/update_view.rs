@@ -123,14 +123,17 @@ fn words(status: &Status, release: &Release, behind: usize) -> (String, String) 
     match status {
         Status::Checking => (headline, "Checking GitHub for the newest release…".into()),
         Status::Downloading { done, total, .. } if installing(release, *done, *total) => {
-            (headline, format!("Installing {}, confirm with your password when asked.", release.origin.name()))
+            let text = match release.origin.consent() {
+                Some(c) => format!("Installing {}, {} when asked.", release.origin.name(), c.during),
+                None => "Putting the new version in place, this only takes a moment.".into(),
+            };
+            (headline, text)
         }
         Status::Downloading { .. } => (headline, "Downloading in the background, keep listening while it finishes.".into()),
         Status::Installed { .. } => ("Ready when you are".into(), format!("Rhylo {version} is installed. Restart to start using it.")),
         Status::Failed(e) => (headline, format!("The update failed: {e}.")),
         _ if !release.installable() => (headline, release.origin.advice().into()),
-        _ if release.installing() => (headline, format!("{pitch} You'll be asked for your password.")),
-        _ => (headline, pitch),
+        _ => (headline, release.origin.consent().map_or(pitch.clone(), |c| format!("{pitch} {}", c.after))),
     }
 }
 

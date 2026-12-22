@@ -23,6 +23,8 @@ mod providers;
 mod release_notes;
 mod render;
 mod setting_keys;
+#[cfg(any(windows, test))]
+mod setup;
 mod spicy_bridge;
 mod state;
 mod term;
@@ -104,7 +106,18 @@ fn main() {
     }
     win::identify();
     win::report_panics();
-    if let Err(e) = start() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == win::msi::ACTION) {
+        std::process::exit(win::msi::worker(&args[1..]));
+    }
+    let result = match setup::launch() {
+        Some(launch) => tokio::runtime::Runtime::new().map_err(Into::into).and_then(|runtime| {
+            let _guard = runtime.enter();
+            launch.run().map(|code| std::process::exit(code))
+        }),
+        None => start(),
+    };
+    if let Err(e) = result {
         cli::fail(format!("{e:#}"));
     }
 }

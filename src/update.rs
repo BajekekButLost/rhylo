@@ -39,7 +39,7 @@ impl Release {
     }
 
     pub fn installing(&self) -> bool {
-        matches!(self.origin, Origin::Release(_))
+        matches!(self.origin, Origin::Release(_) | Origin::Windows(_))
     }
 
     pub fn link_label(&self) -> &'static str {
@@ -131,17 +131,13 @@ impl Status {
             Status::Idle => format!("You have Rhylo v{CURRENT}. {key} looks for a newer release on GitHub."),
             Status::Checking => "Looking for a newer release on GitHub…".into(),
             Status::UpToDate => format!("Rhylo v{CURRENT} is the latest release. {key} checks again."),
-            Status::Available(r) if r.installable() && r.installing() => format!(
-                "Rhylo v{} is out (you have v{CURRENT}). {key} downloads {} and installs it, asking for your password. {}",
-                r.version,
-                r.origin.name(),
-                notes(r)
-            ),
-            Status::Available(r) if r.installable() => format!(
-                "Rhylo v{} is out (you have v{CURRENT}). {key} downloads it and replaces this copy. {}",
-                r.version,
-                notes(r)
-            ),
+            Status::Available(r) if r.installable() => {
+                let how = match r.origin.consent() {
+                    Some(c) => format!("downloads {} and installs it, {}", r.origin.name(), c.before),
+                    None => "downloads it and replaces this copy".into(),
+                };
+                format!("Rhylo v{} is out (you have v{CURRENT}). {key} {how}. {}", r.version, notes(r))
+            }
             Status::Available(r) => {
                 let mut parts = vec![format!("Rhylo v{} is out (you have v{CURRENT}).", r.version), r.origin.advice().to_string()];
                 parts.extend(r.command().map(|c| format!("Run: {c}")));
@@ -149,7 +145,8 @@ impl Status {
                 parts.join(" ")
             }
             Status::Downloading { release, done, total } if *total > 0 && done >= total && release.installing() => {
-                format!("Installing Rhylo v{}, confirm with your password…", release.version)
+                let during = release.origin.consent().map(|c| format!(", {}", c.during)).unwrap_or_default();
+                format!("Installing Rhylo v{}{during}…", release.version)
             }
             Status::Downloading { release, .. } => format!("Downloading Rhylo v{}…", release.version),
             Status::Installed { release, path } => format!(
@@ -194,7 +191,7 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 
 pub fn arch() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => Some("x86_64"),
+        ("linux" | "windows", "x86_64") => Some("x86_64"),
         ("linux", "aarch64") => Some("aarch64"),
         _ => None,
     }
@@ -451,6 +448,8 @@ fn write_and_swap(tmp: &Path, dest: &Path, data: &[u8], version: &str) -> Result
     if got != want {
         return Err(format!("the downloaded binary reports “{got}”, expected “{want}”"));
     }
+    #[cfg(windows)]
+    let _ = crate::setup::swap::set_aside(dest);
     std::fs::rename(tmp, dest).map_err(|e| format!("could not replace {} ({e})", dest.display()))
 }
 
@@ -484,11 +483,76 @@ where
     let name = asset.name.clone();
     tokio::task::spawn_blocking(move || match origin {
         Origin::Release(manager) => install_package(manager, &name, &data, &path, &version, elevate),
+        #[cfg(windows)]
+        Origin::Windows(package) => install_windows(package, &name, &data, &path, &version),
         _ => replace(&path, &data, &version),
     })
     .await
     .map_err(|e| e.to_string())??;
     Ok(dest)
+}
+
+#[cfg(windows)]
+pub fn clear_leftovers() {
+    if !matches!(crate::origin::current(), Origin::Windows(_)) {
+        return;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(5));
+        if let Some(dir) = install_path().ok().as_deref().and_then(Path::parent) {
+            crate::setup::swap::clean(dir);
+        }
+    });
+}
+
+#[cfg(windows)]
+pub const DECLINED: &str = "the Windows permission prompt was dismissed";
+
+#[cfg(windows)]
+fn install_windows(package: crate::origin::Package, name: &str, data: &[u8], exe: &Path, version: &str) -> Result<(), String> {
+    use crate::origin::Package;
+    let home = exe.parent().ok_or("the program has no folder")?;
+    let dir = BuildDir::create()?;
+    let file = dir.0.join(name);
+    std::fs::write(&file, data).map_err(|e| format!("could not save {name} ({e})"))?;
+    let want = format!("rhylo {version}");
+    let runs = |path: &Path| run_version(path).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    match package {
+        Package::Msi { machine } => crate::win::msi::update(&file, home, machine)?,
+        Package::Portable | Package::Setup { .. } => {
+            let got = runs(&file).map_err(|e| format!("the downloaded installer does not run ({e})"))?;
+            if got != want {
+                return Err(format!("the downloaded installer reports “{got}”, expected “{want}”"));
+            }
+            run_setup(&file, package, home)?;
+        }
+    }
+    let got = runs(exe).map_err(|e| format!("the installed Rhylo does not run ({e})"))?;
+    if got != want {
+        return Err(format!("the installer left “{got}” installed, expected “{want}”"));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn run_setup(setup: &Path, package: crate::origin::Package, home: &Path) -> Result<(), String> {
+    let mode = if package == crate::origin::Package::Portable { "--portable" } else { "--update" };
+    let scope = if package.machine() { "machine" } else { "user" };
+    let out = crate::tools::command(setup)
+        .args(["--silent", mode, "--scope", scope, "--dir"])
+        .arg(home)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("could not start the installer ({e})"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    if out.status.code() == Some(2) {
+        return Err(DECLINED.into());
+    }
+    let errors = String::from_utf8_lossy(&out.stderr);
+    let last = errors.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("the installer failed");
+    Err(last.trim_start_matches("rhylo: ").trim_end_matches('.').to_string())
 }
 
 pub fn package_command(manager: Manager, file: &Path) -> Vec<std::ffi::OsString> {

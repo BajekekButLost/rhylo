@@ -1,7 +1,9 @@
 pub mod chooser;
 pub mod clipboard;
 pub mod console;
+pub mod msi;
 pub mod stats;
+pub mod system;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};

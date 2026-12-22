@@ -106,7 +106,10 @@ pub struct Ink {
 
 impl Ink {
     pub fn of(app: &App) -> Self {
-        let accent = if app.artwork.is_some() && app.cfg.appearance.album_theming { app.theme.accent } else { BRAND };
+        Self::with(if app.artwork.is_some() && app.cfg.appearance.album_theming { app.theme.accent } else { BRAND })
+    }
+
+    pub fn with(accent: Rgb) -> Self {
         let text = Rgb::new(0.97, 0.97, 0.99).mix(accent, 0.05);
         Self {
             text,

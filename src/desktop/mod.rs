@@ -11,6 +11,8 @@ pub(crate) mod gpu;
 mod icons;
 mod ink;
 pub(crate) mod input;
+#[cfg(any(windows, test))]
+pub(crate) mod installer;
 mod intro;
 mod library_view;
 pub(crate) mod logo;
@@ -88,6 +90,8 @@ pub enum UserEvent {
 
 pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
     crate::front::set_desktop();
+    #[cfg(windows)]
+    crate::update::clear_leftovers();
     spicy_sdk::set_embedded(true);
     let _guard = runtime.enter();
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().context("opening a connection to the display")?;
@@ -268,7 +272,12 @@ impl Shell {
         #[cfg(windows)]
         {
             use winit::platform::windows::WindowAttributesExtWindows;
-            attrs = attrs.with_no_redirection_bitmap(true).with_class_name(APP_ID).with_theme(Some(winit::window::Theme::Dark));
+            attrs = attrs
+                .with_no_redirection_bitmap(true)
+                .with_class_name(APP_ID)
+                .with_theme(Some(winit::window::Theme::Dark))
+                .with_window_icon(logo::Variant::Light.window_icon())
+                .with_visible(false);
         }
         if self.start_fullscreen {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -298,6 +307,15 @@ impl Shell {
         self.window = Some(window);
         self.icon = None;
         self.measure_refresh();
+        #[cfg(windows)]
+        {
+            self.redraw();
+            if let (Some(window), Some(gpu)) = (self.window.as_ref(), self.gpu.as_ref()) {
+                gpu.settle();
+                window.set_visible(true);
+                window.request_redraw();
+            }
+        }
         Ok(())
     }
 

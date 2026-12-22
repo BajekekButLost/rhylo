@@ -82,7 +82,12 @@ fn ask(release: &Release, yes: bool) -> bool {
 
 async fn install_binary(client: &reqwest::Client, release: &Release) -> Result<std::path::PathBuf, String> {
     let mut shown = None;
-    let packaged = matches!(release.origin, Origin::Release(_));
+    let packaged = release.installing();
+    let asks = match release.origin {
+        Origin::Release(_) => ", sudo may ask for your password",
+        origin if origin.consent().is_some() => ", confirm the Windows prompt",
+        _ => "",
+    };
     let result = update::install(client, release, update::Elevate::Sudo, |done, total| {
         let pct = (total > 0).then(|| done * 100 / total);
         if pct != shown || total == 0 {
@@ -90,7 +95,7 @@ async fn install_binary(client: &reqwest::Client, release: &Release) -> Result<s
             progress(done, total);
         }
         if packaged && total > 0 && done >= total {
-            eprintln!("\nInstalling {}, sudo may ask for your password", release.origin.name());
+            eprintln!("\nInstalling {}{asks}", release.origin.name());
         }
     })
     .await;
@@ -157,7 +162,7 @@ pub async fn run(args: UpdateArgs) -> i32 {
         Err(e) => super::fail(format!("could not check for updates: {e}")),
     };
     describe(&release);
-    if let Origin::Release(_) = release.origin {
+    if release.installing() {
         if args.from_source {
             super::fail(format!("this Rhylo came from {}, --from-source only works for copies from install.sh", release.origin.name()));
         }
