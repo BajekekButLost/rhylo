@@ -372,7 +372,7 @@ fn empty(pen: &mut Pen, r: Rect, error: Option<&str>, ink: &Ink, fade: f32) {
     pen.panel(lens, &ink.button(lens.w / 2.0, s, 0.0, 0.0).faded(fade));
     pen.icon(Icon::PLAYER, cx, lens.y + lens.h / 2.0, 17.0, ink.t(0.7 * fade));
     pen.label_mid_center("No players running", cx, lens.bottom() + 16.0 * s, 13.5, 600, ink.t(0.92 * fade));
-    let text = error.unwrap_or("Start music in any app that supports MPRIS and it shows up here.");
+    let text = error.unwrap_or(crate::player::words::NONE_YET);
     let body = Rect::new(r.x + 22.0 * s, lens.bottom() + 30.0 * s, r.w - 44.0 * s, 36.0 * s);
     pen.paragraph(text, body, 11.5, 500, ink.t(0.5 * fade), TextAlign::Center);
 }

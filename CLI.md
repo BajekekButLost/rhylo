@@ -14,6 +14,8 @@ Run `rhylo` with no command to open the lyrics window, or `rhylo tui` to show th
 - [`rhylo update`](#rhylo-update)
 - [`rhylo widget`](#rhylo-widget)
 - [Talking to the running app](#talking-to-the-running-app)
+- [On Windows](#on-windows)
+- [The Windows installer](#the-windows-installer)
 
 ## Starting the app
 
@@ -113,7 +115,7 @@ Covers every setting except the lyrics providers, which have [their own commands
 | `settings reset --all` | Reset every setting except the provider settings |
 | `settings info <KEY> [--json]` | What a setting does, the values it takes, its value and its default |
 | `settings path` | Print where the config file is |
-| `settings edit` | Open the config file in `$VISUAL` or `$EDITOR` (or `vi`), then check it. The file is created with the defaults if it doesn't exist yet |
+| `settings edit` | Open the config file in `$VISUAL` or `$EDITOR` (or `vi`, or Notepad on Windows), then check it. The file is created with the defaults if it doesn't exist yet |
 
 `--reveal` shows secret values such as API keys, which are masked otherwise.
 
@@ -271,6 +273,7 @@ What it installs depends on how Rhylo was installed:
 
 - **Install script or prebuilt binary**: downloads the new binary and installs it over the running one. The download is checked with `--version` before it replaces anything.
 - **`.deb`, `.rpm` or pacman package from GitHub**: downloads the new package and installs it with `apt-get`, `dnf` (or `rpm`) or `pacman` through `sudo`, which may ask for your password.
+- **Windows installer or portable zip**: downloads the new installer and lets it replace the running copy without showing a window. When Rhylo is installed for everyone, Windows asks for permission first.
 - **Anything else** (Fedora COPR, Flatpak, AppImage, Nix, other package managers): installs nothing. It prints the new version, how to update that kind of install, and, where there is one, the command to run (such as `sudo dnf upgrade --refresh rhylo`) and the file to download, then exits with 1. It exits with 0 when Rhylo is up to date.
 
 | Option | What it does |
@@ -527,8 +530,45 @@ With `--ndi`, `output` is `null`, `scale` is `--ndi-scale` and an `ndi` object a
 
 ## Talking to the running app
 
-While the app runs, it listens on a socket. By default this is `$XDG_RUNTIME_DIR/rhylo.sock`, or `rhylo.sock` in the state folder when there's no runtime folder or a base directory is in use. `now-playing`, `library use` and `library add --temporary` ask the app through it. After `settings`, `providers` and `library` commands, the app is told to reload, so changes show up right away. Use `--socket`, or the same `--base-directory`, to talk to an app started with another one.
+While the app runs, it listens on a socket. By default this is `$XDG_RUNTIME_DIR/rhylo.sock`, or `rhylo.sock` in the state folder when there's no runtime folder or a base directory is in use. `now-playing`, `library use` and `library add --temporary` ask the app through it. After `settings`, `providers` and `library` commands, the app is told to reload, so changes show up right away. On Windows it's a named pipe instead of a file; `rhylo paths socket` prints its name. Use `--socket`, or the same `--base-directory`, to talk to an app started with another one.
 
 When a second Rhylo starts while one is running, the first keeps the socket. A leftover socket from an app that crashed is replaced, but anything else at that path, such as a regular file, is left alone, and the app then doesn't listen at all.
 
 The app also reloads `config.json` on its own when the file changes, for example after you save it in an editor. Turn that off in Settings → About → Live reload config (`general.liveReload`). A file with a mistake is ignored, and the app keeps its current settings until you fix it.
+
+## On Windows
+
+Every command works on Windows except `rhylo tui` and `rhylo widget`, which say they aren't supported there yet and exit with 1.
+
+The installer doesn't add Rhylo to your `PATH`, so give the whole path to `rhylo.exe`. In PowerShell:
+
+```powershell
+$rhylo = "$env:LOCALAPPDATA\Programs\Rhylo\rhylo.exe"
+& $rhylo settings set desktop.scenery still
+& $rhylo now-playing | Out-String
+```
+
+That is where Rhylo goes when it's installed just for you. For everyone it is `$env:ProgramFiles\Rhylo`.
+
+Rhylo is a window app, so PowerShell and the Command Prompt don't wait for it: the prompt can come back before the output does. Piping the output makes them wait: `| Out-String` in PowerShell, as in the last line above, or `| more` in the Command Prompt.
+
+## The Windows installer
+
+`rhylo-vX.Y.Z-x86_64-windows-setup.exe` can install Rhylo without showing its window, for scripts:
+
+| Option | What it does |
+| --- | --- |
+| `-s`, `--silent` | Install without showing the installer. Installing for everyone still shows the Windows permission prompt, unless it's started as administrator |
+| `--scope <user\|machine>` | Install just for you (`user`) or for everyone on this PC (`machine`). Default: the same as the copy that is already installed, or `user` |
+| `--dir <DIR>` | Install into this folder |
+| `--no-desktop-shortcut` | Don't add a desktop shortcut |
+
+Without `--silent`, the other options are what the installer starts out with.
+
+An installed copy removes itself with `rhylo.exe uninstall`, which is also what Windows Settings runs. It takes `--silent`, and `--delete-data` to delete the settings, library and cache as well.
+
+Both exit with 0 when they worked, 1 when they failed and 2 when the permission prompt was dismissed. `uninstall` hands over to a temporary copy of itself and returns before the files are gone, so its exit code only says that it started.
+
+```powershell
+Start-Process .\rhylo-vX.Y.Z-x86_64-windows-setup.exe -ArgumentList '--silent', '--scope', 'user' -Wait
+```

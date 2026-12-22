@@ -307,7 +307,11 @@ pub fn provider_page(id: &str) -> Vec<Item> {
             ),
             item(
                 "Verification",
-                "When Spicy Lyrics only accepts its client SDK, Rhylo runs it in a small built-in web view (WebKitGTK) in the background. When it needs a click, the desktop app shows the box in a Quick check dialog; the terminal and the widget open a small verification window. The helper stops after Keep check for and as soon as Spicy Lyrics is turned off. Secret keys (sl_sk_) never need it.",
+                if cfg!(windows) {
+                    "When Spicy Lyrics only accepts its client SDK, Rhylo runs it in a small web view (Microsoft Edge WebView2) in the background. When it needs a click, the box shows up in a Quick check dialog. The helper stops after Keep check for and as soon as Spicy Lyrics is turned off. Secret keys (sl_sk_) never need it."
+                } else {
+                    "When Spicy Lyrics only accepts its client SDK, Rhylo runs it in a small built-in web view (WebKitGTK) in the background. When it needs a click, the desktop app shows the box in a Quick check dialog; the terminal and the widget open a small verification window. The helper stops after Keep check for and as soon as Spicy Lyrics is turned off. Secret keys (sl_sk_) never need it."
+                },
                 Kind::Info,
             ),
             item(
@@ -982,7 +986,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "player.target",
                     "Fixed player",
-                    "Process name, MPRIS bus name or player identity to follow in fixed mode, e.g. spotifast.",
+                    crate::player::words::TARGET,
                     Kind::Text {
                         get: |c| c.player.target.clone(),
                         set: |c, v| c.player.target = v.trim().to_string(),
@@ -993,7 +997,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 ),
                 item(
                     "Pick a running player…",
-                    "Choose from the players currently on the media bus.",
+                    crate::player::words::RUNNING,
                     Kind::Action(SettingsAction::PickPlayer),
                 ),
                 setting(

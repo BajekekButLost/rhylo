@@ -217,6 +217,7 @@ pub struct Ndi {
     pub ndi_scale: Option<String>,
 }
 
+#[cfg(not(windows))]
 impl WidgetArgs {
     pub fn options(&self) -> Result<crate::widget::Options, String> {
         let mut out = crate::widget::Options::default();

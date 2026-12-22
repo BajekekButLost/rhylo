@@ -62,6 +62,12 @@ impl Icon {
     pub const COPY: Icon = Icon('\u{e09e}');
     pub const SEARCH: Icon = Icon('\u{e151}');
     pub const GAUGE:Icon = Icon('\u{e1bf}');
+    #[cfg(any(windows, test))]
+    pub const USER: Icon = Icon('\u{e19f}');
+    #[cfg(any(windows, test))]
+    pub const USERS: Icon = Icon('\u{e1a4}');
+    #[cfg(any(windows, test))]
+    pub const FOLDER: Icon = Icon('\u{e0d7}');
 
     pub fn section(title: &str) -> Icon {
         match title {

@@ -1,12 +1,17 @@
+#[cfg(not(windows))]
 mod ffi;
+#[cfg(not(windows))]
 mod host;
+#[cfg(not(windows))]
 mod reclaim;
 mod server;
+#[cfg(windows)]
+#[path = "webview2.rs"]
+mod host;
 
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufRead, Write};
-use std::os::fd::FromRawFd;
 use std::sync::Mutex;
 
 pub const PORTS: std::ops::RangeInclusive<u16> = 47815..=47824;
@@ -86,7 +91,12 @@ pub enum Outbound {
 
 static OUT: Mutex<Option<File>> = Mutex::new(None);
 
+#[cfg(windows)]
+fn claim_stdout() {}
+
+#[cfg(not(windows))]
 fn claim_stdout() {
+    use std::os::fd::FromRawFd;
     let fd = unsafe { libc::fcntl(1, libc::F_DUPFD_CLOEXEC, 3) };
     if fd < 0 {
         return;

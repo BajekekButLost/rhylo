@@ -60,6 +60,17 @@ pub fn is_paste(key: &Key, mods: ModifiersState) -> bool {
         || matches!(key, Key::Named(NamedKey::Insert)) && mods.shift_key()
 }
 
+#[cfg(windows)]
+pub fn copy(text: &str) -> Result<(), String> {
+    if crate::win::clipboard::write(text) { Ok(()) } else { Err("Could not copy to the clipboard".into()) }
+}
+
+#[cfg(windows)]
+pub fn open_url(url: &str) {
+    crate::win::open(url);
+}
+
+#[cfg(not(windows))]
 pub fn copy(text: &str) -> Result<(), String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -96,6 +107,7 @@ pub fn copy(text: &str) -> Result<(), String> {
     Err(format!("Could not copy: install {}", missing.join(" or ")))
 }
 
+#[cfg(not(windows))]
 pub fn open_url(url: &str) {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     let _ = std::process::Command::new(opener)

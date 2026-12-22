@@ -78,7 +78,6 @@ pub struct Perf {
 
 impl Default for Perf {
     fn default() -> Self {
-        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
         Self {
             frames: VecDeque::with_capacity(HISTORY),
             cpu: VecDeque::with_capacity(CPU_HISTORY),
@@ -86,7 +85,7 @@ impl Default for Perf {
             last_sample: None,
             last_proc: None,
             last_total: None,
-            ticks: if ticks > 0 { ticks as f32 } else { 100.0 },
+            ticks: ticks_per_second(),
         }
     }
 }
@@ -240,6 +239,21 @@ impl Perf {
     }
 }
 
+#[cfg(windows)]
+use crate::win::stats::{memory_mb as read_rss_mb, process as read_self_stat, system as read_total_stat};
+
+#[cfg(windows)]
+fn ticks_per_second() -> f32 {
+    crate::win::stats::TICKS_PER_SECOND
+}
+
+#[cfg(not(windows))]
+fn ticks_per_second() -> f32 {
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if ticks > 0 { ticks as f32 } else { 100.0 }
+}
+
+#[cfg(not(windows))]
 fn read_self_stat() -> Option<(u64, u32)> {
     let raw = std::fs::read_to_string("/proc/self/stat").ok()?;
     let rest = raw.get(raw.rfind(')')? + 2..)?;
@@ -250,6 +264,7 @@ fn read_self_stat() -> Option<(u64, u32)> {
     Some((utime + stime, threads))
 }
 
+#[cfg(not(windows))]
 fn read_total_stat() -> Option<(u64, u64)> {
     let raw = std::fs::read_to_string("/proc/stat").ok()?;
     let line = raw.lines().next()?;
@@ -259,6 +274,7 @@ fn read_total_stat() -> Option<(u64, u64)> {
     Some((all.saturating_sub(idle), all))
 }
 
+#[cfg(not(windows))]
 fn read_rss_mb() -> Option<f32> {
     let raw = std::fs::read_to_string("/proc/self/statm").ok()?;
     let pages: u64 = raw.split_whitespace().nth(1)?.parse().ok()?;

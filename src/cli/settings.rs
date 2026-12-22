@@ -240,13 +240,14 @@ fn edit() -> i32 {
     if !path.exists() {
         super::save_config(&super::load_config());
     }
+    let fallback = if cfg!(windows) { "notepad" } else { "vi" };
     let editor = ["VISUAL", "EDITOR"]
         .iter()
         .filter_map(|v| std::env::var(v).ok())
         .find(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "vi".into());
+        .unwrap_or_else(|| fallback.into());
     let mut parts = editor.split_whitespace();
-    let program = parts.next().unwrap_or("vi");
+    let program = parts.next().unwrap_or(fallback);
     let status = std::process::Command::new(program)
         .args(parts)
         .arg(&path)

@@ -8,7 +8,7 @@
 
 # Rhylo
 
-Synced lyrics for whatever is playing. Rhylo follows your MPRIS player, finds word-synced lyrics for the song and animates them line by line, word by word, in a GPU-drawn window over a soft background made from the album's colours. Prefer the terminal? `rhylo tui` shows the same lyrics there.
+Synced lyrics for whatever is playing, on Linux and Windows. Rhylo follows your music player, finds word-synced lyrics for the song and animates them line by line, word by word, in a GPU-drawn window over a soft background made from the album's colours. Prefer the terminal? On Linux, `rhylo tui` shows the same lyrics there.
 
 Rhylo used to be called Lyrminal. On its first start it brings over your Lyrminal settings, sync choices, offsets and library.
 
@@ -62,7 +62,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 
 ## Features
 
-- **Follows your player** over MPRIS. Works with any MPRIS player and works best with [Spotifast](https://github.com/crmne/spotifast).
+- **Follows your player**: over MPRIS on Linux, where it works best with [Spotifast](https://github.com/crmne/spotifast), and through the Windows media controls on Windows.
 - **Word-, line- and unsynced lyrics** from six sources, all queried at the same time. The best sync wins.
 - **A desktop window** (`rhylo`), drawn on the GPU:
   - **Scenery**: a background that lets the album's colours drift slowly behind the lyrics. It only uses the cover's colours, follows the colours of an animated cover as it plays, and rests while the music is paused.
@@ -82,7 +82,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
   - **See-through window**: lower the window opacity and compositors such as Hyprland blur what is behind it.
   - Your own font, weight and lyrics size, a layout that splits the window into a song half and a lyrics half (either way round) or stacks them.
   - **Performance settings**: a frame rate limit up to 360 fps, even above your screen's refresh rate, a lower one while the window is unfocused, and a choice of what the CPU and the graphics card do.
-- **A terminal mode** (`rhylo tui`) with two renderers:
+- **A terminal mode** (`rhylo tui`, Linux only for now) with two renderers:
   - **Pixel**: real fonts with blur, scaling and glow, drawn with the kitty graphics protocol (the GIFs above).
   - **Cell**: truecolor terminal text that works in any modern terminal. Rhylo falls back to it when the terminal can't show images.
 
@@ -102,7 +102,18 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 
 ## Requirements
 
-- **Linux** with a D-Bus session bus (MPRIS).
+### Windows
+
+- **Windows 11 on x86_64**. Windows 10 (version 1809 or later) should work too, but hasn't been tried.
+- **A graphics card with DirectX 12**. Without one, Windows draws Rhylo on the processor, which works but is slow.
+- **A music player that shows up in the Windows media controls** (the player in the quick settings): Spotify, browsers and most other players.
+- **For Spicy Lyrics** (once it requires its human check): the Microsoft Edge WebView2 Runtime, which comes with Windows 11. Without it, Spicy Lyrics is skipped and the other providers keep working.
+
+`ffmpeg` for animated covers comes with Rhylo. Only the window runs on Windows so far: `rhylo tui` and `rhylo widget` say they aren't supported there yet.
+
+### Linux
+
+- **A D-Bus session bus** (MPRIS).
 - **For the window**: a Wayland or X11 desktop and a graphics driver with Vulkan or OpenGL ES 3 (Mesa, or the NVIDIA driver). With more than one GPU, Rhylo draws on the one your screens are plugged into, unless you pick another in Settings → Performance. A sans-serif font such as Inter, Adwaita Sans, Noto Sans or DejaVu Sans; any other font can be chosen in Settings → Window.
 - **For `rhylo tui`**: a truecolor terminal. For the pixel renderer and cover art, the terminal also needs the kitty graphics protocol, such as kitty, Ghostty or WezTerm. It doesn't work inside tmux or screen. Without it, Rhylo uses the cell renderer and hides the settings that only work with images.
 - **A music player that speaks MPRIS**: Spotifast, Spotify, most browsers, mpv with an MPRIS plugin, and so on.
@@ -112,9 +123,26 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 
 ## Installation
 
-Every release ships prebuilt binaries, `.deb`, `.rpm` and pacman packages, a Flatpak bundle and an AppImage, all for Linux x86_64 and aarch64. Pick whichever suits your system; [Updating](#updating) explains how each one gets new versions.
+Every release ships an installer and a portable zip for Windows x86_64, and prebuilt binaries, `.deb`, `.rpm` and pacman packages, a Flatpak bundle and an AppImage for Linux x86_64 and aarch64. Pick whichever suits your system; [Updating](#updating) explains how each one gets new versions.
 
-### Install script
+### Windows
+
+Download one of these from the [latest release](https://github.com/BajekekButLost/rhylo/releases/latest):
+
+| File | What it is |
+| --- | --- |
+| `rhylo-vX.Y.Z-x86_64-windows-setup.exe` | The installer. It asks whether Rhylo is just for you or for everyone on the PC, where it should go and whether you want a desktop shortcut. Only installing for everyone needs an administrator |
+| `rhylo-vX.Y.Z-x86_64-windows.zip` | The portable version. Unpack it anywhere you can write to and run `rhylo.exe` in the `Rhylo` folder |
+
+Both keep your settings and library in your user folder (see [Files](#files)), so you can switch between them without losing anything.
+
+The files aren't signed, so Windows may warn you about an unknown publisher or show "Windows protected your PC". Click More info → Run anyway to continue. `SHA256SUMS` in the same release lists the checksum of every file.
+
+To remove an installed Rhylo, use Windows Settings → Apps → Installed apps. It asks whether to delete your settings, library and cache too. For the portable version, delete its folder.
+
+The installer can also run without its window; see [CLI.md](CLI.md#the-windows-installer).
+
+### Install script (Linux)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BajekekButLost/rhylo/main/install.sh | sh
@@ -138,7 +166,7 @@ curl -fsSL https://raw.githubusercontent.com/BajekekButLost/rhylo/main/install.s
 
 `RHYLO_VERSION` and `RHYLO_INSTALL_DIR` work the same as `--version` and `--dir`.
 
-### Packages
+### Linux packages
 
 Download the package for your system from the [latest release](https://github.com/BajekekButLost/rhylo/releases/latest). The commands below use x86_64; on ARM, take the `aarch64` file instead. The packages need glibc 2.35 or newer (Debian 12, Ubuntu 22.04, Fedora 36 and later) and list the optional extras (WebKitGTK, `ffmpeg`, `wl-clipboard`) as recommended packages, or optional dependencies on Arch, which `pacman` doesn't install for you.
 
@@ -203,7 +231,7 @@ On NixOS, add the flake as an input and turn on its module:
 
 There's also `rhylo.overlays.default`, which adds `pkgs.rhylo`, and `nix develop` opens a shell with everything needed to build it.
 
-### Prebuilt binary
+### Prebuilt Linux binary
 
 Download `rhylo-vX.Y.Z-x86_64-linux` (or `-aarch64-linux`) from the [latest release](https://github.com/BajekekButLost/rhylo/releases/latest), then:
 
@@ -213,7 +241,7 @@ mv rhylo-v*-x86_64-linux ~/.local/bin/rhylo
 rhylo --version
 ```
 
-Only Linux x86_64 and aarch64 binaries are published. On anything else, build from source.
+On Linux systems other than x86_64 and aarch64, build from source.
 
 ### From source
 
@@ -227,6 +255,8 @@ cargo install --path . --locked
 
 To update, pull and run the same `cargo install` command again.
 
+On Windows you also need the Visual Studio Build Tools with the C++ workload, and either [NASM](https://www.nasm.us) or the environment variable `AWS_LC_SYS_PREBUILT_NASM=1`. A copy you build yourself doesn't come with `ffmpeg`, so animated covers need one on your `PATH`.
+
 ### Updating
 
 Rhylo looks for a new release on GitHub when it starts and every 12 hours while it runs. When the start-up check finds one, the window opens an update dialog with the release notes of every version you would get, where you can update, choose later or skip that version. Later checks only say so and show "update vX.Y.Z" in the status bar; click that to open the same dialog. Settings → Updates shows the same release notes too. In the terminal, press `U` to open Settings → Updates and press Enter there to download it. The same button (or Enter) once more restarts into the new version. Otherwise the new version starts the next time you open Rhylo.
@@ -235,6 +265,9 @@ What updating does depends on how you installed Rhylo:
 
 | Installed with | How it updates |
 | --- | --- |
+| Windows installer, just for you | Downloads the new version and replaces the running copy, without any prompts |
+| Windows installer, for everyone | The same, but Windows asks for permission first |
+| Windows portable zip | Replaces the program in its folder and leaves any other files there alone. Needs write access to the folder |
 | Install script, prebuilt binary | Downloads the new binary for your system, checks it with `--version` and replaces the running copy. Needs write access to the folder Rhylo is in |
 | `.deb`, `.rpm` or pacman package from GitHub | Downloads the new package and installs it with `apt-get`, `dnf` (or `rpm`) or `pacman`, asking for your password first |
 | Fedora COPR | Shows `sudo dnf upgrade --refresh rhylo` to copy and run |
@@ -245,14 +278,14 @@ What updating does depends on how you installed Rhylo:
 | `cargo build` (running from `target/`) | Doesn't update itself; pull and rebuild |
 
 - **Check for updates** (on by default): turn it off and Rhylo never contacts GitHub on its own. Clicking "Rhylo update" (Enter in the terminal) still checks by hand.
-- **Install updates automatically** (off by default): download and install a new release as soon as it is found. Only copies from the install script or a prebuilt binary do this; the others wait for you.
+- **Install updates automatically** (off by default): download and install a new release as soon as it is found. Only copies that update without a prompt do this: the install script, a prebuilt binary, the Windows portable zip and a Windows install that's just for you. The others wait for you.
 
 From a shell, `rhylo update` does the same, and for copies from the install script, `rhylo update --from-source` builds the release on your machine with `cargo` instead. It also works where there's no prebuilt binary. See [CLI.md](CLI.md#rhylo-update) for its options.
 
 ## Quick start
 
 1. Start your music player and play something.
-2. Run `rhylo` to open the window, or `rhylo tui` to stay in the terminal.
+2. Run `rhylo` to open the window, or `rhylo tui` to stay in the terminal. On Windows, open Rhylo from the Start menu, or run `rhylo.exe` if you use the portable version.
 3. On the first launch, a welcome tour walks you through Rhylo.
    - In the window, it plays a demo song ("That's What I Like" by Bruno Mars) so you can try every look on real lyrics. Your own player is left alone until you finish, and nothing from the demo is cached. The tour sits beside the part of the window it's talking about and pushes the song and lyrics aside as it moves. It covers:
      - the lyric style (Rise or Flow),
@@ -289,6 +322,8 @@ Commands:
 Options choose other locations for the config file, the state file, the cache and the library (`--config`, `--state-file`, `--cache-dir`, `--library-dir`, `--base-directory`). Others start the app with temporary settings that are locked in the app and never saved (`--set`, `--renderer`, `--style`, `--preset`, `--player`, `--offset`, `--no-controls`).
 
 Every command, option and output format is described in **[CLI.md](CLI.md)**. `rhylo --help` and `rhylo <command> --help` list them too.
+
+On Windows, every command except `tui` and `widget` works. Rhylo isn't added to your `PATH` there; see [CLI.md](CLI.md#on-windows).
 
 `rhylo widget` puts the lyrics on a layer-shell surface for Wayland bars and shells; **[QML.md](QML.md)** shows how to build it into a Quickshell config. `rhylo widget --full` shows the whole fullscreen view there, with the cover, animated artwork and controls, and every part can be turned on or off by itself. `rhylo widget --ndi` streams them with transparency over the NDI protocol.
 
@@ -370,11 +405,11 @@ Spicy Lyrics now only gives its lyrics to apps that use its official SDK, and th
 **How it works:**
 
 - As long as Spicy Lyrics still answers Rhylo directly, nothing changes. There's no check and no extra memory use.
-- Once it stops answering directly, Rhylo starts a small helper in the background. The helper runs Spicy Lyrics' SDK in a built-in web view (WebKitGTK) and sends every Spicy Lyrics request through it.
+- Once it stops answering directly, Rhylo starts a small helper in the background. The helper runs Spicy Lyrics' SDK in a built-in web view (WebKitGTK on Linux, Microsoft Edge WebView2 on Windows) and sends every Spicy Lyrics request through it.
 - Most of the time you only see a check when the helper first starts. In the window, a **Quick check** dialog shows the "Verify you are human" box; click it and the lyrics load. In `rhylo tui` and `rhylo widget`, a small "Spicy Lyrics verification" window opens instead.
 - A passed check lasts up to 6 hours. Songs you play in that time need no new check.
 
-**What it costs:**
+**What it costs** (measured on Linux; on Windows the idle page is closed after five seconds too, but the numbers differ):
 
 - While a Spicy Lyrics request runs, the helper uses about 160–170 MB of memory for a few seconds.
 - Five seconds after the last request, it closes its page and hands its idle memory back to the system. It then sits at about 55 MB, plus a little in zram or swap. Without a systemd user session or without zram or swap, that's about 110 MB.
@@ -409,7 +444,7 @@ Click Library in the window's status bar (or press `L`) to open the library. It 
 
 - **File**: starts in your default folder, set in Settings → Providers → Local library or during the welcome tour.
 - **URL**: any `http://` or `https://` address that returns a lyrics file.
-- **Clipboard**: needs `wl-paste`, `xclip` or `xsel`.
+- **Clipboard**: needs `wl-paste`, `xclip` or `xsel` on Linux.
 
 **Saved or temporary:**
 
@@ -479,7 +514,7 @@ In Settings → Window:
 | Notification position | Where short messages appear: `top`, `bottom` (the default) or a corner. They move aside so they never cover the controls |
 | Style switch | Shows a Rise / Flow switch in the status bar (off by default) |
 | Background vocals button | Shows a button in the status bar that hides or shows background vocals when the song has them (off by default) |
-| Volume slider | Shows a volume slider with the playback controls, under them in the side by side layout and next to the progress bar when stacked (on by default). It only appears when the player lets Rhylo change its volume |
+| Volume slider | Shows a volume slider with the playback controls, under them in the side by side layout and next to the progress bar when stacked (on by default). It only appears when the player lets Rhylo change its volume, which Windows doesn't offer, so it never shows there |
 | Lyrics size | Size of the lyrics in points (40 by default). The interface follows your display scale |
 | Font / Font weight | Font family and weight of the lyrics and the interface. An empty font picks a clean sans-serif font that is installed |
 | Depth of field | Lines further from the one being sung drift slightly out of focus |
@@ -579,7 +614,7 @@ In Settings → Lyrics:
 
 ## Playback controls
 
-Settings → Controls → Playback controls (on by default) lets Rhylo play, pause, seek and skip through MPRIS. Turn it off to keep Rhylo read-only. While it's on, you can also:
+Settings → Controls → Playback controls (on by default) lets Rhylo play, pause, seek and skip through MPRIS or the Windows media controls. Turn it off to keep Rhylo read-only. While it's on, you can also:
 
 - set how far `h` / `l` seek (Seek step),
 - click or drag the progress bar,
@@ -588,7 +623,7 @@ Settings → Controls → Playback controls (on by default) lets Rhylo play, pau
 ### Choosing a player
 
 - **Auto** (the default) follows whichever player is playing, preferring the ones in "Preferred players" (by default `spotifast, spotify`).
-- **Fixed** only follows one player, named by process, MPRIS bus name or identity, such as `spotifast`.
+- **Fixed** only follows one player, named by process, MPRIS bus name or identity, such as `spotifast`. On Windows, use its process name, app ID or name, such as `spotify`.
 
 Press `p` to pick from the players that are running right now.
 
@@ -604,6 +639,17 @@ Press `p` to pick from the players that are running right now.
 | `~/.local/share/rhylo/spicy-webview/` | The Spicy Lyrics helper's web data (cookies, storage). Settings → Providers → Spicy Lyrics → Clear check deletes it |
 | `$XDG_RUNTIME_DIR/rhylo.sock` | The socket the running app answers `rhylo` commands on |
 
+On Windows, the installed and the portable version share these:
+
+| Path | What's in it |
+| --- | --- |
+| `%APPDATA%\rhylo\config.json` | Settings |
+| `%APPDATA%\rhylo\library\` | Your saved syncs |
+| `%APPDATA%\rhylo\artwork\` | The animated artwork you added yourself |
+| `%LOCALAPPDATA%\rhylo\state.json` | Per-track offsets, chosen syncs and the rest of the state |
+| `%LOCALAPPDATA%\rhylo\spicy-webview\` | The Spicy Lyrics helper's web data |
+| `%LOCALAPPDATA%\rhylo\cache\` | Cached lyrics, lookups and animated covers |
+
 On the first start with these default paths, when `~/.config/rhylo/config.json` doesn't exist yet, Rhylo copies the settings, state and library of Lyrminal (its old name) from the matching `lyrminal` folders. Lyrminal's files are left as they are.
 
 The paths follow your `XDG_*` directories when those are set. With `--base-directory <dir>` or `--temp-base-directory`, they go under that folder instead (`<dir>/.config/rhylo/config.json`, `<dir>/.local/state/rhylo/state.json` and so on), which is handy for trying a fresh install without touching your own settings. Each path can also be moved on its own; see [CLI.md](CLI.md#global-options). `rhylo paths` prints where they are.
@@ -616,14 +662,19 @@ Settings are best changed in the app or with `rhylo settings`, but the file is p
 
 **"No player" or the wrong player is followed**
 
-- Make sure your player is running and exposes MPRIS.
+- Make sure your player is running and exposes MPRIS. On Windows, it has to show up in the media controls in the quick settings (`Win+A`).
 - Press `p` to pick it, or set a fixed player in Settings → Player.
+
+**Animated covers don't show up for music from a browser on Windows**
+
+- Microsoft Edge doesn't tell Windows which album is playing, and Rhylo needs the album to find its animated cover. Other browsers may do the same. The player's own app usually passes it on.
 
 **The window stays black or empty, or doesn't open**
 
-- Make sure your graphics driver has Vulkan or OpenGL ES 3 support (for Mesa, the `vulkan-radeon`, `vulkan-intel` or `mesa` packages; for NVIDIA, its own driver).
-- With more than one GPU, Rhylo draws on the one your screens are plugged into. To try another, run `rhylo settings set desktop.graphicsCard integrated` (or `dedicated`, or `automatic` to go back) and start Rhylo again. You can also pass the driver to use, e.g. `VK_LOADER_DRIVERS_SELECT='*nvidia*' rhylo`.
-- `rhylo tui` keeps working in a terminal either way.
+- On Windows, install the newest driver for your graphics card.
+- On Linux, make sure your graphics driver has Vulkan or OpenGL ES 3 support (for Mesa, the `vulkan-radeon`, `vulkan-intel` or `mesa` packages; for NVIDIA, its own driver).
+- With more than one GPU, Rhylo draws on the one your screens are plugged into. To try another, run `rhylo settings set desktop.graphicsCard integrated` (or `dedicated`, or `automatic` to go back) and start Rhylo again. On Linux you can also pass the driver to use, e.g. `VK_LOADER_DRIVERS_SELECT='*nvidia*' rhylo`.
+- On Linux, `rhylo tui` keeps working in a terminal either way.
 
 **The pixel renderer or cover art doesn't show in `rhylo tui`**
 
@@ -642,7 +693,7 @@ Settings are best changed in the app or with `rhylo settings`, but the file is p
 - Press `R` to try again without the cache, or `s` to search all providers.
 - You can always add your own sync with `L`.
 
-**The clipboard import fails**
+**The clipboard import fails on Linux**
 
 - Install `wl-paste` (Wayland), `xclip` or `xsel`.
 

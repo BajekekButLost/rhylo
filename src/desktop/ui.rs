@@ -106,7 +106,10 @@ pub struct Ink {
 
 impl Ink {
     pub fn of(app: &App) -> Self {
-        let accent = if app.artwork.is_some() && app.cfg.appearance.album_theming { app.theme.accent } else { BRAND };
+        Self::with(if app.artwork.is_some() && app.cfg.appearance.album_theming { app.theme.accent } else { BRAND })
+    }
+
+    pub fn with(accent: Rgb) -> Self {
         let text = Rgb::new(0.97, 0.97, 0.99).mix(accent, 0.05);
         Self {
             text,
@@ -1777,7 +1780,7 @@ impl Ui {
             }
             LyricsState::NoPlayer => (
                 "No music player found".to_string(),
-                app.player_error.clone().unwrap_or_else(|| "Start Spotify, spotifast or any MPRIS player and Rhylo follows it.".into()),
+                app.player_error.clone().unwrap_or_else(|| crate::player::words::START.into()),
                 false,
             ),
             LyricsState::NoTrack => ("Nothing is playing".to_string(), "Play a song and its lyrics show up here.".to_string(), false),

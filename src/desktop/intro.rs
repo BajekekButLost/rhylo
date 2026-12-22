@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -32,7 +32,7 @@ struct Decoder {
 
 impl Decoder {
     fn start(px: u32) -> Option<Self> {
-        let mut child = Command::new("ffmpeg")
+        let mut child = crate::tools::ffmpeg()
             .args(["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-map", "0:v:0", "-an", "-sn", "-vf"])
             .arg(format!("scale={px}:{px}:out_range=tv:flags=lanczos"))
             .args(["-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"])

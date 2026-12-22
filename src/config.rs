@@ -836,6 +836,13 @@ pub fn set_socket(path: PathBuf) {
     let _ = SOCKET.set(path);
 }
 
+#[cfg(windows)]
+pub fn socket_path() -> PathBuf {
+    let path = SOCKET.get().cloned().unwrap_or_else(|| state_dir().join("rhylo.sock"));
+    crate::ipc::link::name(&path)
+}
+
+#[cfg(not(windows))]
 pub fn socket_path() -> PathBuf {
     if let Some(path) = SOCKET.get() {
         return path.clone();
@@ -897,7 +904,8 @@ pub fn cache_dir() -> PathBuf {
     if let Some(dir) = CACHE_DIR.get() {
         return dir.clone();
     }
-    user_dir(".cache", dirs::cache_dir().or_else(|| Some(std::env::temp_dir())))
+    let dir = user_dir(".cache", dirs::cache_dir().or_else(|| Some(std::env::temp_dir())));
+    if cfg!(windows) { dir.join("cache") } else { dir }
 }
 
 pub fn data_dir() -> PathBuf {
@@ -910,7 +918,7 @@ pub fn state_dir() -> PathBuf {
 
 pub fn prepare_base_dir(dir: &Path) -> Result<PathBuf> {
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let dir = fs::canonicalize(dir).with_context(|| format!("opening {}", dir.display()))?;
+    let dir = crate::tools::real_path(dir).with_context(|| format!("opening {}", dir.display()))?;
     if !dir.is_dir() {
         anyhow::bail!("{} is not a directory", dir.display());
     }

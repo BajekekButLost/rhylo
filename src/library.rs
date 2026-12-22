@@ -210,12 +210,20 @@ async fn fetch_url(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Strin
     Ok(out)
 }
 
+#[cfg(windows)]
+fn read_clipboard_blocking() -> Result<String, String> {
+    match crate::win::clipboard::read() {
+        Some(text) if text.len() > MAX_BYTES => Err("the clipboard holds more than 8 MB".into()),
+        Some(text) if !text.is_empty() => Ok(text),
+        _ => Err("the clipboard is empty".into()),
+    }
+}
+
+#[cfg(not(windows))]
 fn clipboard_commands() -> Vec<Vec<&'static str>> {
     let mut cmds: Vec<Vec<&'static str>> = Vec::new();
     if cfg!(target_os = "macos") {
         cmds.push(vec!["pbpaste"]);
-    } else if cfg!(windows) {
-        cmds.push(vec!["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"]);
     } else {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
             cmds.push(vec!["wl-paste", "--no-newline"]);
@@ -229,6 +237,7 @@ fn clipboard_commands() -> Vec<Vec<&'static str>> {
     cmds
 }
 
+#[cfg(not(windows))]
 fn read_clipboard_blocking() -> Result<String, String> {
     let mut missing = Vec::new();
     for cmd in clipboard_commands() {

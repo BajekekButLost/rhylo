@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 pub const MARKER: &str = "share/rhylo/origin";
+pub const WINDOWS_MARKER: &str = "rhylo-origin";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Manager {
@@ -12,7 +13,34 @@ pub enum Manager {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Package {
+    Portable,
+    Setup { machine: bool },
+}
+
+impl Package {
+    pub fn marker(self) -> &'static str {
+        match self {
+            Package::Portable => "portable",
+            Package::Setup { machine: false } => "setup-user",
+            Package::Setup { machine: true } => "setup-machine",
+        }
+    }
+
+    pub fn machine(self) -> bool {
+        self == Package::Setup { machine: true }
+    }
+
+    fn read(marker: &str) -> Option<Self> {
+        [Package::Portable, Package::Setup { machine: false }, Package::Setup { machine: true }]
+            .into_iter()
+            .find(|p| p.marker() == marker)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
+    Windows(Package),
     Dev,
     Standalone,
     AppImage,
@@ -27,9 +55,22 @@ pub enum Origin {
 pub fn current() -> Origin {
     static ORIGIN: OnceLock<Origin> = OnceLock::new();
     *ORIGIN.get_or_init(|| {
-        let exe = std::env::current_exe().ok().map(|e| std::fs::canonicalize(&e).unwrap_or(e));
+        let exe = std::env::current_exe().ok().map(|e| crate::tools::real_path(&e).unwrap_or(e));
+        #[cfg(windows)]
+        return exe.as_deref().map_or(Origin::Windows(Package::Portable), on_windows);
+        #[cfg(not(windows))]
         detect(exe.as_deref(), &|k| std::env::var_os(k), &|p| std::fs::read_to_string(p).ok())
     })
+}
+
+#[cfg(windows)]
+fn on_windows(exe: &Path) -> Origin {
+    if crate::update::is_dev_build(exe) {
+        return Origin::Dev;
+    }
+    let dir = exe.parent().unwrap_or(exe);
+    let package = std::fs::read_to_string(dir.join(WINDOWS_MARKER)).ok().and_then(|m| Package::read(m.trim()));
+    Origin::Windows(package.unwrap_or(Package::Portable))
 }
 
 pub fn detect(exe: Option<&Path>, env: &dyn Fn(&str) -> Option<OsString>, read: &dyn Fn(&Path) -> Option<String>) -> Origin {
@@ -79,10 +120,18 @@ pub fn on_path(tool: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(tool).is_file()))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Consent {
+    pub before: &'static str,
+    pub during: &'static str,
+    pub after: &'static str,
+}
+
 impl Origin {
     pub fn asset_name(self, tag: &str, arch: &str) -> Option<String> {
         let ext = match self {
             Origin::Standalone => return Some(format!("rhylo-{tag}-{arch}-linux")),
+            Origin::Windows(_) => return Some(format!("rhylo-{tag}-{arch}-windows-setup.exe")),
             Origin::Release(Manager::Pacman) => "pkg.tar.zst",
             Origin::Release(Manager::Rpm) => "rpm",
             Origin::Release(Manager::Deb) => "deb",
@@ -94,16 +143,34 @@ impl Origin {
     }
 
     pub fn installs(self) -> bool {
-        matches!(self, Origin::Standalone | Origin::Release(_))
+        matches!(self, Origin::Standalone | Origin::Release(_) | Origin::Windows(_))
     }
 
     pub fn auto_installs(self) -> bool {
-        self == Origin::Standalone
+        self == Origin::Standalone || matches!(self, Origin::Windows(p) if !p.machine())
+    }
+
+    pub fn consent(self) -> Option<Consent> {
+        match self {
+            Origin::Release(_) => Some(Consent {
+                before: "asking for your password",
+                during: "confirm with your password",
+                after: "You'll be asked for your password.",
+            }),
+            Origin::Windows(p) if p.machine() => Some(Consent {
+                before: "asking for permission",
+                during: "confirm the Windows prompt",
+                after: "Windows will ask for permission.",
+            }),
+            _ => None,
+        }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Origin::Dev => "a development build",
+            Origin::Windows(Package::Portable) => "the portable version",
+            Origin::Windows(Package::Setup { .. }) => "the Windows installer",
             Origin::Standalone => "the Rhylo installer",
             Origin::AppImage => "an AppImage",
             Origin::Flatpak { .. } => "a Flatpak",
@@ -141,6 +208,7 @@ impl Origin {
             Origin::Aur { .. } => "Rhylo came from the AUR. Update it with your AUR helper using this command.",
             Origin::Copr => "Rhylo came from the Fedora COPR. Update it with dnf using this command.",
             Origin::System => "Rhylo was installed by your system's package manager. Update it from there.",
+            Origin::Windows(_) => "This release has no Windows download yet. Try again in a while.",
             Origin::Standalone | Origin::Release(_) => "There is no prebuilt package for this system yet. Rerun install.sh with --from-source to build it.",
         }
     }
@@ -188,12 +256,27 @@ mod tests {
         assert_eq!(Origin::Flatpak { user: true }.asset_name("v1.2.2", "x86_64").as_deref(), Some("rhylo-v1.2.2-x86_64.flatpak"));
         assert_eq!(Origin::AppImage.asset_name("v1.2.2", "x86_64").as_deref(), Some("rhylo-v1.2.2-x86_64.AppImage"));
         assert_eq!(Origin::Copr.asset_name("v1.2.2", "x86_64"), None);
-        assert_eq!(
+        let windows = |p| Origin::Windows(p).asset_name("v1.2.2", "x86_64").unwrap();
+        assert_eq!(windows(Package::Portable), "rhylo-v1.2.2-x86_64-windows-setup.exe");
+        assert_eq!(windows(Package::Setup { machine: true }), "rhylo-v1.2.2-x86_64-windows-setup.exe");        assert_eq!(
             Origin::Flatpak { user: true }.command(Some("rhylo-v1.2.2-x86_64.flatpak")).as_deref(),
             Some("flatpak install --user --reinstall ~/Downloads/rhylo-v1.2.2-x86_64.flatpak")
         );
         assert_eq!(Origin::Copr.command(None).as_deref(), Some("sudo dnf upgrade --refresh rhylo"));
         assert!(Origin::Release(Manager::Rpm).installs() && !Origin::Release(Manager::Rpm).auto_installs());
         assert!(!Origin::AppImage.installs() && !Origin::Flatpak { user: false }.installs());
+    }
+
+    #[test]
+    fn windows_copies_update_quietly_unless_they_belong_to_everyone() {
+        for (package, quiet) in [
+            (Package::Portable, true),
+            (Package::Setup { machine: false }, true),            (Package::Setup { machine: true }, false),        ] {
+            let origin = Origin::Windows(package);
+            assert!(origin.installs());
+            assert_eq!((origin.auto_installs(), origin.consent().is_none()), (quiet, quiet), "{package:?}");
+        }
+        assert_eq!(Package::read("setup-machine"), Some(Package::Setup { machine: true }));
+        assert_eq!(Package::read("mystery"), None);
     }
 }
