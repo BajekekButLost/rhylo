@@ -139,6 +139,10 @@ pub fn parts(cfg: &Config, opts: &Options) -> Parts {
     }
 }
 
+fn plain(parts: &Parts, opts: &Options) -> bool {
+    parts.only_lyrics() && !opts.full
+}
+
 impl View {
     pub fn new(wake: Wake, client: reqwest::Client) -> Self {
         let mut ui = Ui::default();
@@ -233,7 +237,7 @@ impl View {
             now: ctx.now,
             dt: ctx.dt,
             wall: ctx.wall,
-            fullscreen: false,
+            fullscreen: opts.full,
             cursor: None,
             cursor_hidden: true,
             family: text::ui_family(&cfg.desktop.ui_font_family),
@@ -279,7 +283,7 @@ impl View {
         };
         self.next_tick = None;
         let shown = parts(&cfg, opts);
-        if !shown.only_lyrics() {
+        if !plain(&shown, opts) {
             animating |= self.build_ui(app, text, opts, cfg, shown, content, ctx);
             if opts.background == Fill::Solid {
                 let c = opts.background_color;

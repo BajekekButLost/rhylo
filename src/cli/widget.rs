@@ -40,6 +40,8 @@ pub struct WidgetArgs {
     #[command(flatten)]
     pub session: Session,
     #[command(flatten)]
+    pub whole: Whole,
+    #[command(flatten)]
     pub parts: Parts,
     #[command(flatten)]
     pub placement: Placement,
@@ -60,27 +62,34 @@ pub struct WidgetArgs {
 }
 
 #[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Fullscreen")]
+pub struct Whole {
+    #[arg(long, help = "Show Rhylo's whole fullscreen view: covers the monitor on the overlay layer, with the scenery behind and every part following the app's settings. Any other flag still wins, e.g. --layer background or --volume off")]
+    pub full: bool,
+}
+
+#[derive(Args, Debug, Default)]
 #[command(next_help_heading = "Parts (on, off, or auto to follow the app's settings; just the flag means on)")]
 pub struct Parts {
-    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The album cover [default: off]")]
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The album cover [default: off, auto with --full]")]
     pub cover: Option<String>,
     #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "Play the cover's animated artwork when there is one; needs ffmpeg and the cover [default: auto]")]
     pub animated_cover: Option<String>,
-    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The song's title and artists [default: off]")]
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The song's title and artists [default: off, auto with --full]")]
     pub title: Option<String>,
     #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "Where the lyrics come from, next to the title; off moves it under the lyrics [default: auto]")]
     pub source: Option<String>,
-    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The progress bar and times [default: off]")]
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The progress bar and times [default: off, auto with --full]")]
     pub progress: Option<String>,
-    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The previous, play and next buttons [default: off]")]
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The previous, play and next buttons [default: off, auto with --full]")]
     pub buttons: Option<String>,
     #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The shuffle and repeat buttons, in the side by side layout; auto shows them with the other buttons [default: auto]")]
     pub modes: Option<String>,
-    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The volume slider, when the player has a volume and there is room [default: off]")]
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The volume slider, when the player has a volume and there is room [default: off, auto with --full]")]
     pub volume: Option<String>,
     #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "The lyrics; off leaves a now playing card [default: on]")]
     pub lyrics: Option<String>,
-    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "Messages such as “Looking for lyrics” or “Nothing is playing” [default: off]")]
+    #[arg(long, value_name = "on|off|auto", num_args = 0..=1, default_missing_value = "on", help = "Messages such as “Looking for lyrics” or “Nothing is playing” [default: off, auto with --full]")]
     pub messages: Option<String>,
 }
 
@@ -106,11 +115,11 @@ pub struct Placement {
 pub struct Layout {
     #[arg(long, value_name = "N", help = "Show at most this many lines around the current one; 1 makes a single-line karaoke strip, 0 fills the widget [default: 0]")]
     pub lines: Option<String>,
-    #[arg(long, value_name = "0..1|auto", help = "Where the current line sits, from 0 (top) to 1 (bottom); auto is the app's spot [default: 0.5]")]
+    #[arg(long, value_name = "0..1|auto", help = "Where the current line sits, from 0 (top) to 1 (bottom); auto is the app's spot [default: 0.5, auto with --full]")]
     pub focus: Option<String>,
     #[arg(long, value_name = "left|center|right", help = "Line up the lyrics on this side [default: the app's alignment]")]
     pub align: Option<String>,
-    #[arg(long, value_name = "PX|auto", help = "Space between the widget's edges and the lyrics in pixels; auto is the app's own margin [default: 16]")]
+    #[arg(long, value_name = "PX|auto", help = "Space between the widget's edges and the lyrics in pixels; auto is the app's own margin [default: 16, auto with --full]")]
     pub padding: Option<String>,
     #[arg(long, value_name = "EDGES", help = "Soft gradient on these edges of the lyrics area so lines don't appear out of nowhere, like in the app: top, bottom, top,bottom, all or none [default: top,bottom]")]
     pub inner_fade: Option<String>,
@@ -217,6 +226,7 @@ impl WidgetArgs {
         let on = |flag: bool| flag.then(|| "on".to_string());
         let s = &self.parts;
         [
+            ("full", on(self.whole.full)),
             ("cover", s.cover.clone()),
             ("animated-cover", s.animated_cover.clone()),
             ("title", s.title.clone()),

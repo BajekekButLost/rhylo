@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::anim::Rgb;
 use crate::render::TextAlign;
 use crate::setting_keys::parse_bool;
@@ -38,6 +40,7 @@ pub const NAMES: &[&str] = &[
     "ndi",
     "ndi-fps",
     "ndi-scale",
+    "full",
     "cover",
     "animated-cover",
     "title",
@@ -49,6 +52,8 @@ pub const NAMES: &[&str] = &[
     "lyrics",
     "messages",
 ];
+
+const NDI_FULL_SIZE: (u32, u32) = (1920, 1080);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Show {
@@ -104,8 +109,9 @@ impl Part {
         Self::ALL.iter().find(|p| p.name() == name).copied()
     }
 
-    fn preset(self) -> Show {
+    fn preset(self, full: bool) -> Show {
         match self {
+            _ if full => Show::Auto,
             Part::AnimatedCover => Show::Auto,
             Part::Source => Show::Auto,
             Part::Modes => Show::Auto,
@@ -182,7 +188,9 @@ pub struct Options {
     pub ndi: Option<String>,
     pub ndi_fps: f32,
     pub ndi_scale: f32,
+    pub full: bool,
     parts: Vec<Show>,
+    given: BTreeSet<&'static str>,
 }
 
 impl Default for Options {
@@ -223,7 +231,9 @@ impl Default for Options {
             ndi: None,
             ndi_fps: 60.0,
             ndi_scale: 1.0,
-            parts: Part::ALL.iter().map(|p| p.preset()).collect(),
+            full: false,
+            parts: Part::ALL.iter().map(|p| p.preset(false)).collect(),
+            given: BTreeSet::new(),
         }
     }
 }
@@ -337,6 +347,50 @@ impl Options {
         self.parts[part as usize]
     }
 
+    fn apply_preset(&mut self) {
+        let base = if self.full {
+            Self {
+                layer: Layer::Overlay,
+                anchor: Edges { top: true, bottom: true, left: true, right: true },
+                margin: [0; 4],
+                size: if self.ndi.is_some() { NDI_FULL_SIZE } else { (0, 0) },
+                focus: None,
+                padding: None,
+                background: Fill::Scenery,
+                ..Self::default()
+            }
+        } else {
+            Self::default()
+        };
+        let free = |name: &str| !self.given.contains(name);
+        if free("layer") {
+            self.layer = base.layer;
+        }
+        if free("anchor") {
+            self.anchor = base.anchor;
+        }
+        if free("margin") {
+            self.margin = base.margin;
+        }
+        if free("size") {
+            self.size = base.size;
+        }
+        if free("focus") {
+            self.focus = base.focus;
+        }
+        if free("padding") {
+            self.padding = base.padding;
+        }
+        if free("background") {
+            self.background = base.background;
+        }
+        for part in Part::ALL {
+            if !self.given.contains(part.name()) {
+                self.parts[*part as usize] = part.preset(self.full);
+            }
+        }
+    }
+
     pub fn placement_error(&self) -> Option<String> {
         if self.ndi.is_some() {
             return (self.size.0 == 0 || self.size.1 == 0).then(|| "NDI streams need a fixed --size; 0 only stretches a layer surface between anchors".into());
@@ -432,6 +486,7 @@ impl Options {
             },
             "ndi-fps" => trim(self.ndi_fps),
             "ndi-scale" => trim(self.ndi_scale),
+            "full" => if self.full { "on" } else { "off" }.into(),
             other => match Part::named(other).map(|p| self.part(p)) {
                 Some(Show::Off) => "off",
                 Some(Show::On) => "on",
@@ -569,6 +624,7 @@ impl Options {
             }
             "ndi-fps" => self.ndi_fps = number(flag, v, 1.0, 240.0, "frames per second")?,
             "ndi-scale" => self.ndi_scale = number(flag, v, 0.25, 4.0, "a multiple of the size")?,
+            "full" => self.full = switch(flag, v)?,
             other => {
                 let Some(part) = Part::named(other) else {
                     return Err(format!("unknown widget option “{name}”"));
@@ -580,6 +636,10 @@ impl Options {
                     None => return Err(format!("--{flag} needs on, off or auto, not “{value}”")),
                 };
             }
+        }
+        self.given.insert(flag);
+        if matches!(flag, "full" | "ndi") {
+            self.apply_preset();
         }
         Ok(())
     }
@@ -662,5 +722,28 @@ mod tests {
             assert_eq!(o.part(part), Show::Off, "{}", part.name());
         }
         assert_eq!(o.part(Part::Lyrics), Show::On);
+        assert!(!o.full);
+    }
+
+    #[test]
+    fn full_covers_the_screen_and_keeps_what_was_asked_for() {
+        let mut o = Options::default();
+        o.set("volume", "off").unwrap();
+        o.set("layer", "background").unwrap();
+        o.set("full", "on").unwrap();
+        assert_eq!((o.size, o.margin, o.background), ((0, 0), [0; 4], Fill::Scenery));
+        assert_eq!(o.layer, Layer::Background);
+        assert_eq!(o.part(Part::Volume), Show::Off);
+        assert_eq!(o.part(Part::Cover), Show::Auto);
+        assert!(o.placement_error().is_none());
+        o.set("ndi", "on").unwrap();
+        assert_eq!(o.size, (1920, 1080));
+        o.set("ndi", "off").unwrap();
+        o.set("cover", "on").unwrap();
+        o.set("full", "off").unwrap();
+        assert_eq!(o.size, (900, 200));
+        assert_eq!((o.part(Part::Cover), o.part(Part::Title)), (Show::On, Show::Off));
+        assert_eq!(o.layer, Layer::Background);
+        assert!(o.set("cover", "maybe").unwrap_err().contains("on, off or auto"));
     }
 }
