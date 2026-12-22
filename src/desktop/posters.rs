@@ -98,16 +98,12 @@ impl Posters {
             self.load(source);
             return None;
         }
-        let img = match self.entries.get_mut(source) {
-            Some(e) => {
-                e.seen = frame;
-                match &e.state {
-                    State::Placed(tile) => return Some(*tile),
-                    State::Loaded(img) => img.clone(),
-                    State::Loading | State::Failed => return None,
-                }
-            }
-            None => return None,
+        let entry = self.entries.get_mut(source)?;
+        entry.seen = frame;
+        let img = match &entry.state {
+            State::Placed(tile) => return Some(*tile),
+            State::Loaded(img) => img.clone(),
+            State::Loading | State::Failed => return None,
         };
         let tile = self.free_tile()?;
         self.uploads.fresh.push((tile, img));

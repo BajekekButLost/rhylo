@@ -22,6 +22,7 @@ const DROP: Icon = Icon('\u{e0c5}');
 const ALERT: Icon = Icon('\u{e077}');
 
 const TILE_MIN: f32 = 158.0;
+const TILE_SMALL: f32 = 124.0;
 const TILE_TEXT: f32 = 52.0;
 const GAP: f32 = 18.0;
 const HEAD: f32 = 50.0;
@@ -36,7 +37,8 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     let foot = Rect::new(f.inner.x, f.inner.bottom() - FOOT * s, f.inner.w, FOOT * s);
     let body = Rect::new(f.inner.x, f.inner.y - 4.0 * s, f.inner.w, foot.y - f.inner.y - 4.0 * s);
     let list_w = body.w + 16.0 * s;
-    let cols = (((list_w - 16.0 * s + GAP * s) / ((TILE_MIN + GAP) * s)).floor() as usize).max(1);
+    let tile_min = if body.w < 640.0 * s { TILE_SMALL } else { TILE_MIN };
+    let cols = (((list_w - 16.0 * s + GAP * s) / ((tile_min + GAP) * s)).floor() as usize).max(1);
     let wall = app.wall();
     if let Overlay::Covers(p) = &mut app.overlay {
         p.columns = cols;
@@ -64,7 +66,6 @@ struct Face {
     poster: Option<String>,
     reel: Option<Reel>,
     badge: Option<Icon>,
-    tip: &'static str,
 }
 
 fn face(p: &CoverPicker, tile: &Tile, shelf: &Shelf) -> Face {
@@ -79,7 +80,6 @@ fn face(p: &CoverPicker, tile: &Tile, shelf: &Shelf) -> Face {
             poster: None,
             reel: p.auto.as_ref().and_then(|f| f.as_ref()).and_then(master),
             badge: Some(Icon::SPARKLES),
-            tip: "Let Rhylo pick the animated cover",
         },
         Tile::Still => Face {
             title: "Still cover".into(),
@@ -87,7 +87,6 @@ fn face(p: &CoverPicker, tile: &Tile, shelf: &Shelf) -> Face {
             poster: None,
             reel: None,
             badge: Some(IMAGE),
-            tip: "Keep the still cover for this album",
         },
         Tile::Apple(o) => Face {
             title: o.name.clone(),
@@ -95,7 +94,6 @@ fn face(p: &CoverPicker, tile: &Tile, shelf: &Shelf) -> Face {
             poster: o.poster.clone(),
             reel: master(&o.found),
             badge: None,
-            tip: "Use for this album",
         },
         Tile::Add => Face {
             title: "Add your own".into(),
@@ -103,7 +101,6 @@ fn face(p: &CoverPicker, tile: &Tile, shelf: &Shelf) -> Face {
             poster: None,
             reel: None,
             badge: None,
-            tip: "Add your own artwork",
         },
         Tile::Own(a) => Face {
             title: a.album.clone(),
@@ -111,7 +108,6 @@ fn face(p: &CoverPicker, tile: &Tile, shelf: &Shelf) -> Face {
             poster: Some(shelf.poster(&a.id).to_string_lossy().into_owned()),
             reel: a.clip().map(|c| Reel::Master(shelf.clip_path(&a.id, c).to_string_lossy().into_owned())),
             badge: None,
-            tip: "Use for this album",
         },
     }
 }
@@ -285,7 +281,6 @@ fn draw_tile(ui: &mut Ui, pen: &mut Pen, i: usize, tile: &Tile, f: &Face, base: 
     let (sub, color) = if look.confirming { ("Click the bin again to delete", ink.a(fade)) } else { (f.sub.as_str(), ink.t(0.54 * fade)) };
     pen.fitted_mid(sub, base.x + 2.0 * s, ty + 19.0 * s, base.w - 4.0 * s, 12.5, 500, color);
     ui.hits.push((area, Hit::Target(Target::Row(i))));
-    ui.tip(area, f.tip);
 
     let reveal = if look.confirming { 1.0 } else { hot.max(focus) };
     if matches!(tile, Tile::Own(_)) && reveal > 0.01 {

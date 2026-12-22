@@ -774,8 +774,8 @@ impl Renderer {
 
     fn load_posters(&mut self, gpu: &Gpu, uploads: &mut super::posters::Uploads) {
         if std::mem::take(&mut uploads.release) && self.posters.take().is_some() {
-            for slot in 4..6 {
-                self.video[slot] = Video::new(&gpu.device, 2, 2);
+            for video in &mut self.video[4..] {
+                *video = Video::new(&gpu.device, 2, 2);
             }
             self.video_changed = true;
         }
