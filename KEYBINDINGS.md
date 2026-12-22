@@ -7,7 +7,7 @@ The terminal (`rhylo tui`) is driven by the keyboard: press `?` there for this l
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+,` / `F2` | Open or close settings |
-| `Ctrl+F` | Search the settings while they are open |
+| `Ctrl+F` | Search the settings, or Apple Music in Choose animated artwork, while they are open |
 | `Esc` | Close the open menu or dialog, or go back a step (a settings search is cleared first); otherwise open settings |
 | `F11` | Fullscreen |
 | `F3` | Show or hide the performance overlay |
@@ -30,6 +30,8 @@ The terminal (`rhylo tui`) is driven by the keyboard: press `?` there for this l
 
 In the settings search, `↑` and `↓` move through the results, `Enter` opens the marked one, `Tab` leaves the search bar and keeps the results, and `Esc` clears the search.
 
+In Choose animated artwork, the arrow keys move between the covers and play the marked one, `Enter` uses it, `/` goes to the search, `i` adds your own and `d` deletes one of yours (press `Enter` to confirm). Pasting a link or the path of a file adds it as your own.
+
 Most of the letter keys below work in the window too. The keys that only move a cursor or scroll in the terminal (`j` `k` `g` `G`, the arrow keys up and down, `PgUp` `PgDn`, `Home` `End`, `Enter`, `?` and `F1`) don't.
 
 ### Mouse
@@ -40,8 +42,8 @@ Most of the letter keys below work in the window too. The keys that only move a 
 | Click a lyric | Jump to that line or word (Settings → Scrolling); the line or word under the pointer brightens or gets a box (Settings → Scrolling → Hover highlight) |
 | Click or drag the progress bar | Seek, or scrub along it |
 | Double-click the background | Fullscreen |
-| Right-click | Menu: choose a sync, the local library or a player, shift the timing by 50 or 250 ms, reset it, fetch the lyrics again, lyric style and display switches, follow the song, copy the lyric line or the song title, fullscreen, the performance overlay, settings and quit |
-| Drop a file | Import a lyrics file into the library |
+| Right-click | Menu: choose a sync, the local library, a player or the album's animated artwork, shift the timing by 50 or 250 ms, reset it, fetch the lyrics again, lyric style and display switches, follow the song, copy the lyric line or the song title, fullscreen, the performance overlay, settings and quit |
+| Drop a file | Import a lyrics file into the library. While Choose animated artwork is open, add a video or GIF (or a link to one) as your own artwork |
 | Click outside a dialog | Close it (the rest of the window is blurred and can't be clicked while a dialog is open) |
 
 The status bar along the bottom has the Rhylo logo, the player, switches for translation and romanization (when the lyrics have them), Syncs, Library, Settings and a fullscreen button. A Rise / Flow switch and a background-vocals button can be turned on in Settings → Window. The status bar is hidden in fullscreen; `F11`, a double-click or the fullscreen button, which fades in at the bottom-right corner as the pointer gets close, leaves it. The previous, play/pause and next buttons sit under the progress bar; in the side by side layout, shuffle and repeat sit at either end of that row when the player supports them (repeat cycles off, all and this song). The button next to the close button in Settings snaps settings to the right side (to the bottom on windows narrower than 1080 px), so the lyrics stay visible next to it while you change things; the status bar and the player controls slide out of the way until settings close.
