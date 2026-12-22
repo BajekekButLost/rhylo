@@ -264,7 +264,8 @@ impl Shell {
         let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
         let touring = self.core.as_ref().is_some_and(|c| c.app.guide.is_some());
         self.intro = Some(intro::Intro::new(window.scale_factor() as f32, if touring { intro::TOUR_STRETCH } else { 1.0 }, !touring));
-        let gpu = Gpu::new(window.clone(), self.display.clone())?;
+        let card = self.app().cfg.desktop.graphics_card;
+        let gpu = Gpu::new(window.clone(), self.display.clone(), card)?;
         let mut renderer = Renderer::new(&gpu);
         renderer.start_intro(&gpu);
         self.ui.lyrics.preload();
@@ -502,6 +503,11 @@ impl Shell {
         }
         let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
         self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
+        self.frame.scenery_step = app.cfg.desktop.scenery_quality.step();
+        self.frame.scenery_every = match app.cfg.desktop.scenery_fps {
+            0 => Duration::ZERO,
+            fps => Duration::from_secs_f64(1.0 / fps as f64),
+        };
         let light = self.ui.scenery_light.clamp(0.0, 1.0);
         self.frame.scenery.look[1] = 1.0 - (1.0 - self.frame.scenery.look[1]) * light;
         if let Some(intro) = self.intro.as_ref() {
@@ -1317,7 +1323,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         self.sync_title();
         let app = &mut self.core.as_mut().expect("core").app;
-        let hidden = self.occluded || self.beacon.hidden(now);
+        let hidden = (self.occluded || self.beacon.hidden(now)) && app.cfg.desktop.pause_hidden;
         self.animated.update(app, (self.ui.wants_immersive, self.ui.wants_upright), hidden, now);
         if let Some(text) = self.animated.notice.take() {
             app.notify(text);

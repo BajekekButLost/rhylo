@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, FPS_LIMITS, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
-    SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, UNFOCUSED_LIMITS, VisualStyle, WindowLayout,
+    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, FPS_LIMITS, GraphicsCard, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
+    SCENERY_LIMITS, SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, SceneryQuality, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, UNFOCUSED_LIMITS, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
@@ -762,6 +762,45 @@ fn desktop_sections() -> Vec<Section> {
                         options: &["GPU", "CPU"],
                         get: |c| (c.desktop.lyrics_renderer == Processor::Cpu) as usize,
                         set: |c, i| c.desktop.lyrics_renderer = if i == 0 { Processor::Gpu } else { Processor::Cpu },
+                    },
+                ),
+                setting(
+                    "desktop.graphicsCard",
+                    "Graphics card",
+                    &format!("Automatic uses the card your screen is plugged into. Takes effect the next time Rhylo starts.{}", crate::desktop::gpu::cards()),
+                    Kind::Choice {
+                        options: &["Automatic", "Integrated", "Dedicated"],
+                        get: |c| GraphicsCard::ALL.iter().position(|g| *g == c.desktop.graphics_card).unwrap_or(0),
+                        set: |c, i| c.desktop.graphics_card = GraphicsCard::ALL[i.min(2)],
+                    },
+                ),
+                setting(
+                    "desktop.sceneryQuality",
+                    "Background quality",
+                    "The resolution the background colours are drawn at. They are so soft that Balanced looks the same as Full. Low is the lightest on the graphics card.",
+                    Kind::Choice {
+                        options: &["Low", "Balanced", "Full"],
+                        get: |c| SceneryQuality::ALL.iter().position(|q| *q == c.desktop.scenery_quality).unwrap_or(1),
+                        set: |c, i| c.desktop.scenery_quality = SceneryQuality::ALL[i.min(2)],
+                    },
+                ),
+                setting(
+                    "desktop.sceneryFps",
+                    "Background frame rate",
+                    "Redraw the drifting background less often than the lyrics to save power.",
+                    Kind::Choice {
+                        options: &["Every frame", "15 fps", "30 fps", "60 fps"],
+                        get: |c| fps_choice(&SCENERY_LIMITS, c.desktop.scenery_fps),
+                        set: |c, i| c.desktop.scenery_fps = SCENERY_LIMITS[i.min(SCENERY_LIMITS.len() - 1)],
+                    },
+                ),
+                setting(
+                    "desktop.pauseHidden",
+                    "Pause when hidden",
+                    "Stop drawing and playing animated covers while the window is on another workspace or fully covered. The music is not affected.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.pause_hidden,
+                        set: |c, v| c.desktop.pause_hidden = v,
                     },
                 ),
                 setting(

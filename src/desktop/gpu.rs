@@ -1,8 +1,10 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
+
+use crate::config::GraphicsCard;
 
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const LATENCY: u32 = 2;
@@ -44,18 +46,18 @@ impl Gpu {
         }
     }
 
-    pub fn new(window: Arc<Window>, display: OwnedDisplayHandle) -> Result<Self> {
+    pub fn new(window: Arc<Window>, display: OwnedDisplayHandle, card: GraphicsCard) -> Result<Self> {
         let size = window.inner_size();
-        Self::for_target(window, display, (size.width, size.height), &[wgpu::PresentMode::Fifo])
+        Self::for_target(window, display, (size.width, size.height), &[wgpu::PresentMode::Fifo], card)
     }
 
-    pub fn for_target<D>(target: impl Into<wgpu::SurfaceTarget<'static>>, display: D, size: (u32, u32), presents: &[wgpu::PresentMode]) -> Result<Self>
+    pub fn for_target<D>(target: impl Into<wgpu::SurfaceTarget<'static>>, display: D, size: (u32, u32), presents: &[wgpu::PresentMode], card: GraphicsCard) -> Result<Self>
     where
         D: wgpu::wgt::WgpuHasDisplayHandle,
     {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display)));
         let surface = instance.create_surface(target).context("creating the window surface")?;
-        let adapter = match display_adapter(&instance, &surface) {
+        let adapter = match pick_adapter(&instance, &surface, card) {
             Some(a) => a,
             None => futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::LowPower,
@@ -167,22 +169,47 @@ fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
     .context("opening the graphics device")
 }
 
-fn display_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface) -> Option<wgpu::Adapter> {
-    let screens = display_gpus();
-    if screens.is_empty() {
-        return None;
+static CARDS: OnceLock<String> = OnceLock::new();
+
+pub fn cards() -> &'static str {
+    CARDS.get().map_or("", String::as_str)
+}
+
+fn describe_cards(adapters: &[wgpu::Adapter]) -> String {
+    let mut out = String::new();
+    for (kind, label) in [(wgpu::DeviceType::IntegratedGpu, "Integrated"), (wgpu::DeviceType::DiscreteGpu, "Dedicated")] {
+        let found = adapters.iter().map(wgpu::Adapter::get_info).find(|i| i.device_type == kind && i.backend == wgpu::Backend::Vulkan);
+        if let Some(info) = found {
+            out.push_str(&format!(" {label} here is {}.", info.name));
+        }
     }
+    out
+}
+
+fn pick_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface, card: GraphicsCard) -> Option<wgpu::Adapter> {
     let adapters = futures::executor::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
-    let rank = |a: &wgpu::Adapter| match a.get_info().backend {
-        wgpu::Backend::Vulkan => 0,
-        wgpu::Backend::Gl => 1,
-        _ => 2,
+    CARDS.get_or_init(|| describe_cards(&adapters));
+    let screens = display_gpus();
+    let wanted = match card {
+        GraphicsCard::Automatic => None,
+        GraphicsCard::Integrated => Some(wgpu::DeviceType::IntegratedGpu),
+        GraphicsCard::Dedicated => Some(wgpu::DeviceType::DiscreteGpu),
+    };
+    let rank = |a: &wgpu::Adapter| {
+        let info = a.get_info();
+        let backend = match info.backend {
+            wgpu::Backend::Vulkan => 0,
+            wgpu::Backend::Gl => 1,
+            _ => 2,
+        };
+        (wanted != Some(info.device_type), backend)
     };
     adapters
         .into_iter()
         .filter(|a| {
             let info = a.get_info();
-            screens.contains(&(info.vendor, info.device)) && a.is_surface_supported(surface)
+            let fits = wanted == Some(info.device_type) || screens.contains(&(info.vendor, info.device));
+            fits && a.is_surface_supported(surface)
         })
         .min_by_key(rank)
 }

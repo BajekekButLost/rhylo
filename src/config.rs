@@ -84,6 +84,38 @@ pub enum Processor {
     Cpu,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GraphicsCard {
+    Automatic,
+    Integrated,
+    Dedicated,
+}
+
+impl GraphicsCard {
+    pub const ALL: [GraphicsCard; 3] = [Self::Automatic, Self::Integrated, Self::Dedicated];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SceneryQuality {
+    Low,
+    Balanced,
+    Full,
+}
+
+impl SceneryQuality {
+    pub const ALL: [SceneryQuality; 3] = [Self::Low, Self::Balanced, Self::Full];
+
+    pub fn step(self) -> u32 {
+        match self {
+            Self::Low => 16,
+            Self::Balanced => 8,
+            Self::Full => 1,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DesktopConfig {
@@ -111,6 +143,10 @@ pub struct DesktopConfig {
     pub unfocused_fps: u32,
     pub allow_tearing: bool,
     pub lyrics_renderer: Processor,
+    pub graphics_card: GraphicsCard,
+    pub scenery_quality: SceneryQuality,
+    pub scenery_fps: u32,
+    pub pause_hidden: bool,
     pub status_style: bool,
     pub status_vocals: bool,
     pub show_volume: bool,
@@ -167,6 +203,7 @@ pub enum CoverShape {
 
 pub const FPS_LIMITS: [u32; 11] = [0, 30, 60, 75, 90, 120, 144, 165, 240, 300, 360];
 pub const UNFOCUSED_LIMITS: [u32; 6] = [0, 5, 15, 30, 60, 120];
+pub const SCENERY_LIMITS: [u32; 4] = [0, 15, 30, 60];
 pub const SQUARE_QUALITIES: [u32; 6] = [486, 768, 960, 1080, 1920, 2160];
 pub const TALL_QUALITIES: [(u32, u32); 6] = [(486, 648), (664, 886), (830, 1108), (1080, 1440), (1662, 2216), (2048, 2732)];
 pub const COVER_CACHE_LIMITS_MB: [u32; 6] = [256, 512, 1024, 2048, 5120, 0];
@@ -229,6 +266,10 @@ impl Default for DesktopConfig {
             unfocused_fps: 0,
             allow_tearing: false,
             lyrics_renderer: Processor::Gpu,
+            graphics_card: GraphicsCard::Automatic,
+            scenery_quality: SceneryQuality::Balanced,
+            scenery_fps: 0,
+            pause_hidden: true,
             status_style: false,
             status_vocals: false,
             show_volume: true,

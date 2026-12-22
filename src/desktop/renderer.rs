@@ -225,7 +225,7 @@ pub struct Frame {
     pub dim: f32,
     pub scenery: SceneryUniform,
     pub scenery_step: u32,
-    pub scenery_hold: bool,
+    pub scenery_every: Duration,
     pub mask: Option<PostMask>,
     pub intro: Option<IntroDraw>,
 }
@@ -461,7 +461,7 @@ struct Targets {
     size: (u32, u32),
     step: u32,
     quad_kept: wgpu::BindGroup,
-    drawn: Option<SceneryUniform>,
+    drawn: Option<(SceneryUniform, Instant)>,
     glass: Option<(f32, Instant)>,
     scenery: wgpu::TextureView,
     scene: wgpu::TextureView,
@@ -1018,13 +1018,16 @@ impl Renderer {
             }),
         );
         let moved = match self.targets.as_ref().and_then(|t| t.drawn) {
-            Some(last) => frame.scenery != last && !(frame.scenery_hold && frame.scenery.only_drifted(&last)),
+            Some((last, at)) => {
+                let early = now.saturating_duration_since(at) < frame.scenery_every.mul_f64(0.9);
+                frame.scenery != last && !(early && frame.scenery.only_drifted(&last))
+            }
             None => true,
         };
         if moved {
             queue.write_buffer(&self.scenery_buf, 0, bytemuck::bytes_of(&frame.scenery));
             if let Some(t) = self.targets.as_mut() {
-                t.drawn = Some(frame.scenery);
+                t.drawn = Some((frame.scenery, now));
             }
         }
         Self::ensure_capacity(device, &mut self.quad_buf, std::mem::size_of_val(quads.as_slice()), "quads");
