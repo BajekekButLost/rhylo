@@ -1227,7 +1227,7 @@ impl PixelRenderer {
         let hover_of = |gi: usize| {
             times.get(gi).map_or(0.0, |t| input.hover.iter().filter(|(h, _)| h == t).map(|(_, k)| *k).fold(0.0, f32::max))
         };
-        let tone = hover_tone(style) * contrast;
+        let tone = hover_tone(style, background) * contrast;
         let raise = move |a: f32, k: f32| a + (tone * fade - a).max(0.0) * k;
         let px = part.x + block.fx;
         let py = part.top + block.fy;
@@ -1504,9 +1504,11 @@ struct LiveBlock {
     glow_color: Rgb,
 }
 
-fn hover_tone(style: VisualStyle) -> f32 {
+fn hover_tone(style: VisualStyle, background: bool) -> f32 {
     let (unlit, lit) = match style {
+        VisualStyle::Rise if background => (spring::BG_UNLIT, spring::BG_LIT),
         VisualStyle::Rise => (spring::ACTIVE_UNLIT, spring::ACTIVE_LIT),
+        VisualStyle::Flow if background => (bloom::BG_UNLIT, bloom::BG_LIT),
         VisualStyle::Flow => (bloom::UNLIT, bloom::LIT),
     };
     lerp(unlit as f64, lit as f64, HOVER_SHARE) as f32
@@ -1551,12 +1553,23 @@ mod tests {
 
     #[test]
     fn hover_tone_sits_between_unlit_and_lit() {
-        let rise = hover_tone(VisualStyle::Rise);
-        let flow = hover_tone(VisualStyle::Flow);
+        let rise = hover_tone(VisualStyle::Rise, false);
+        let flow = hover_tone(VisualStyle::Flow, false);
         assert!((rise - 0.652).abs() < 1e-4, "{rise}");
         assert!((flow - 0.496).abs() < 1e-4, "{flow}");
         assert!(rise > spring::ACTIVE_UNLIT && rise < spring::ACTIVE_LIT - 0.2);
         assert!(flow > bloom::UNLIT + 0.25 && flow < bloom::LIT - 0.4);
+    }
+
+    #[test]
+    fn background_hover_tone_is_darker_than_lead_and_lit() {
+        let rise = hover_tone(VisualStyle::Rise, true);
+        let flow = hover_tone(VisualStyle::Flow, true);
+        assert!((rise - 0.412).abs() < 1e-4, "{rise}");
+        assert!((flow - 0.368).abs() < 1e-4, "{flow}");
+        assert!(rise > spring::SUNG * spring::BG_REST && rise < spring::BG_LIT - 0.2);
+        assert!(flow > bloom::BG_UNLIT + 0.2 && flow < bloom::BG_LIT - 0.2);
+        assert!(rise < hover_tone(VisualStyle::Rise, false) && flow < hover_tone(VisualStyle::Flow, false));
     }
 
     fn words(text: &str, start: f64, each: f64) -> VocalGroup {
