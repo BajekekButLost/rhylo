@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use super::pacing::Pace;
 use super::paint::{Color, Pen, Rect};
 
 const HISTORY: usize = 150;
@@ -33,22 +34,24 @@ pub struct Stats {
     pub quads: usize,
     pub size: (u32, u32),
     pub scale: f32,
-    pub max_fps: u32,
-    pub refresh: f32,
-    pub vsync: bool,
+    pub pace: Pace,
+    pub wanted: u32,
+    pub resting: bool,
+    pub refresh: f64,
 }
 
 impl Stats {
     fn target(&self) -> f32 {
-        if self.vsync { self.refresh } else { self.max_fps as f32 }
+        self.pace.fps(self.refresh) as f32
     }
 
     fn pacing(&self) -> String {
-        let hz = self.refresh.round();
-        if !self.vsync {
-            format!("{} fps cap · {hz} Hz screen", self.max_fps)
-        } else if self.max_fps as f32 > hz + 0.5 {
-            format!("{hz} Hz screen limits the {} fps cap", self.max_fps)
+        let hz = (1.0 / self.refresh).round();
+        if self.pace != Pace::Screen {
+            let why = if self.resting { "unfocused" } else { "limit" };
+            format!("{:.0} fps {why} · {hz} Hz screen", self.target())
+        } else if self.wanted as f64 > hz + 0.5 && !self.resting {
+            format!("{hz} Hz screen, can't go faster here")
         } else {
             format!("vsync · {hz} Hz screen")
         }

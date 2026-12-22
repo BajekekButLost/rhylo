@@ -108,6 +108,8 @@ pub struct DesktopConfig {
     pub start_fullscreen: bool,
     pub hide_cursor: bool,
     pub max_fps: u32,
+    pub unfocused_fps: u32,
+    pub allow_tearing: bool,
     pub lyrics_renderer: Processor,
     pub status_style: bool,
     pub status_vocals: bool,
@@ -163,6 +165,8 @@ pub enum CoverShape {
     Tall,
 }
 
+pub const FPS_LIMITS: [u32; 11] = [0, 30, 60, 75, 90, 120, 144, 165, 240, 300, 360];
+pub const UNFOCUSED_LIMITS: [u32; 6] = [0, 5, 15, 30, 60, 120];
 pub const SQUARE_QUALITIES: [u32; 6] = [486, 768, 960, 1080, 1920, 2160];
 pub const TALL_QUALITIES: [(u32, u32); 6] = [(486, 648), (664, 886), (830, 1108), (1080, 1440), (1662, 2216), (2048, 2732)];
 pub const COVER_CACHE_LIMITS_MB: [u32; 6] = [256, 512, 1024, 2048, 5120, 0];
@@ -222,6 +226,8 @@ impl Default for DesktopConfig {
             start_fullscreen: false,
             hide_cursor: true,
             max_fps: 0,
+            unfocused_fps: 0,
+            allow_tearing: false,
             lyrics_renderer: Processor::Gpu,
             status_style: false,
             status_vocals: false,

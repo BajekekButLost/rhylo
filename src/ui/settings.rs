@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
-    SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, VisualStyle, WindowLayout,
+    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, FPS_LIMITS, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
+    SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, UNFOCUSED_LIMITS, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
@@ -728,16 +728,30 @@ fn desktop_sections() -> Vec<Section> {
                 setting(
                     "desktop.maxFps",
                     "Frame rate limit",
-                    "Display follows the screen's refresh rate. The window never draws faster than the screen refreshes, so a 120 fps cap only matters on 120 Hz and faster screens. A lower cap saves power.",
+                    "Display follows the screen's refresh rate. A higher limit draws more frames than the screen shows, so what you see is always the newest one, at the cost of more power. A lower limit saves power.",
                     Kind::Choice {
-                        options: &["Display", "30 fps", "60 fps", "120 fps"],
-                        get: |c| match c.desktop.max_fps {
-                            0 => 0,
-                            1..=30 => 1,
-                            31..=60 => 2,
-                            _ => 3,
-                        },
-                        set: |c, i| c.desktop.max_fps = [0, 30, 60, 120][i.min(3)],
+                        options: &["Display", "30 fps", "60 fps", "75 fps", "90 fps", "120 fps", "144 fps", "165 fps", "240 fps", "300 fps", "360 fps"],
+                        get: |c| fps_choice(&FPS_LIMITS, c.desktop.max_fps),
+                        set: |c, i| c.desktop.max_fps = FPS_LIMITS[i.min(FPS_LIMITS.len() - 1)],
+                    },
+                ),
+                setting(
+                    "desktop.unfocusedFps",
+                    "Limit when unfocused",
+                    "A lower frame rate while another window has the focus. Fullscreen always runs at the full rate.",
+                    Kind::Choice {
+                        options: &["No limit", "5 fps", "15 fps", "30 fps", "60 fps", "120 fps"],
+                        get: |c| fps_choice(&UNFOCUSED_LIMITS, c.desktop.unfocused_fps),
+                        set: |c, i| c.desktop.unfocused_fps = UNFOCUSED_LIMITS[i.min(UNFOCUSED_LIMITS.len() - 1)],
+                    },
+                ),
+                setting(
+                    "desktop.allowTearing",
+                    "Allow tearing",
+                    "Show each frame the moment it is ready, even halfway through a screen refresh. The lowest delay, but a cut line may show. Only matters when the frame rate limit is above the screen's refresh rate.",
+                    Kind::Toggle {
+                        get: |c| c.desktop.allow_tearing,
+                        set: |c, v| c.desktop.allow_tearing = v,
                     },
                 ),
                 setting(
@@ -833,6 +847,10 @@ fn nearest(options: &[u32], value: u32) -> usize {
         .min_by_key(|(_, o)| o.abs_diff(value))
         .map(|(i, _)| i)
         .unwrap_or(0)
+}
+
+fn fps_choice(options: &[u32], value: u32) -> usize {
+    if value == 0 { 0 } else { nearest(&options[1..], value) + 1 }
 }
 
 pub fn sections(cfg: &Config, pixel: bool) -> Vec<Section> {

@@ -5,6 +5,8 @@ use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const LATENCY: u32 = 2;
+const FREE_LATENCY: u32 = 3;
 
 pub struct Gpu {
     pub surface: Option<wgpu::Surface<'static>>,
@@ -13,9 +15,35 @@ pub struct Gpu {
     pub config: wgpu::SurfaceConfiguration,
     pub translucent: bool,
     pub adapter: String,
+    presents: Vec<wgpu::PresentMode>,
 }
 
 impl Gpu {
+    fn free_mode(&self, tearing: bool) -> Option<wgpu::PresentMode> {
+        let order = if tearing {
+            [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox]
+        } else {
+            [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
+        };
+        order.into_iter().find(|m| self.presents.contains(m))
+    }
+
+    pub fn can_run_free(&self) -> bool {
+        self.free_mode(false).is_some()
+    }
+
+    pub fn present_freely(&mut self, free: bool, tearing: bool) {
+        let mode = if free { self.free_mode(tearing) } else { None }.unwrap_or(wgpu::PresentMode::Fifo);
+        if mode == self.config.present_mode {
+            return;
+        }
+        self.config.present_mode = mode;
+        self.config.desired_maximum_frame_latency = if free { FREE_LATENCY } else { LATENCY };
+        if let Some(s) = self.surface.as_ref() {
+            s.configure(&self.device, &self.config);
+        }
+    }
+
     pub fn new(window: Arc<Window>, display: OwnedDisplayHandle) -> Result<Self> {
         let size = window.inner_size();
         Self::for_target(window, display, (size.width, size.height), &[wgpu::PresentMode::Fifo])
@@ -56,7 +84,7 @@ impl Gpu {
         config.format = format;
         config.alpha_mode = alpha;
         config.present_mode = present;
-        config.desired_maximum_frame_latency = 2;
+        config.desired_maximum_frame_latency = LATENCY;
         config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         surface.configure(&device, &config);
         let info = adapter.get_info();
@@ -67,6 +95,7 @@ impl Gpu {
             queue,
             config,
             translucent: alpha == wgpu::CompositeAlphaMode::PreMultiplied,
+            presents: caps.present_modes,
         })
     }
 
@@ -96,6 +125,7 @@ impl Gpu {
                 view_formats: Vec::new(),
             },
             translucent: true,
+            presents: Vec::new(),
         })
     }
 

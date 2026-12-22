@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
@@ -10,6 +12,7 @@ const LEVELS: usize = 4;
 
 const SCENERY_STEP: u32 = 8;
 const KEPT_KIND: f32 = 3.0;
+const BLUR_EVERY: Duration = Duration::from_millis(15);
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable, Default)]
@@ -459,6 +462,7 @@ struct Targets {
     step: u32,
     quad_kept: wgpu::BindGroup,
     drawn: Option<SceneryUniform>,
+    glass: Option<(f32, Instant)>,
     scenery: wgpu::TextureView,
     scene: wgpu::TextureView,
     levels: Vec<(wgpu::TextureView, (u32, u32))>,
@@ -934,6 +938,7 @@ impl Renderer {
             step,
             quad_kept,
             drawn: None,
+            glass: None,
             scenery,
             scene,
             levels,
@@ -977,6 +982,24 @@ impl Renderer {
         glyphs.clear();
         glyphs.extend(frame.scene.glyphs.iter().chain(frame.overlay.glyphs.iter()));
         let fresh_covers = self.keep_covers(device, &mut quads, frame.scene.quads.len(), size);
+        let blurred = frame.blur > 0.001;
+        let now = Instant::now();
+        let glass = self.targets.as_ref().and_then(|t| t.glass);
+        let blur_kept = glass.is_some_and(|(blur, at)| blur == frame.blur && now.saturating_duration_since(at) < BLUR_EVERY);
+        let opaque = frame.scenery.look[2] >= 1.0;
+        let direct = frame.intro.is_none() && frame.mask.is_none() && (!blurred || blur_kept) && (frame.dim >= 1.0 || opaque);
+        if !direct && let Some(t) = self.targets.as_mut() {
+            t.glass = blurred.then_some((frame.blur, now));
+        }
+        let shade = (direct && frame.dim < 1.0).then(|| {
+            quads.push(Quad {
+                rect: [0.0, 0.0, size.0 as f32, size.1 as f32],
+                fill: [0.0, 0.0, 0.0, 1.0 - frame.dim],
+                clip: super::paint::NO_CLIP,
+                ..Default::default()
+            });
+            quads.len() - 1
+        });
         if self.video_changed {
             self.rebind_quads(device);
         }
@@ -1063,8 +1086,6 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.quad_buf.0.slice(at as u64 * stride..(at as u64 + 1) * stride));
             pass.draw(0..4, 0..1);
         }
-        let blurred = frame.blur > 0.001;
-        let direct = !blurred && frame.intro.is_none() && frame.mask.is_none() && frame.dim >= 1.0;
         if !direct {
             queue.write_buffer(
                 &t.scene_copy.0,
@@ -1077,7 +1098,7 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             self.draw_layer(&mut pass, &frame.scene, 0, 0, &t.quad_scene, false);
         }
-        if blurred {
+        if blurred && !direct {
             let spread = 0.5 + frame.blur.clamp(0.0, 1.0) * 2.5;
             for (buf, _) in t.down.iter().chain(t.up.iter()) {
                 queue.write_buffer(buf, 8, bytemuck::bytes_of(&spread));
@@ -1116,6 +1137,13 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             if direct {
                 self.draw_layer(&mut pass, &frame.scene, 0, 0, &t.quad_scene, true);
+                if let Some(at) = shade {
+                    let stride = std::mem::size_of::<Quad>() as u64;
+                    pass.set_pipeline(&self.pipes.quad_surface);
+                    pass.set_bind_group(0, &t.quad_scene, &[]);
+                    pass.set_vertex_buffer(0, self.quad_buf.0.slice(at as u64 * stride..(at as u64 + 1) * stride));
+                    pass.draw(0..4, 0..1);
+                }
             }
             let backdrop = if blurred { &t.quad_blur } else { &t.quad_plain };
             self.draw_layer(&mut pass, &frame.overlay, frame.scene.quads.len(), frame.scene.glyphs.len(), backdrop, true);

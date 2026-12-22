@@ -14,6 +14,7 @@ pub(crate) mod lyrics;
 mod menu;
 pub(crate) mod motion;
 mod notes_view;
+mod pacing;
 pub(crate) mod paint;
 mod perf;
 mod player_menu;
@@ -41,6 +42,7 @@ use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
 
 use self::gpu::Gpu;
 use self::menu::Command;
+use self::pacing::{Beacon, Pace};
 use self::renderer::{Frame, Renderer};
 use self::scenery::Scenery;
 use self::text::Text;
@@ -148,6 +150,9 @@ struct Shell {
     last_frame: Instant,
     next_frame: Instant,
     animating: bool,
+    pace: Pace,
+    beacon: Beacon,
+    focused: bool,
     occluded: bool,
     art_url: Option<String>,
     art_lightness: Option<f32>,
@@ -201,6 +206,9 @@ impl Shell {
             last_frame: now,
             next_frame: now,
             animating: true,
+            pace: Pace::Screen,
+            beacon: Beacon::default(),
+            focused: true,
             occluded: false,
             art_url: None,
             art_lightness: None,
@@ -447,7 +455,7 @@ impl Shell {
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
-        let max_fps = app.cfg.desktop.max_fps;
+        self.next_frame = self.pace.after(now, self.next_frame);
         let dt = app.begin_frame(now);
         let dt = if self.animating { dt } else { dt.min(self.interval) };
         let (Some(gpu), Some(renderer), Some(text)) = (self.gpu.as_mut(), self.renderer.as_mut(), self.text.as_mut()) else { return };
@@ -477,9 +485,10 @@ impl Shell {
                 quads: self.frame.scene.quads.len() + self.frame.overlay.quads.len(),
                 size: (w, h),
                 scale,
-                max_fps,
-                refresh: (1.0 / self.interval) as f32,
-                vsync: frame_step(max_fps, self.interval).is_none(),
+                pace: self.pace,
+                wanted: app.cfg.desktop.max_fps,
+                resting: !self.focused && !self.fullscreen && app.cfg.desktop.unfocused_fps > 0,
+                refresh: self.interval,
             };
             let mut pen = paint::Pen {
                 text,
@@ -508,16 +517,18 @@ impl Shell {
         let view = surface.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let render_start = Instant::now();
         renderer.render(gpu, &mut self.frame, text, &view);
-        if let Some(window) = self.window.as_ref() {
+        let free = self.pace.is_free();
+        let signal = self.window.as_ref().filter(|_| !free || !self.beacon.waiting());
+        if let Some(window) = signal {
             window.pre_present_notify();
         }
         gpu.queue.present(surface);
+        if free && let Some(window) = signal {
+            window.request_redraw();
+            self.beacon.ask(now);
+        }
         self.perf.record(now, now.saturating_duration_since(self.last_frame), build_time, render_start.elapsed());
         self.last_frame = now;
-        if let Some(step) = frame_step(max_fps, self.interval) {
-            let next = self.next_frame + step;
-            self.next_frame = if next > now { next } else { now + step };
-        }
     }
 
     fn sync_title(&mut self) {
@@ -1139,9 +1150,18 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.occluded = o;
                 self.app().dirty = true;
             }
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                self.app().dirty = true;
+            }
             WindowEvent::RedrawRequested => {
-                self.redraw();
-                self.update_cursor();
+                let expected = self.beacon.answer();
+                if !self.pace.is_free() {
+                    self.redraw();
+                    self.update_cursor();
+                } else if !expected {
+                    self.app().dirty = true;
+                }
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
@@ -1278,6 +1298,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         if now >= self.refresh_check {
             self.refresh_check = now + REFRESH_CHECK;
             self.measure_refresh();
+            self.focused = self.window.as_ref().is_none_or(|w| w.has_focus());
         }
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
@@ -1296,7 +1317,8 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         self.sync_title();
         let app = &mut self.core.as_mut().expect("core").app;
-        self.animated.update(app, (self.ui.wants_immersive, self.ui.wants_upright), self.occluded, now);
+        let hidden = self.occluded || self.beacon.hidden(now);
+        self.animated.update(app, (self.ui.wants_immersive, self.ui.wants_upright), hidden, now);
         if let Some(text) = self.animated.notice.take() {
             app.notify(text);
         }
@@ -1319,14 +1341,28 @@ impl ApplicationHandler<UserEvent> for Shell {
             app.dirty = true;
         }
         let wants = app.dirty || self.animating || app.needs_animation();
-        let max_fps = app.cfg.desktop.max_fps;
+        let resting = !self.focused && !self.fullscreen;
+        self.pace = Pace::choose(&app.cfg.desktop, self.interval, resting, self.gpu.as_ref().is_some_and(Gpu::can_run_free));
+        let free = self.pace.is_free();
+        let tearing = app.cfg.desktop.allow_tearing;
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.present_freely(free, tearing);
+        }
         let mut wake = now + IDLE_TICK;
-        if wants && !self.occluded {
-            let early = Duration::from_secs_f64(self.interval * 0.5);
-            if frame_step(max_fps, self.interval).is_some() && now + early < self.next_frame {
-                wake = wake.min(self.next_frame);
-            } else if let Some(w) = self.window.as_ref() {
-                w.request_redraw();
+        if wants && !hidden {
+            match self.pace.wait(now, self.next_frame, self.interval) {
+                Some(at) => wake = wake.min(at),
+                None if free => {
+                    self.redraw();
+                    self.update_cursor();
+                    wake = wake.min(self.next_frame);
+                }
+                None => {
+                    if let Some(w) = self.window.as_ref() {
+                        w.request_redraw();
+                        self.beacon.ask(now);
+                    }
+                }
             }
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));

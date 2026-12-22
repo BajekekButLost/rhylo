@@ -69,6 +69,9 @@ pub fn choice_index(options: &[&str], value: &str) -> Result<usize, String> {
     if let Some(i) = options.iter().position(|o| normalize(o) == want) {
         return Ok(i);
     }
+    if let Some(i) = options.iter().position(|o| o.split_once(' ').is_some_and(|(n, unit)| n == want && unit == "fps")) {
+        return Ok(i);
+    }
     let prefixed: Vec<usize> = (0..options.len())
         .filter(|i| !want.is_empty() && normalize(options[*i]).starts_with(&want))
         .collect();
@@ -270,6 +273,10 @@ mod tests {
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::SpicyLyrics));
         set(&mut cfg, "player.preferred", "a, b").unwrap();
         assert_eq!(cfg.player.preferred, vec!["a", "b"]);
+        set(&mut cfg, "desktop.maxFps", "30").unwrap();
+        assert_eq!(cfg.desktop.max_fps, 30);
+        set(&mut cfg, "desktop.maxFps", "360 fps").unwrap();
+        assert_eq!(cfg.desktop.max_fps, 360);
         assert!(set(&mut cfg, "appearance.style", "r").is_ok());
         assert!(choice_index(&["staggered", "smooth"], "s").is_err());
         assert!(find("appearance.fontScal").err().unwrap().contains("appearance.fontScale"));
