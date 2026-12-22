@@ -87,7 +87,7 @@ Values are checked the same way as in the settings screen:
 - **Numbers** must be inside the setting's range. A unit after the number is allowed (`250ms`).
 - **Text** is taken as typed. `player.preferred` is a comma-separated list.
 
-The window's own settings live under `desktop`, such as `desktop.scenery`, `desktop.textSize` or `desktop.windowOpacity`, and are listed in the `scenery` and `window` tabs. They work from the shell even while you use `rhylo tui`.
+The window's own settings live under `desktop`, such as `desktop.scenery`, `desktop.textSize` or `desktop.windowOpacity`, and are listed in the `scenery`, `window`, `performance` and `animated-covers` tabs. They work from the shell even while you use `rhylo tui`.
 
 `appearance.preset` is a key of its own that applies a look preset (`rhylo` or `spicy-lyrics`). It reads `custom` when the look matches neither.
 
