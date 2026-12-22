@@ -1,9 +1,65 @@
 pub mod apple;
 pub mod hls;
+pub mod own;
 pub mod player;
 pub mod store;
 
+use serde::{Deserialize, Serialize};
 use store::{Found, Store};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    pub name: String,
+    pub artist: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poster: Option<String>,
+    #[serde(flatten)]
+    pub found: Found,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CoverChoice {
+    Still,
+    Apple(Offer),
+    Own { id: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Subject {
+    pub key: String,
+    pub artists: Vec<String>,
+    pub album: String,
+    pub title: String,
+}
+
+impl Subject {
+    pub fn of(track: &crate::player::TrackMeta) -> Option<Self> {
+        let album = track.album.clone().filter(|a| !a.trim().is_empty())?;
+        let mut artists: Vec<String> = track.album_artists.iter().chain(track.artists.iter()).filter(|a| !a.trim().is_empty()).cloned().collect();
+        artists.dedup();
+        let key = lookup_key(artists.first()?, &album);
+        Some(Self {
+            key,
+            artists,
+            album,
+            title: track.title.clone(),
+        })
+    }
+
+    pub fn artist(&self) -> &str {
+        self.artists.first().map(String::as_str).unwrap_or_default()
+    }
+
+    pub fn term(&self) -> String {
+        if squash(self.artist()) == "variousartists" {
+            return edition_free(&self.album);
+        }
+        format!("{} {}", self.artist(), edition_free(&self.album))
+    }
+}
 
 pub async fn lookup(client: &reqwest::Client, store: &Store, q: &apple::Query<'_>, missing_days: u32, keep: bool) -> anyhow::Result<Option<Found>> {
     let artist = q.artists.first().map(String::as_str).unwrap_or_default();
