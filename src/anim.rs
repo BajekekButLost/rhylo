@@ -251,7 +251,7 @@ pub fn ease_sin_out(t: f64) -> f64 {
     (clamp01(t) * std::f64::consts::FRAC_PI_2).sin()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rgb {
     pub r: f32,
     pub g: f32,

@@ -144,7 +144,7 @@ impl Core {
 
     pub fn build(&mut self, size: (u32, u32), scale: f32, now: Instant) {
         let dt = self.app.begin_frame(now);
-        let dt = if self.animating { dt.max(self.interval) } else { dt.min(self.interval) };
+        let dt = if self.animating { dt } else { dt.min(self.interval) };
         let ctx = Ctx {
             size: (size.0 as f32, size.1 as f32),
             scale,

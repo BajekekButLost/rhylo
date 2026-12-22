@@ -134,7 +134,7 @@ impl View {
         }
         self.art_url = url.clone();
         let colors = match app.artwork.as_ref() {
-            Some(a) => scenery::extract(&a.image),
+            Some(a) => a.look.colors,
             None => scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
         };
         self.scenery.set_palette(url, colors);
@@ -237,10 +237,10 @@ impl View {
                 hover: &[],
                 press: None,
             };
-            self.lyrics.image = frame.lyrics.take();
+            self.lyrics.drawing = std::mem::take(&mut frame.lyrics);
             let quad_at = frame.scene.quads.len();
             let out = self.lyrics.frame(&input, text, &mut frame.scene);
-            frame.lyrics = self.lyrics.image.take();
+            frame.lyrics = std::mem::take(&mut self.lyrics.drawing);
             frame.lyrics_dirty = out.changed;
             if let Some((r, alpha)) = self.lyrics.placed {
                 let window = area;

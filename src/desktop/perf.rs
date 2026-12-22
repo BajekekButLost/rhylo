@@ -1,9 +1,12 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use super::pacing::Pace;
 use super::paint::{Color, Pen, Rect};
 
 const HISTORY: usize = 150;
+const WINDOW: Duration = Duration::from_secs(1);
+const GRAPH_BUDGETS: f32 = 3.0;
 const SAMPLE_EVERY: Duration = Duration::from_millis(500);
 const CPU_HISTORY: usize = 60;
 const WIDTH: f32 = 300.0;
@@ -31,22 +34,24 @@ pub struct Stats {
     pub quads: usize,
     pub size: (u32, u32),
     pub scale: f32,
-    pub max_fps: u32,
-    pub refresh: f32,
-    pub vsync: bool,
+    pub pace: Pace,
+    pub wanted: u32,
+    pub resting: bool,
+    pub refresh: f64,
 }
 
 impl Stats {
     fn target(&self) -> f32 {
-        if self.vsync { self.refresh } else { self.max_fps as f32 }
+        self.pace.fps(self.refresh) as f32
     }
 
     fn pacing(&self) -> String {
-        let hz = self.refresh.round();
-        if !self.vsync {
-            format!("{} fps cap · {hz} Hz screen", self.max_fps)
-        } else if self.max_fps as f32 > hz + 0.5 {
-            format!("{hz} Hz screen limits the {} fps cap", self.max_fps)
+        let hz = (1.0 / self.refresh).round();
+        if self.pace != Pace::Screen {
+            let why = if self.resting { "unfocused" } else { "limit" };
+            format!("{:.0} fps {why} · {hz} Hz screen", self.target())
+        } else if self.wanted as f64 > hz + 0.5 && !self.resting {
+            format!("{hz} Hz screen, can't go faster here")
         } else {
             format!("vsync · {hz} Hz screen")
         }
@@ -88,7 +93,7 @@ impl Default for Perf {
 
 impl Perf {
     pub fn record(&mut self, at: Instant, gap: Duration, build: Duration, render: Duration) {
-        if self.frames.len() == HISTORY {
+        while self.frames.len() >= HISTORY && self.frames.front().is_some_and(|f| at.saturating_duration_since(f.at) > WINDOW) {
             self.frames.pop_front();
         }
         self.frames.push_back(Sample {
@@ -142,7 +147,7 @@ impl Perf {
         pen.fill(r, [0.0, 0.0, 0.0, 0.82], 8.0 * s);
 
         let recent: Vec<&Sample> = match self.frames.back().map(|f| f.at) {
-            Some(t) => self.frames.iter().filter(|f| t.saturating_duration_since(f.at) <= Duration::from_secs(1)).collect(),
+            Some(t) => self.frames.iter().filter(|f| t.saturating_duration_since(f.at) <= WINDOW).collect(),
             None => Vec::new(),
         };
         let fps = recent.len().saturating_sub(1) as f32;
@@ -172,12 +177,13 @@ impl Perf {
 
         let graph = Rect::new(left, y, width - pad * 2.0, GRAPH_H * s);
         pen.fill(graph, [1.0, 1.0, 1.0, 0.04], 3.0 * s);
-        let scale_ms = 50.0;
         let budget = 1000.0 / target.max(1.0);
+        let scale_ms = budget * GRAPH_BUDGETS;
         pen.fill(Rect::new(graph.x, graph.bottom() - graph.h * (budget / scale_ms).min(1.0), graph.w, s.max(1.0)), FAINT, 0.0);
         let bar_w = graph.w / HISTORY as f32;
-        let skip = HISTORY - self.frames.len();
-        for (i, f) in self.frames.iter().enumerate() {
+        let skip = HISTORY.saturating_sub(self.frames.len());
+        let older = self.frames.len().saturating_sub(HISTORY);
+        for (i, f) in self.frames.iter().skip(older).enumerate() {
             let k = (f.gap / scale_ms).clamp(0.02, 1.0);
             let c = if f.gap <= budget * 1.08 {
                 GREEN

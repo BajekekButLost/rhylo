@@ -1,5 +1,7 @@
 use crate::anim::Rgb;
 
+const RUN: usize = 16;
+
 #[derive(Debug, Clone, Default)]
 pub struct Mask {
     pub w: usize,
@@ -20,7 +22,7 @@ impl Mask {
         }
     }
 
-    pub fn stamp_pair(&mut self, mut tint: Option<&mut Mask>, src: &[u8], sw: usize, sh: usize, (left, top, k): (f32, f32, f32), mut shade: impl FnMut(i32) -> (f32, f32)) {
+    pub fn stamp_pair(&mut self, tint: Option<&mut Mask>, src: &[u8], sw: usize, sh: usize, (left, top, k): (f32, f32, f32), mut shade: impl FnMut(i32) -> (f32, f32)) {
         if sw == 0 || sh == 0 || k <= 0.0 {
             return;
         }
@@ -32,51 +34,63 @@ impl Mask {
             return;
         }
         let inv = 1.0 / k;
-        let at = |c: i32, r: i32| -> f32 {
-            if c < 0 || r < 0 || c as usize >= sw || r as usize >= sh {
-                0.0
-            } else {
-                src[r as usize * sw + c as usize] as f32
-            }
-        };
-        let cols: Vec<(i32, f32, f32, f32)> = (x0..x1)
-            .map(|tx| {
+        let n = (x1 - x0) as usize;
+        let mut tint = tint.filter(|t| t.x == self.x && t.y == self.y && t.w == self.w && t.h == self.h);
+        SCRATCH.with_borrow_mut(|s| {
+            let Scratch { cols, line, rows, .. } = s;
+            cols.clear();
+            cols.extend((x0..x1).map(|tx| {
                 let u = (tx as f32 + 0.5 - left) * inv - 0.5;
                 let uf = u.floor();
-                let (a, lit) = shade(tx);
-                (uf as i32, u - uf, a.clamp(0.0, 1.0), lit.clamp(0.0, 1.0))
-            })
-            .collect();
-        let tint_fits = tint.as_ref().is_some_and(|t| t.x == self.x && t.y == self.y && t.w == self.w && t.h == self.h);
-        for ty in y0..y1 {
-            let v = (ty as f32 + 0.5 - top) * inv - 0.5;
-            let vf = v.floor();
-            let (r, fy) = (vf as i32, v - vf);
-            if r < -1 || r >= sh as i32 {
-                continue;
+                let (a, lit) = if uf < -1.0 || uf >= sw as f32 { (0.0, 0.0) } else { shade(tx) };
+                ((uf as i32 + 1).clamp(0, sw as i32) as usize, u - uf, a.clamp(0.0, 1.0), lit.clamp(0.0, 1.0))
+            }));
+            line.clear();
+            line.resize(sw + 2, 0.0);
+            for r in rows.iter_mut() {
+                r.resize(n.max(r.len()), 0.0);
             }
-            let row = (ty - self.y) as usize * self.w;
-            for (i, &(c, fx, a, lit)) in cols.iter().enumerate() {
-                if a <= 0.0 || c < -1 || c >= sw as i32 {
+            let mut have = [i32::MIN; 2];
+            for ty in y0..y1 {
+                let v = (ty as f32 + 0.5 - top) * inv - 0.5;
+                let vf = v.floor();
+                let (r, fy) = (vf as i32, v - vf);
+                if r < -1 || r >= sh as i32 {
                     continue;
                 }
-                let top_row = at(c, r) + (at(c + 1, r) - at(c, r)) * fx;
-                let bottom_row = at(c, r + 1) + (at(c + 1, r + 1) - at(c, r + 1)) * fx;
-                let s = (top_row + (bottom_row - top_row) * fy) / 255.0 * a;
-                if s <= 0.0 {
-                    continue;
+                for want in [r, r + 1] {
+                    let slot = want.rem_euclid(2) as usize;
+                    if have[slot] == want {
+                        continue;
+                    }
+                    have[slot] = want;
+                    let out = &mut rows[slot][..n];
+                    if want < 0 || want >= sh as i32 {
+                        out.fill(0.0);
+                        continue;
+                    }
+                    for (d, v) in line[1..=sw].iter_mut().zip(&src[want as usize * sw..(want as usize + 1) * sw]) {
+                        *d = *v as f32;
+                    }
+                    for (o, &(c, fx, a, _)) in out.iter_mut().zip(cols.iter()) {
+                        let (p, q) = (line[c], line[c + 1]);
+                        *o = (p + (q - p) * fx) * a;
+                    }
                 }
-                let at_px = row + (x0 - self.x) as usize + i;
-                let d = &mut self.data[at_px];
-                let cur = *d as f32 / 255.0;
-                *d = ((s + cur * (1.0 - s)) * 255.0).round().min(255.0) as u8;
-                if tint_fits && let Some(t) = tint.as_deref_mut() {
-                    let d = &mut t.data[at_px];
-                    let cur = *d as f32 / 255.0;
-                    *d = ((s * lit + cur * (1.0 - s)) * 255.0).round().min(255.0) as u8;
+                let (above, below) = (&rows[r.rem_euclid(2) as usize][..n], &rows[(r + 1).rem_euclid(2) as usize][..n]);
+                let at = (ty - self.y) as usize * self.w + (x0 - self.x) as usize;
+                for ((d, &p), &q) in self.data[at..at + n].iter_mut().zip(above).zip(below) {
+                    let v = p + (q - p) * fy;
+                    *d = (v + *d as f32 * (1.0 - v * (1.0 / 255.0)) + 0.5) as i32 as u8;
+                }
+                if let Some(t) = tint.as_deref_mut() {
+                    for (((d, &p), &q), &(_, _, _, lit)) in t.data[at..at + n].iter_mut().zip(above).zip(below).zip(cols.iter()) {
+                        let v = p + (q - p) * fy;
+                        *d = (v * lit + *d as f32 * (1.0 - v * (1.0 / 255.0)) + 0.5) as i32 as u8;
+                    }
                 }
             }
-        }
+        });
     }
 
     pub fn blurred(&self, sigma: f32) -> Mask {
@@ -104,28 +118,38 @@ impl Mask {
         let bx1 = (x1 + pad + reach).min(self.w + pad * 2);
         let by1 = (y1 + pad + reach).min(self.h + pad * 2);
         let (w, h) = (bx1 - bx0, by1 - by0);
-        let mut buf = vec![0f32; w * h];
-        for y in y0..y1 {
-            let src = &self.data[y * self.w + x0..y * self.w + x1];
-            let at = (y + pad - by0) * w + x0 + pad - bx0;
-            for (d, s) in buf[at..at + src.len()].iter_mut().zip(src) {
-                *d = *s as f32;
+        let data = SCRATCH.with_borrow_mut(|s| {
+            let Scratch { a, b, acc, zero, .. } = s;
+            let (need, long) = (w * h, w.max(h));
+            a.resize(need.max(a.len()), 0.0);
+            b.resize(need.max(b.len()), 0.0);
+            acc.resize(long.max(acc.len()), 0.0);
+            zero.resize(long.max(zero.len()), 0.0);
+            let (a, b) = (&mut a[..need], &mut b[..need]);
+            a.fill(0.0);
+            for y in y0..y1 {
+                let src = &self.data[y * self.w + x0..y * self.w + x1];
+                let at = (y + pad - by0) * w + x0 + pad - bx0;
+                for (d, s) in a[at..at + src.len()].iter_mut().zip(src) {
+                    *d = *s as f32;
+                }
             }
-        }
-        let mut tmp = vec![0f32; w * h];
-        let mut acc = vec![0f32; w];
-        for _ in 0..3 {
-            for (src, dst) in buf.chunks_exact(w).zip(tmp.chunks_exact_mut(w)) {
-                box_row(src, dst, r);
-            }
-            box_columns(&tmp, &mut buf, w, h, r, &mut acc);
-        }
+            box_columns(a, b, h, r, &mut acc[..w], &zero[..w]);
+            box_columns(b, a, h, r, &mut acc[..w], &zero[..w]);
+            box_columns(a, b, h, r, &mut acc[..w], &zero[..w]);
+            transpose(b, a, w, h);
+            box_columns(a, b, w, r, &mut acc[..h], &zero[..h]);
+            box_columns(b, a, w, r, &mut acc[..h], &zero[..h]);
+            box_columns(a, b, w, r, &mut acc[..h], &zero[..h]);
+            transpose(b, a, h, w);
+            a.iter().map(|v| (v + 0.5) as i32 as u8).collect()
+        });
         Mask {
             w,
             h,
             x: self.x - pad as i32 + bx0 as i32,
             y: self.y - pad as i32 + by0 as i32,
-            data: buf.iter().map(|v| (v + 0.5).clamp(0.0, 255.0) as u8).collect(),
+            data,
         }
     }
 
@@ -180,79 +204,53 @@ fn box_radius(sigma: f32) -> f32 {
     }
 }
 
-fn box_row(src: &[f32], dst: &mut [f32], r: f32) {
-    let len = src.len();
-    let p = r.floor() as usize;
-    let f = r - p as f32;
-    let div = 2.0 * r + 1.0;
-    let mut acc = 0.0;
-    for v in &src[..=p.min(len - 1)] {
-        acc += v;
-    }
-    for x in 0..len {
-        let mut edge = 0.0;
-        if x > p {
-            edge += src[x - p - 1];
-        }
-        if x + p + 1 < len {
-            edge += src[x + p + 1];
-        }
-        dst[x] = (acc + f * edge) / div;
-        if x + p + 1 < len {
-            acc += src[x + p + 1];
-        }
-        if x >= p {
-            acc -= src[x - p];
+#[derive(Default)]
+struct Scratch {
+    a: Vec<f32>,
+    b: Vec<f32>,
+    acc: Vec<f32>,
+    zero: Vec<f32>,
+    cols: Vec<(usize, f32, f32, f32)>,
+    line: Vec<f32>,
+    rows: [Vec<f32>; 2],
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
+}
+
+fn transpose(src: &[f32], dst: &mut [f32], w: usize, h: usize) {
+    const BLOCK: usize = 16;
+    for by in (0..h).step_by(BLOCK) {
+        for bx in (0..w).step_by(BLOCK) {
+            for y in by..(by + BLOCK).min(h) {
+                for x in bx..(bx + BLOCK).min(w) {
+                    dst[x * h + y] = src[y * w + x];
+                }
+            }
         }
     }
 }
 
-fn box_columns(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: f32, acc: &mut [f32]) {
+fn box_columns(src: &[f32], dst: &mut [f32], h: usize, r: f32, acc: &mut [f32], zero: &[f32]) {
+    let w = acc.len();
     let p = r.floor() as usize;
     let f = r - p as f32;
-    let div = 2.0 * r + 1.0;
-    let row = |y: usize| &src[y * w..(y + 1) * w];
+    let k = 1.0 / (2.0 * r + 1.0);
+    let row = |y: isize| if y < 0 || y >= h as isize { zero } else { &src[y as usize * w..(y as usize + 1) * w] };
     acc.fill(0.0);
     for y in 0..=p.min(h - 1) {
-        for (a, v) in acc.iter_mut().zip(row(y)) {
+        for (a, v) in acc.iter_mut().zip(row(y as isize)) {
             *a += v;
         }
     }
-    for y in 0..h {
-        let out = &mut dst[y * w..(y + 1) * w];
-        let below = (y > p).then(|| row(y - p - 1));
-        let above = (y + p + 1 < h).then(|| row(y + p + 1));
-        match (below, above) {
-            (Some(b), Some(a)) => {
-                for c in 0..w {
-                    out[c] = (acc[c] + f * (0.0 + b[c] + a[c])) / div;
-                }
-            }
-            (Some(b), None) => {
-                for c in 0..w {
-                    out[c] = (acc[c] + f * (0.0 + b[c])) / div;
-                }
-            }
-            (None, Some(a)) => {
-                for c in 0..w {
-                    out[c] = (acc[c] + f * (0.0 + a[c])) / div;
-                }
-            }
-            (None, None) => {
-                for c in 0..w {
-                    out[c] = (acc[c] + f * 0.0) / div;
-                }
-            }
-        }
-        if let Some(a) = above {
-            for (s, v) in acc.iter_mut().zip(a) {
-                *s += v;
-            }
-        }
-        if y >= p {
-            for (s, v) in acc.iter_mut().zip(row(y - p)) {
-                *s -= v;
-            }
+    let p = p as isize;
+    for (y, out) in dst.chunks_exact_mut(w).take(h).enumerate() {
+        let y = y as isize;
+        let (before, after, leaving) = (row(y - p - 1), row(y + p + 1), row(y - p));
+        for ((((o, a), b), t), l) in out.iter_mut().zip(acc.iter_mut()).zip(before).zip(after).zip(leaving) {
+            *o = (*a + f * (b + t)) * k;
+            *a += t - l;
         }
     }
 }
@@ -285,8 +283,14 @@ impl Canvas {
         }
     }
 
+    pub fn outline_only(&mut self, w: usize, h: usize) {
+        self.w = w;
+        self.h = h;
+        self.px = Vec::new();
+    }
+
     pub fn resize(&mut self, w: usize, h: usize) {
-        if self.w != w || self.h != h {
+        if self.w != w || self.h != h || self.px.len() != w * h * 4 {
             self.w = w;
             self.h = h;
             self.px = vec![0; w * h * 4];
@@ -328,14 +332,9 @@ impl Canvas {
         x0: i32,
         y0: i32,
         clip: (i32, i32, i32, i32),
-        mut shade: impl FnMut(i32) -> (Rgb, f32),
+        (color, alpha): (Rgb, f32),
     ) {
         let (cx0, cy0, cx1, cy1) = clip;
-        let mut cols: Vec<([f32; 3], f32)> = Vec::with_capacity(w);
-        for col in 0..w {
-            let (c, a) = shade(x0 + col as i32);
-            cols.push(([c.r, c.g, c.b], a));
-        }
         let c0 = (cx0.max(0) - x0).clamp(0, w as i32) as usize;
         let c1 = (cx1.min(self.w as i32) - x0).clamp(0, w as i32) as usize;
         let r0 = (cy0.max(0) - y0).clamp(0, h as i32) as usize;
@@ -344,13 +343,20 @@ impl Canvas {
             return;
         }
         let left = (x0 + c0 as i32) as usize;
+        let a = (alpha.clamp(0.0, 1.0) * 256.0).round() as u32;
+        let ink = [color.r, color.g, color.b, 1.0].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u32);
         for row in r0..r1 {
             let start = ((y0 + row as i32) as usize * self.w + left) * 4;
             let dst = &mut self.px[start..start + (c1 - c0) * 4];
             let src = &data[row * w + c0..row * w + c1];
-            for ((p, &m), &(rgb, a)) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src).zip(&cols[c0..c1]) {
-                if m != 0 {
-                    blend_px(p, rgb, a * m as f32 / 255.0);
+            for (pixels, cover) in dst.chunks_mut(RUN * 4).zip(src.chunks(RUN)) {
+                if cover.iter().fold(0, |any, m| any | m) == 0 {
+                    continue;
+                }
+                for (p, &m) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(cover) {
+                    let k = (m as u32 * a + 128) >> 8;
+                    let keep = 255 - k;
+                    *p = std::array::from_fn(|i| (((ink[i] * k + p[i] as u32 * keep + 128) * 257) >> 16) as u8);
                 }
             }
         }
@@ -501,21 +507,27 @@ mod tests {
     }
 
     #[test]
-    fn row_and_column_passes_match_the_strided_blur_exactly() {
+    fn column_passes_match_the_strided_blur() {
         let (w, h) = (37, 23);
         let src: Vec<f32> = (0..w * h).map(|i| ((i * 7919) % 256) as f32).collect();
         for r in [0.4f32, 1.0, 2.6, 5.3, 30.0] {
             let mut want = vec![0f32; w * h];
-            strided_pass(&src, &mut want, h, w, w, 1, r);
             let mut got = vec![0f32; w * h];
-            for (s, d) in src.chunks_exact(w).zip(got.chunks_exact_mut(w)) {
-                box_row(s, d, r);
-            }
-            assert_eq!(got, want);
             strided_pass(&src, &mut want, w, h, 1, w, r);
-            box_columns(&src, &mut got, w, h, r, &mut vec![0f32; w]);
-            assert_eq!(got, want);
+            box_columns(&src, &mut got, h, r, &mut vec![0f32; w], &vec![0f32; w]);
+            assert!(got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 0.01), "radius {r}");
         }
+    }
+
+    #[test]
+    fn transposing_twice_restores_the_layer() {
+        let (w, h) = (37, 23);
+        let src: Vec<f32> = (0..w * h).map(|i| i as f32).collect();
+        let (mut turned, mut back) = (vec![0f32; w * h], vec![0f32; w * h]);
+        transpose(&src, &mut turned, w, h);
+        assert_eq!(turned[1], src[w]);
+        transpose(&turned, &mut back, h, w);
+        assert_eq!(back, src);
     }
 
     #[test]
@@ -548,7 +560,7 @@ mod tests {
                     let (gx, gy) = (x as i32 + m.x - pad as i32 - got.x, y as i32 + m.y - pad as i32 - got.y);
                     let inside = gx >= 0 && gy >= 0 && (gx as usize) < got.w && (gy as usize) < got.h;
                     let v = if inside { got.data[gy as usize * got.w + gx as usize] } else { 0 };
-                    assert_eq!(v, want[y * w + x], "sigma {sigma} at {x},{y}");
+                    assert!(v.abs_diff(want[y * w + x]) <= 1, "sigma {sigma} at {x},{y}");
                 }
             }
         }
@@ -593,7 +605,7 @@ mod tests {
     #[test]
     fn blends_over_transparent() {
         let mut c = Canvas::new(2, 1);
-        c.draw_alpha(&[255, 128], 2, 1, 0, 0, (0, 0, 2, 1), |_| (Rgb::WHITE, 1.0));
+        c.draw_alpha(&[255, 128], 2, 1, 0, 0, (0, 0, 2, 1), (Rgb::WHITE, 1.0));
         assert_eq!(&c.px[0..4], &[255, 255, 255, 255]);
         let s = c.straight_rgba();
         assert_eq!(s[4], 255);

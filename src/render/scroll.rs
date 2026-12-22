@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use super::effects::{SCROLL_CURVE, ripple_delay, spring_step};
 use crate::anim::{Spring, physical};
 
-const MANUAL_SPEEDUP: f64 = 3.0;
+const MANUAL_FREQ: f64 = 5.0;
 const SPRING_REST: f64 = 0.0005;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,6 +75,7 @@ pub struct ScrollInput<'a> {
     pub silence: f64,
     pub viewport: f64,
     pub manual: bool,
+    pub direct: bool,
     pub speed: f64,
     pub physics: Option<ScrollPhysics>,
 }
@@ -118,13 +119,13 @@ impl Scroller {
             silence,
             viewport,
             manual,
+            direct,
             speed,
             physics,
         } = input;
         let speed = speed.clamp(0.1, 5.0);
         let (freq, damping) = physics.map_or((1.0, 1.0), |p| physical(p.spring));
-        self.spring.frequency = if manual { freq * speed * MANUAL_SPEEDUP } else { freq * speed };
-        self.spring.damping = damping;
+        (self.spring.frequency, self.spring.damping) = if manual { (MANUAL_FREQ, 1.0) } else { (freq * speed, damping) };
         self.tweens.retain(|_, t| !t.done(now));
         self.jumped = !self.initialized || (desired - self.base).abs() > viewport * 1.5;
         if !self.initialized {
@@ -136,12 +137,15 @@ impl Scroller {
         }
         let jump = self.jumped;
         if manual || mode == ScrollMode::Rigid {
-            if !self.tweens.is_empty() {
+            if jump || !manual {
                 self.tweens.clear();
             }
             if jump {
                 self.spring.snap(desired);
             } else {
+                if manual && direct {
+                    self.spring.position += desired - self.spring.goal;
+                }
                 self.spring.set_goal(desired);
                 self.spring.step(dt);
             }
@@ -215,6 +219,7 @@ mod tests {
             silence: 0.5,
             viewport: 20.0,
             manual: false,
+            direct: false,
             speed: 1.0,
             physics: None,
         };
@@ -240,6 +245,7 @@ mod tests {
             silence: 0.5,
             viewport: 20.0,
             manual: false,
+            direct: false,
             speed: 1.0,
             physics: Some(physics),
         };
@@ -249,6 +255,41 @@ mod tests {
         assert!(s.item_offset(1, 1.05) < 3.0);
         assert!(s.item_offset(2, 1.2) < s.item_offset(3, 1.2));
         assert!(s.item_offset(4, 3.0).abs() < 1e-2);
+    }
+
+    fn by_hand(desired: f64, direct: bool) -> ScrollInput<'static> {
+        ScrollInput {
+            now: 1.0,
+            dt: 1.0 / 60.0,
+            desired,
+            target: 0,
+            tops: &[0.0, 100.0],
+            mode: ScrollMode::Ripple,
+            silence: 0.5,
+            viewport: 1000.0,
+            manual: true,
+            direct,
+            speed: 0.6,
+            physics: None,
+        }
+    }
+
+    #[test]
+    fn a_touchpad_moves_the_page_without_delay() {
+        let mut s = Scroller::default();
+        s.update(by_hand(0.0, true));
+        s.update(by_hand(37.0, true));
+        assert_eq!(s.base(), 37.0);
+    }
+
+    #[test]
+    fn a_wheel_notch_lands_quickly_at_any_scroll_speed() {
+        let mut s = Scroller::default();
+        s.update(by_hand(0.0, false));
+        for _ in 0..9 {
+            s.update(by_hand(60.0, false));
+        }
+        assert!(s.base() > 54.0 && s.base() < 60.0, "{}", s.base());
     }
 
     #[test]
@@ -265,6 +306,7 @@ mod tests {
             silence: 0.5,
             viewport: 20.0,
             manual: false,
+            direct: false,
             speed: 1.0,
             physics: None,
         };

@@ -5,14 +5,16 @@ mod dialogs;
 mod field;
 pub(crate) mod gpu;
 mod icons;
+mod ink;
 mod input;
 mod intro;
 mod library_view;
-mod logo;
+pub(crate) mod logo;
 pub(crate) mod lyrics;
 mod menu;
 pub(crate) mod motion;
 mod notes_view;
+mod pacing;
 pub(crate) mod paint;
 mod perf;
 mod player_menu;
@@ -40,6 +42,7 @@ use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
 
 use self::gpu::Gpu;
 use self::menu::Command;
+use self::pacing::{Beacon, Pace};
 use self::renderer::{Frame, Renderer};
 use self::scenery::Scenery;
 use self::text::Text;
@@ -60,6 +63,7 @@ const CHROME_IDLE: Duration = Duration::from_millis(2600);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const VIDEO_COLORS_EVERY: Duration = Duration::from_millis(450);
 const DEFAULT_INTERVAL: f64 = 1.0 / 60.0;
+const REFRESH_CHECK: Duration = Duration::from_secs(1);
 
 pub enum UserEvent {
     Player(PlayerEvent),
@@ -146,6 +150,9 @@ struct Shell {
     last_frame: Instant,
     next_frame: Instant,
     animating: bool,
+    pace: Pace,
+    beacon: Beacon,
+    focused: bool,
     occluded: bool,
     art_url: Option<String>,
     art_lightness: Option<f32>,
@@ -168,6 +175,7 @@ struct Shell {
     check_down: bool,
     title: String,
     interval: f64,
+    refresh_check: Instant,
     error: Option<anyhow::Error>,
 }
 
@@ -198,6 +206,9 @@ impl Shell {
             last_frame: now,
             next_frame: now,
             animating: true,
+            pace: Pace::Screen,
+            beacon: Beacon::default(),
+            focused: true,
             occluded: false,
             art_url: None,
             art_lightness: None,
@@ -220,6 +231,7 @@ impl Shell {
             check_down: false,
             title: "Rhylo".to_string(),
             interval: DEFAULT_INTERVAL,
+            refresh_check: now,
             error: None,
         }
     }
@@ -252,7 +264,8 @@ impl Shell {
         let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
         let touring = self.core.as_ref().is_some_and(|c| c.app.guide.is_some());
         self.intro = Some(intro::Intro::new(window.scale_factor() as f32, if touring { intro::TOUR_STRETCH } else { 1.0 }, !touring));
-        let gpu = Gpu::new(window.clone(), self.display.clone())?;
+        let card = self.app().cfg.desktop.graphics_card;
+        let gpu = Gpu::new(window.clone(), self.display.clone(), card)?;
         let mut renderer = Renderer::new(&gpu);
         renderer.start_intro(&gpu);
         self.ui.lyrics.preload();
@@ -276,34 +289,26 @@ impl Shell {
     }
 
     fn sync_artwork(&mut self) {
-        let (url, image) = {
-            let app = &self.core.as_ref().expect("core").app;
-            match &app.artwork {
-                Some(a) => (Some(a.url.clone()), Some(a.image.clone())),
-                None => (None, None),
-            }
-        };
-        if url == self.art_url {
+        let art = self.core.as_ref().and_then(|c| c.app.artwork.as_ref());
+        if art.map(|a| &a.url) == self.art_url.as_ref() {
             return;
         }
+        let (url, look) = art.map(|a| (a.url.clone(), a.look.clone())).unzip();
         if url.is_some() && self.animated.holding(Instant::now()) {
             self.animating = true;
             return;
         }
         self.art_changed = true;
         self.art_url = url.clone();
-        self.art_lightness = image.as_deref().and_then(logo::lightness);
-        let slot = self.ui.art.change(image.is_some());
-        if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
-            r.set_cover(gpu, image.as_deref(), slot);
+        self.art_lightness = look.as_ref().and_then(|l| l.lightness);
+        let slot = self.ui.art.change(look.is_some());
+        if let (Some(gpu), Some(r), Some(look)) = (self.gpu.as_ref(), self.renderer.as_mut(), look.as_ref()) {
+            r.set_cover(gpu, &look.texture, slot);
         }
-        let colors = match image.as_deref() {
-            Some(img) => scenery::extract(img),
-            None => scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
-        };
+        let colors = look.as_ref().map_or_else(|| scenery::RHYLO.map(|c| (c, 1.0 / 6.0)), |l| l.colors);
         self.still_colors = colors;
         self.video_colors = None;
-        self.art_tint = image.is_some().then(|| logo::Tint::from_palette(&colors));
+        self.art_tint = look.is_some().then(|| logo::Tint::from_palette(&colors));
         self.scenery.set_palette(url, colors);
     }
 
@@ -443,9 +448,9 @@ impl Shell {
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
-        let max_fps = app.cfg.desktop.max_fps;
+        self.next_frame = self.pace.after(now, self.next_frame);
         let dt = app.begin_frame(now);
-        let dt = if self.animating { dt.max(self.interval) } else { dt.min(self.interval) };
+        let dt = if self.animating { dt } else { dt.min(self.interval) };
         let (Some(gpu), Some(renderer), Some(text)) = (self.gpu.as_mut(), self.renderer.as_mut(), self.text.as_mut()) else { return };
         let (w, h) = gpu.size();
         let playing = app.clock.is_playing();
@@ -473,9 +478,10 @@ impl Shell {
                 quads: self.frame.scene.quads.len() + self.frame.overlay.quads.len(),
                 size: (w, h),
                 scale,
-                max_fps,
-                refresh: (1.0 / self.interval) as f32,
-                vsync: frame_step(max_fps, self.interval).is_none(),
+                pace: self.pace,
+                wanted: app.cfg.desktop.max_fps,
+                resting: !self.focused && !self.fullscreen && app.cfg.desktop.unfocused_fps > 0,
+                refresh: self.interval,
             };
             let mut pen = paint::Pen {
                 text,
@@ -489,6 +495,11 @@ impl Shell {
         }
         let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
         self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
+        self.frame.scenery_step = app.cfg.desktop.scenery_quality.step();
+        self.frame.scenery_every = match app.cfg.desktop.scenery_fps {
+            0 => Duration::ZERO,
+            fps => Duration::from_secs_f64(1.0 / fps as f64),
+        };
         let light = self.ui.scenery_light.clamp(0.0, 1.0);
         self.frame.scenery.look[1] = 1.0 - (1.0 - self.frame.scenery.look[1]) * light;
         if let Some(intro) = self.intro.as_ref() {
@@ -503,17 +514,19 @@ impl Shell {
         };
         let view = surface.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let render_start = Instant::now();
-        renderer.render(gpu, &self.frame, text, &view);
-        if let Some(window) = self.window.as_ref() {
+        renderer.render(gpu, &mut self.frame, text, &view);
+        let free = self.pace.is_free();
+        let signal = self.window.as_ref().filter(|_| !free || !self.beacon.waiting());
+        if let Some(window) = signal {
             window.pre_present_notify();
         }
         gpu.queue.present(surface);
+        if free && let Some(window) = signal {
+            window.request_redraw();
+            self.beacon.ask(now);
+        }
         self.perf.record(now, now.saturating_duration_since(self.last_frame), build_time, render_start.elapsed());
         self.last_frame = now;
-        if let Some(step) = frame_step(max_fps, self.interval) {
-            let next = self.next_frame + step;
-            self.next_frame = if next > now { next } else { now + step };
-        }
     }
 
     fn sync_title(&mut self) {
@@ -1056,11 +1069,13 @@ impl Shell {
             self.app().nudge_volume(steps, false);
             return;
         }
-        let rows = match delta {
-            MouseScrollDelta::LineDelta(_, l) => -l as f64 * 3.0,
-            MouseScrollDelta::PixelDelta(p) => -p.y / lyrics::row_height(&self.app().cfg, scale) as f64,
-        };
-        self.app().scroll_by(rows);
+        match delta {
+            MouseScrollDelta::LineDelta(_, l) => self.app().scroll_by(-l as f64 * 3.0),
+            MouseScrollDelta::PixelDelta(p) => {
+                let row = lyrics::row_height(&self.app().cfg, scale) as f64;
+                self.app().drag_by(-p.y / row);
+            }
+        }
     }
 }
 
@@ -1135,9 +1150,18 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.occluded = o;
                 self.app().dirty = true;
             }
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                self.app().dirty = true;
+            }
             WindowEvent::RedrawRequested => {
-                self.redraw();
-                self.update_cursor();
+                let expected = self.beacon.answer();
+                if !self.pace.is_free() {
+                    self.redraw();
+                    self.update_cursor();
+                } else if !expected {
+                    self.app().dirty = true;
+                }
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
@@ -1271,6 +1295,11 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.sync_fullscreen();
         }
         let now = Instant::now();
+        if now >= self.refresh_check {
+            self.refresh_check = now + REFRESH_CHECK;
+            self.measure_refresh();
+            self.focused = self.window.as_ref().is_none_or(|w| w.has_focus());
+        }
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
         app.tick(now);
@@ -1288,7 +1317,8 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         self.sync_title();
         let app = &mut self.core.as_mut().expect("core").app;
-        self.animated.update(app, (self.ui.wants_immersive, self.ui.wants_upright), self.occluded, now);
+        let hidden = (self.occluded || self.beacon.hidden(now)) && app.cfg.desktop.pause_hidden;
+        self.animated.update(app, (self.ui.wants_immersive, self.ui.wants_upright), hidden, now);
         if let Some(text) = self.animated.notice.take() {
             app.notify(text);
         }
@@ -1311,14 +1341,28 @@ impl ApplicationHandler<UserEvent> for Shell {
             app.dirty = true;
         }
         let wants = app.dirty || self.animating || app.needs_animation();
-        let max_fps = app.cfg.desktop.max_fps;
+        let resting = !self.focused && !self.fullscreen;
+        self.pace = Pace::choose(&app.cfg.desktop, self.interval, resting, self.gpu.as_ref().is_some_and(Gpu::can_run_free));
+        let free = self.pace.is_free();
+        let tearing = app.cfg.desktop.allow_tearing;
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.present_freely(free, tearing);
+        }
         let mut wake = now + IDLE_TICK;
-        if wants && !self.occluded {
-            let early = Duration::from_secs_f64(self.interval * 0.5);
-            if frame_step(max_fps, self.interval).is_some() && now + early < self.next_frame {
-                wake = wake.min(self.next_frame);
-            } else if let Some(w) = self.window.as_ref() {
-                w.request_redraw();
+        if wants && !hidden {
+            match self.pace.wait(now, self.next_frame, self.interval) {
+                Some(at) => wake = wake.min(at),
+                None if free => {
+                    self.redraw();
+                    self.update_cursor();
+                    wake = wake.min(self.next_frame);
+                }
+                None => {
+                    if let Some(w) = self.window.as_ref() {
+                        w.request_redraw();
+                        self.beacon.ask(now);
+                    }
+                }
             }
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));

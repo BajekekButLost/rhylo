@@ -201,6 +201,7 @@ impl CellRenderer {
             silence,
             viewport: area.height as f64,
             manual,
+            direct: input.follow.direct,
             speed: input.scroll.speed,
             physics: None,
         });

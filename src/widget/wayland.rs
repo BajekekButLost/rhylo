@@ -278,9 +278,11 @@ impl Widget {
         }
         let Some(ptr) = NonNull::new(surf.layer.wl_surface().id().as_ptr() as *mut c_void) else { return false };
         let target = Target { display: self.display, surface: ptr };
-        match Gpu::for_target(target, self.display, phys, &[wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate, wgpu::PresentMode::Fifo]) {
+        let card = self.core.app.cfg.desktop.graphics_card;
+        match Gpu::for_target(target, self.display, phys, &[wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate, wgpu::PresentMode::Fifo], card) {
             Ok(gpu) => {
                 surf.renderer = Some(Renderer::new(&gpu));
+                self.core.view.frame.lyrics = Default::default();
                 surf.gpu = Some(gpu);
                 true
             }
@@ -306,7 +308,7 @@ impl Widget {
             return;
         };
         let target = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        renderer.render(gpu, &self.core.view.frame, &mut self.core.text, &target);
+        renderer.render(gpu, &mut self.core.view.frame, &mut self.core.text, &target);
         let wl = surf.layer.wl_surface();
         wl.frame(&self.qh, wl.clone());
         surf.pending = true;

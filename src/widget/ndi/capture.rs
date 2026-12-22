@@ -139,7 +139,7 @@ impl Capture {
         Some(i)
     }
 
-    pub fn render(&mut self, frame: &Frame, text: &mut Text, send: &mut impl FnMut(u32, u32, &[u8])) {
+    pub fn render(&mut self, frame: &mut Frame, text: &mut Text, send: &mut impl FnMut(u32, u32, &[u8])) {
         self.renderer.render(&self.gpu, frame, text, &self.view);
         let size = self.gpu.size();
         let stride = stride(size.0);

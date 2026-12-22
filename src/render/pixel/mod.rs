@@ -1,11 +1,16 @@
+#[cfg(test)]
+pub mod bench;
+pub mod ink;
 pub mod raster;
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use cosmic_text::{Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, LayoutGlyph, Metrics, Shaping, SubpixelBin, SwashCache, SwashContent, Weight, Wrap};
 use ratatui::layout::Rect;
 
+use self::ink::{Ink, Pen, Ramp};
 use self::raster::{Canvas, Mask};
 use super::effects::{self, EdgeWord, bloom, spring};
 use super::interlude::InterludeSpace;
@@ -21,7 +26,10 @@ use crate::lyrics::{LyricLine, SyncKind, VocalGroup};
 const RASTER_STEP: f32 = 0.05;
 const BLUR_KEY_SCALE: f32 = 100.0;
 const SUBPIXEL_STEPS: f32 = 4.0;
-const MASK_TTL_FRAMES: u64 = 120;
+const MASK_TTL_SECS: f64 = 2.0;
+const BLUR_STEPS: f32 = 4.0;
+const MIN_GLOW: f32 = 0.02;
+const WARM_LINES: usize = 8;
 pub const BLEED_CELLS: u16 = 1;
 const MARK_ASCENT: f32 = 0.86;
 const MARK_DESCENT: f32 = 0.14;
@@ -233,15 +241,19 @@ pub struct PixelRenderer {
     layout: Option<PLayout>,
     scroller: Scroller,
     space: InterludeSpace,
-    masks: HashMap<MaskKey, (Mask, u64)>,
+    masks: HashMap<MaskKey, (Mask, f64)>,
     glows: HashMap<CacheKey, Mask>,
     anims: HashMap<AnimKey, SylAnim>,
     letters: HashMap<LetterKey, SylAnim>,
     lines: LineAnims,
     springs_settled: HashMap<usize, bool>,
+    unsung: HashMap<usize, u64>,
     prepared_id: usize,
     frame: u64,
     face: (f32, bool),
+    ink: Option<Ink>,
+    rests: HashMap<(usize, usize, bool), Arc<[RestGlyph]>>,
+    warmed: Option<usize>,
 }
 
 fn push_glued(text: &mut String, syllable: &str) {
@@ -300,6 +312,33 @@ pub fn group_text(group: &VocalGroup, roman: bool, glue: bool) -> (String, Vec<R
         }
     }
     (text, ranges)
+}
+
+type RestGlyph = (LayoutGlyph, (f32, f32), f32);
+type Glow = (CacheKey, i32, i32, f32, f32);
+
+enum Paper<'a> {
+    Mask {
+        layer: &'a mut Mask,
+        tint: Option<&'a mut Mask>,
+        glows: &'a mut Vec<Glow>,
+    },
+    Ink {
+        at: (f32, f32),
+        sigma: f32,
+        glow_radius: f32,
+        glow_seen: f32,
+    },
+}
+
+fn pen_for(glyph: &LayoutGlyph, origin: (f32, f32), scale: f32) -> Pen {
+    let raster = ((scale / RASTER_STEP).round() * RASTER_STEP).max(RASTER_STEP);
+    let x = origin.0 + glyph.font_size * glyph.x_offset * scale;
+    let y = origin.1 + (glyph.y - glyph.font_size * glyph.y_offset) * scale;
+    let (mut key, _, _) = CacheKey::new(glyph.font_id, glyph.glyph_id, glyph.font_size * raster, (0.0, 0.0), glyph.font_weight, glyph.cache_key_flags | CacheKeyFlags::DISABLE_HINTING);
+    key.x_bin = SubpixelBin::new(x).1;
+    key.y_bin = SubpixelBin::new(-y).1;
+    Pen { key, at: (x, y), k: scale / raster }
 }
 
 fn part_group(kind: PartKind, line: &LyricLine) -> Option<&VocalGroup> {
@@ -475,15 +514,35 @@ impl PixelRenderer {
             letters: HashMap::new(),
             lines: LineAnims::default(),
             springs_settled: HashMap::new(),
+            unsung: HashMap::new(),
             prepared_id: 0,
             frame: 0,
             face: (0.0, false),
+            ink: None,
+            rests: HashMap::new(),
+            warmed: None,
         }
+    }
+
+    pub fn use_ink(&mut self, on: bool) {
+        if on == self.ink.is_some() {
+            return;
+        }
+        self.ink = on.then(Ink::new);
+        self.warmed = None;
+        self.masks.clear();
+        self.glows.clear();
+    }
+
+    pub fn ink(&mut self) -> Option<&mut Ink> {
+        self.ink.as_mut()
     }
 
     pub fn reset(&mut self) {
         self.layout = None;
         self.masks.clear();
+        self.rests.clear();
+        self.warmed = None;
         self.clear_springs();
         self.lines.reset();
         self.scroller.reset();
@@ -494,6 +553,7 @@ impl PixelRenderer {
         self.anims.clear();
         self.letters.clear();
         self.springs_settled.clear();
+        self.unsung.clear();
     }
 
     fn forget_block(&mut self, bi: usize) {
@@ -690,6 +750,8 @@ impl PixelRenderer {
         });
         self.masks.clear();
         self.glows.clear();
+        self.rests.clear();
+        self.warmed = None;
         self.clear_springs();
         self.lines.reset();
     }
@@ -710,77 +772,135 @@ impl PixelRenderer {
     fn part_mask(&mut self, key: MaskKey, input: &FrameInput) -> Option<&mut Mask> {
         let MaskKey { block: bi, part: pi, blur, idle, sub_x, sub_y } = key;
         let (fx, fy) = (sub_x as f32 / SUBPIXEL_STEPS, sub_y as f32 / SUBPIXEL_STEPS);
-        if !self.masks.contains_key(&key) {
-            let part = self.layout.as_ref()?.blocks.get(bi)?.parts.get(pi)?.clone();
-            let mut mask = self.layer_for(bi)?;
-            let line = self.layout.as_ref().and_then(|l| {
-                let item = input.prepared.items.get(l.blocks[bi].item)?;
-                match item.kind {
-                    ItemKind::Line(li) => input.prepared.lyrics.lines.get(li),
-                    _ => None,
-                }
-            });
-            let group = line.and_then(|line| part_group(part.kind, line));
-            let spring_idle = idle
-                && input.style() == VisualStyle::Rise
-                && input.prepared.lyrics.kind == SyncKind::Syllable
-                && group.is_some();
-            let rest_scale = effects::SPLINES.word_scale.at(0.0) as f32;
-            let chain = part.syllable_chain(input.appearance.syllable_spacing, |_| rest_scale);
-            let zoom = if input.style() == VisualStyle::Flow && input.prepared.lyrics.kind != SyncKind::Static {
-                let height = self.layout.as_ref().map_or(0.0, |l| l.blocks[bi].height);
-                flow_zoom(&part, height, 0.0, (fx, fy))
-            } else {
-                Zoom::NONE
-            };
-            for g in part.glyphs.iter().filter(|g| !g.blank) {
-                let baseline = part.top + g.baseline;
-                let (origin, scale) = if spring_idle {
-                    let group = group.unwrap();
-                    let si = g.syl.min(group.syllables.len() - 1);
-                    let mut origin = (part.x + g.glyph.x, baseline);
-                    let mut scale = rest_scale;
-                    let mut lift = effects::SPLINES.word_lift.at(0.0) as f32;
-                    if input.appearance.emphasis
-                        && !matches!(part.kind, PartKind::Roman { .. })
-                        && process::spring_emphasis(&group.syllables[si])
-                    {
-                        let ls = effects::SPLINES.letter_scale.at(0.0) as f32;
-                        let letter_pivot = (origin.0 + g.glyph.w / 2.0, baseline);
-                        origin = scale_about(origin, letter_pivot, ls);
-                        scale *= ls;
-                        lift += 2.0 * effects::SPLINES.letter_lift.at(0.0) as f32;
-                    }
-                    let (a, s) = chain[si.min(chain.len() - 1)];
-                    ((part.x + a + (origin.0 - part.x) * s, origin.1 + lift * part.size), scale)
-                } else {
-                    ((part.x + g.glyph.x, baseline), 1.0)
-                };
-                let origin = zoom.apply((origin.0 + fx, origin.1 + fy));
-                self.stamp_glyph(&mut mask, &g.glyph, origin, scale * zoom.k, |_| 1.0);
-            }
-            let blurred = if blur > 0 { mask.blurred(blur as f32 / BLUR_KEY_SCALE) } else { mask };
-            self.masks.insert(key, (blurred, self.frame));
+        if !self.masks.contains_key(&key) && blur > 0 {
+            let blurred = self.part_mask(MaskKey { blur: 0, ..key }, input)?.blurred(blur as f32 / BLUR_KEY_SCALE);
+            self.masks.insert(key, (blurred, input.wall));
         }
-        let frame = self.frame;
+        if !self.masks.contains_key(&key) {
+            let mut mask = self.layer_for(bi)?;
+            for (glyph, origin, scale) in self.rest_glyphs((bi, pi), idle, input, (fx, fy))? {
+                self.stamp_glyph(&mut mask, &glyph, origin, scale, |_| 1.0);
+            }
+            self.masks.insert(key, (mask, input.wall));
+        }
         self.masks.get_mut(&key).map(|(m, used)| {
-            *used = frame;
+            *used = input.wall;
             m
         })
+    }
+
+    fn rest_glyphs(&self, (bi, pi): (usize, usize), idle: bool, input: &FrameInput, (fx, fy): (f32, f32)) -> Option<Vec<RestGlyph>> {
+        let block = self.layout.as_ref()?.blocks.get(bi)?;
+        let part = block.parts.get(pi)?;
+        let line = match input.prepared.items.get(block.item)?.kind {
+            ItemKind::Line(li) => input.prepared.lyrics.lines.get(li),
+            _ => None,
+        };
+        let group = line.and_then(|line| part_group(part.kind, line));
+        let springs = group.filter(|_| idle && input.style() == VisualStyle::Rise && input.prepared.lyrics.kind == SyncKind::Syllable);
+        let rest_scale = effects::SPLINES.word_scale.at(0.0) as f32;
+        let chain = part.syllable_chain(input.appearance.syllable_spacing, |_| rest_scale);
+        let zoom = if input.style() == VisualStyle::Flow && input.prepared.lyrics.kind != SyncKind::Static {
+            flow_zoom(part, block.height, 0.0, (fx, fy))
+        } else {
+            Zoom::NONE
+        };
+        let place = |g: &PGlyph| {
+            let baseline = part.top + g.baseline;
+            let (origin, scale) = if let Some(group) = springs {
+                let si = g.syl.min(group.syllables.len() - 1);
+                let mut origin = (part.x + g.glyph.x, baseline);
+                let mut scale = rest_scale;
+                let mut lift = effects::SPLINES.word_lift.at(0.0) as f32;
+                if input.appearance.emphasis
+                    && !matches!(part.kind, PartKind::Roman { .. })
+                    && process::spring_emphasis(&group.syllables[si])
+                {
+                    let ls = effects::SPLINES.letter_scale.at(0.0) as f32;
+                    let letter_pivot = (origin.0 + g.glyph.w / 2.0, baseline);
+                    origin = scale_about(origin, letter_pivot, ls);
+                    scale *= ls;
+                    lift += 2.0 * effects::SPLINES.letter_lift.at(0.0) as f32;
+                }
+                let (a, s) = chain[si.min(chain.len() - 1)];
+                ((part.x + a + (origin.0 - part.x) * s, origin.1 + lift * part.size), scale)
+            } else {
+                ((part.x + g.glyph.x, baseline), 1.0)
+            };
+            (g.glyph.clone(), zoom.apply((origin.0 + fx, origin.1 + fy)), scale * zoom.k)
+        };
+        Some(part.glyphs.iter().filter(|g| !g.blank).map(place).collect())
+    }
+
+    fn ink_rest(&mut self, (bi, pi): (usize, usize), idle: bool, input: &FrameInput, (at, sigma, alpha): ((f32, f32), f32, f32)) {
+        let glyphs = match self.rests.get(&(bi, pi, idle)) {
+            Some(g) => g.clone(),
+            None => {
+                let Some(g) = self.rest_glyphs((bi, pi), idle, input, (0.0, 0.0)) else { return };
+                let g: Arc<[RestGlyph]> = g.into();
+                self.rests.insert((bi, pi, idle), g.clone());
+                g
+            }
+        };
+        let Some(ink) = self.ink.as_mut() else { return };
+        for (glyph, origin, scale) in glyphs.iter() {
+            let pen = pen_for(glyph, (origin.0 + at.0, origin.1 + at.1), *scale);
+            ink.glyph(&mut self.fonts, pen, sigma, [alpha; 3], [0.0; 2], Ramp::flat(0.0));
+        }
+    }
+
+    fn warm_ahead(&mut self, input: &FrameInput, target: usize) {
+        if self.warmed == Some(target) {
+            return;
+        }
+        self.warmed = Some(target);
+        let Some(layout) = self.layout.as_ref() else { return };
+        let ahead: Vec<(usize, usize)> = layout
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| (target..target + WARM_LINES).contains(&b.item))
+            .flat_map(|(bi, b)| (0..b.parts.len()).map(move |pi| (bi, pi)))
+            .collect();
+        for at in ahead {
+            let Some(glyphs) = self.rest_glyphs(at, true, input, (0.0, 0.0)) else { continue };
+            let Some(ink) = self.ink.as_mut() else { return };
+            for (glyph, origin, scale) in &glyphs {
+                ink.queue(pen_for(glyph, *origin, *scale).key);
+            }
+        }
     }
 
     fn stamp_glyph(&mut self, layer: &mut Mask, glyph: &LayoutGlyph, origin: (f32, f32), scale: f32, mut shade: impl FnMut(i32) -> f32) -> Option<(CacheKey, i32, i32)> {
         self.stamp_lit(layer, None, glyph, origin, scale, move |x| (shade(x), 0.0))
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn lay(&mut self, paper: &mut Paper, glyph: &LayoutGlyph, origin: (f32, f32), scale: f32, ramp: Ramp, tone: impl Fn(f32) -> (f32, f32), (glow, glow_size): (f32, f32)) {
+        match paper {
+            Paper::Mask { layer, tint, glows } => {
+                let placed = self.stamp_lit(layer, tint.as_deref_mut(), glyph, origin, scale, |x| tone(ramp.value(x as f32)));
+                if glow > MIN_GLOW
+                    && let Some((key, gx, gy)) = placed
+                {
+                    glows.push((key, gx, gy, glow, glow_size));
+                }
+            }
+            Paper::Ink { at, sigma, glow_radius, glow_seen } => {
+                let Some(ink) = self.ink.as_mut() else { return };
+                let pen = pen_for(glyph, (origin.0 + at.0, origin.1 + at.1), scale);
+                let (start, middle, end) = (tone(0.0), tone(0.5), tone(1.0));
+                ink.glyph(&mut self.fonts, pen, *sigma, [start.0, middle.0, end.0], [start.1, end.1], ramp.moved(at.0));
+                let amount = (glow * 0.45 * *glow_seen).min(1.0);
+                if glow > MIN_GLOW && amount > 0.0 {
+                    ink.glow(&mut self.fonts, pen, (glow_size * *glow_radius).max(2.4), amount);
+                }
+            }
+        }
+    }
+
     fn stamp_lit(&mut self, layer: &mut Mask, tint: Option<&mut Mask>, glyph: &LayoutGlyph, origin: (f32, f32), scale: f32, shade: impl FnMut(i32) -> (f32, f32)) -> Option<(CacheKey, i32, i32)> {
-        let raster = ((scale / RASTER_STEP).round() * RASTER_STEP).max(RASTER_STEP);
-        let k = scale / raster;
-        let pen_x = origin.0 + glyph.font_size * glyph.x_offset * scale;
-        let pen_y = origin.1 + (glyph.y - glyph.font_size * glyph.y_offset) * scale;
-        let (mut cache_key, _, _) = CacheKey::new(glyph.font_id, glyph.glyph_id, glyph.font_size * raster, (0.0, 0.0), glyph.font_weight, glyph.cache_key_flags | CacheKeyFlags::DISABLE_HINTING);
-        cache_key.x_bin = SubpixelBin::new(pen_x).1;
-        cache_key.y_bin = SubpixelBin::new(-pen_y).1;
+        let Pen { key: cache_key, at: (pen_x, pen_y), k } = pen_for(glyph, origin, scale);
         let img = self.fonts.swash.get_image(&mut self.fonts.system, cache_key).as_ref()?;
         let (w, h) = (img.placement.width as usize, img.placement.height as usize);
         let anchor_x = pen_x - cache_key.x_bin.as_float() * k;
@@ -846,14 +966,28 @@ impl PixelRenderer {
     }
 
     pub fn render(&mut self, input: &FrameInput, prepared_id: usize, screen: Rect, lyrics: Rect, cell: (f32, f32)) -> PixelFrame {
+        let frame = self.draw(input, prepared_id, screen, lyrics, cell);
+        if self.ink.as_mut().is_some_and(Ink::overflowed) {
+            self.warmed = None;
+            return self.draw(&FrameInput { dt: 0.0, ..*input }, prepared_id, screen, lyrics, cell);
+        }
+        frame
+    }
+
+    fn draw(&mut self, input: &FrameInput, prepared_id: usize, screen: Rect, lyrics: Rect, cell: (f32, f32)) -> PixelFrame {
         let (cw, ch) = cell;
         let w = ((screen.width + BLEED_CELLS) as f32 * cw).round().max(1.0) as usize;
         let h = ((screen.height + BLEED_CELLS) as f32 * ch).round().max(1.0) as usize;
-        self.canvas.resize(w, h);
-        if input.theme.paint != Background::None {
-            self.canvas.fill_gradient(input.theme.bg_top, input.theme.bg_bottom);
+        let inked = self.ink.is_some();
+        if inked {
+            self.canvas.outline_only(w, h);
         } else {
-            self.canvas.clear();
+            self.canvas.resize(w, h);
+            if input.theme.paint != Background::None {
+                self.canvas.fill_gradient(input.theme.bg_top, input.theme.bg_bottom);
+            } else {
+                self.canvas.clear();
+            }
         }
         let mut info = FrameInfo::default();
         self.frame += 1;
@@ -902,6 +1036,9 @@ impl PixelRenderer {
             self.scroller.reset();
             self.space.reset();
         }
+        if let Some(ink) = self.ink.as_mut() {
+            ink.begin(size);
+        }
         let prepared = input.prepared;
         let kind = prepared.lyrics.kind;
         let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
@@ -940,6 +1077,7 @@ impl PixelRenderer {
             silence,
             viewport: lh as f64,
             manual,
+            direct: input.follow.direct,
             speed: input.scroll.speed,
             physics: (style == VisualStyle::Flow).then_some(ScrollPhysics {
                 spring: bloom::LINE_CHANGE_SPRING,
@@ -1000,8 +1138,14 @@ impl PixelRenderer {
                         let r = r0 * d.scale as f32;
                         let dy = d.lift as f32 * size;
                         let alpha = if style == VisualStyle::Flow { d.opacity as f32 } else { (d.opacity * (0.55 + 0.4 * d.fill)) as f32 };
-                        if input.appearance.glow && d.glow > 0.01 {
-                            self.canvas.disc(cx, cy + dy, r, r * 1.6, glow_color, (d.glow * 0.35) as f32 * alpha, clip);
+                        let halo = if input.appearance.glow && d.glow > 0.01 { (d.glow * 0.35) as f32 * alpha } else { 0.0 };
+                        if let Some(ink) = self.ink.as_mut() {
+                            ink.disc((cx, cy + dy), r, r * 1.6, halo, ink::HALO);
+                            ink.disc((cx, cy + dy), r, 0.0, alpha * 0.9, ink::DISC);
+                            continue;
+                        }
+                        if halo > 0.0 {
+                            self.canvas.disc(cx, cy + dy, r, r * 1.6, glow_color, halo, clip);
                         }
                         self.canvas.disc(cx, cy + dy, r, 0.0, text, alpha * 0.9, clip);
                     }
@@ -1061,7 +1205,8 @@ impl PixelRenderer {
             let line = &prepared.lyrics.lines[li];
             let bloom_settling = style == VisualStyle::Flow && state == State::Sung && t - line.full_end() < 1.5;
             let springs_busy = !self.springs_settled.get(&bi).copied().unwrap_or(true);
-            let live = !static_kind && (state == State::Active || !look.settled || springs_busy || bloom_settling);
+            let refocusing = !look.settled && state != State::Active && look.active < 0.001;
+            let live = !static_kind && (state == State::Active || (!look.settled && !refocusing) || springs_busy || bloom_settling);
             let fade = if input.appearance.fade_previous && !manual && state == State::Sung && item_idx < target {
                 1.0 - ((t - it.end) / 0.4).clamp(0.0, 1.0) as f32
             } else {
@@ -1083,18 +1228,24 @@ impl PixelRenderer {
                     fade,
                     ix,
                     iy,
-                    fx: sub_x as f32 / SUBPIXEL_STEPS,
-                    fy: sub_y as f32 / SUBPIXEL_STEPS,
+                    fx: if inked { 0.0 } else { sub_x as f32 / SUBPIXEL_STEPS },
+                    fy: if inked { 0.0 } else { sub_y as f32 / SUBPIXEL_STEPS },
                     clip,
                     glow_color,
                 };
-                let settled = self.draw_live_block(input, &block);
+                let settled = if inked { self.ink_live_block(input, &block, (x0, y)) } else { self.draw_live_block(input, &block) };
                 self.springs_settled.insert(bi, settled);
                 continue;
             }
             self.forget_block(bi);
+            animating |= refocusing;
+            if state == State::NotSung {
+                self.unsung.insert(bi, self.frame);
+            }
             let rest = if state == State::Active { State::NotSung } else { state };
-            let blur = (look.depth.max(0.0) as f32 * BLUR_KEY_SCALE).round() as u16;
+            let depth = look.depth.max(0.0) as f32;
+            let depth = if look.settled { depth } else { (depth * BLUR_STEPS).round() / BLUR_STEPS };
+            let blur = (depth * BLUR_KEY_SCALE).round() as u16;
             let idle = state == State::NotSung;
             for pi in 0..part_count {
                 let alpha = {
@@ -1104,27 +1255,38 @@ impl PixelRenderer {
                 if alpha <= 0.01 {
                     continue;
                 }
+                if inked {
+                    self.ink_rest((bi, pi), idle, input, ((x0, y), look.depth.max(0.0) as f32, alpha));
+                    continue;
+                }
                 let key = MaskKey { block: bi, part: pi, blur, idle, sub_x, sub_y };
                 if let Some(mask) = self.part_mask(key, input) {
                     let (mw, mh, mx, my) = (mask.w, mask.h, mask.x, mask.y);
                     let data = std::mem::take(&mut mask.data);
-                    self.canvas.draw_alpha(&data, mw, mh, ix + mx, iy + my, clip, |_| (text, alpha));
+                    self.canvas.draw_alpha(&data, mw, mh, ix + mx, iy + my, clip, (text, alpha));
                     if let Some((mask, _)) = self.masks.get_mut(&key) {
                         mask.data = data;
                     }
                 }
             }
         }
-        if input.theme.paint == Background::None {
+        if inked {
+            self.warm_ahead(input, target);
+            if let Some(ink) = self.ink.as_mut() {
+                ink.warm(&mut self.fonts);
+                ink.glow_color = glow_color;
+                animating |= ink.rough;
+            }
+        } else if input.theme.paint == Background::None {
             self.canvas.underlay(look.shadow, size, look.outline);
         }
-        let frame = self.frame;
-        self.masks.retain(|_, (_, used)| frame - *used <= MASK_TTL_FRAMES);
+        self.masks.retain(|_, (_, used)| input.wall - *used <= MASK_TTL_SECS);
         info.animating = animating;
         let last = item_tops.len().checked_sub(1);
         let credits_offset = last.map(|last| self.scroller.item_offset(last, input.wall)).unwrap_or(0.0);
         let credits_y = ly + (credits_top as f64 - spacing.shift(usize::MAX) - base + credits_offset) as f32;
         let snap = last
+            .filter(|_| !inked)
             .and_then(|last| self.layout.as_ref()?.blocks.iter().rev().find(|b| b.item == last).map(|b| (last, b.top)))
             .map(|(last, top)| {
                 let y = ly + (top as f64 - spacing.shift(last) - base + credits_offset) as f32;
@@ -1139,19 +1301,38 @@ impl PixelRenderer {
         }
     }
 
+    fn ink_live_block(&mut self, input: &FrameInput, block: &LiveBlock, at: (f32, f32)) -> bool {
+        let parts = self.layout.as_ref().unwrap().blocks[block.bi].parts.clone();
+        let (glow_radius, visible) = glow_look(input.style(), &parts, block);
+        let mut paper = Paper::Ink {
+            at,
+            sigma: block.blur,
+            glow_radius,
+            glow_seen: if input.appearance.glow { visible } else { 0.0 },
+        };
+        let mut settled = true;
+        for part in &parts {
+            settled &= self.render_part(input, part, block, &mut paper);
+        }
+        settled
+    }
+
     fn draw_live_block(&mut self, input: &FrameInput, block: &LiveBlock) -> bool {
         let parts = self.layout.as_ref().unwrap().blocks[block.bi].parts.clone();
         let Some(mut layer) = self.layer_for(block.bi) else { return true };
         let mut tint = input.look.highlight.map(|_| layer.clone());
-        let mut glows: Vec<(CacheKey, i32, i32, f32, f32)> = Vec::new();
+        let mut glows: Vec<Glow> = Vec::new();
         let mut settled = true;
+        let mut paper = Paper::Mask {
+            layer: &mut layer,
+            tint: tint.as_mut(),
+            glows: &mut glows,
+        };
         for part in &parts {
-            settled &= self.render_part(input, part, block, (&mut layer, tint.as_mut()), &mut glows);
+            settled &= self.render_part(input, part, block, &mut paper);
         }
-        let size = parts.first().map(|p| p.size).unwrap_or(16.0);
         if input.appearance.glow && !glows.is_empty() {
-            let visible = (1.0 - block.blur / (0.15 * size)).clamp(0.0, 1.0);
-            let radius = if input.style() == VisualStyle::Flow { bloom::GLOW_RADIUS as f32 } else { 0.078 };
+            let (radius, visible) = glow_look(input.style(), &parts, block);
             for (key, gx, gy, g, gsize) in glows {
                 if let Some(m) = self.glow_mask(key, (gsize * radius).max(2.4)) {
                     let a = (g * 0.45 * visible).min(1.0);
@@ -1162,7 +1343,7 @@ impl PixelRenderer {
                         block.ix + gx + m.x,
                         block.iy + gy + m.y,
                         block.clip,
-                        |_| (block.glow_color, a),
+                        (block.glow_color, a),
                     );
                 }
             }
@@ -1180,7 +1361,7 @@ impl PixelRenderer {
             block.ix + layer.x,
             block.iy + layer.y,
             block.clip,
-            |_| (text, 1.0),
+            (text, 1.0),
         );
         settled
     }
@@ -1190,8 +1371,7 @@ impl PixelRenderer {
         input: &FrameInput,
         part: &Part,
         block: &LiveBlock,
-        (layer, mut tint): (&mut Mask, Option<&mut Mask>),
-        glows: &mut Vec<(CacheKey, i32, i32, f32, f32)>,
+        paper: &mut Paper,
     ) -> bool {
         let inactive = input.look.inactive.clamp(0.0, 1.0);
         let lights = !matches!(part.kind, PartKind::Translation | PartKind::Roman { timed: false, .. });
@@ -1278,12 +1458,7 @@ impl PixelRenderer {
             for (gi, g) in part.glyphs.iter().enumerate().filter(|(_, g)| !g.blank) {
                 let shade = dim(raise(alpha, hover_of(gi)), lit);
                 let z = zoom_of(gi);
-                let placed = self.stamp_lit(layer, tint.as_deref_mut(), &g.glyph, z.apply((px + g.glyph.x, py + g.baseline)), z.k, |_| shade);
-                if glow > 0.02
-                    && let Some((key, gx, gy)) = placed
-                {
-                    glows.push((key, gx, gy, glow, size));
-                }
+                self.lay(paper, &g.glyph, z.apply((px + g.glyph.x, py + g.baseline)), z.k, Ramp::flat(0.0), |_| shade, (glow, size));
             }
             return true;
         };
@@ -1301,13 +1476,14 @@ impl PixelRenderer {
 
         if style == VisualStyle::Rise {
             let dt = input.dt;
+            let from_rest = self.unsung.get(&bi).is_some_and(|f| f + 1 == self.frame);
             let rest_scale = effects::SPLINES.letter_scale.at(0.0);
             let rest_lift = effects::SPLINES.letter_lift.at(0.0);
             for si in 0..group.syllables.len() {
                 let s = &group.syllables[si];
                 let p = process::progress(t, s.start, s.end);
                 let goal = (effects::SPLINES.word_scale.at(p), effects::SPLINES.word_lift.at(p), effects::glow(p));
-                let anim = self.anims.entry((bi, part.kind, si)).or_insert_with(|| SylAnim::at(goal.0, goal.1, goal.2));
+                let anim = self.anims.entry((bi, part.kind, si)).or_insert_with(|| if from_rest { SylAnim::new() } else { SylAnim::at(goal.0, goal.1, goal.2) });
                 settled &= anim.drive(goal.0, goal.1, goal.2, dt);
                 if !(emphasis_on && process::spring_emphasis(s)) {
                     continue;
@@ -1349,7 +1525,7 @@ impl PixelRenderer {
                             v
                         }
                     };
-                    let letter = self.letters.entry((bi, part.kind, si, k)).or_insert_with(|| SylAnim::at(ts, tl, tg));
+                    let letter = self.letters.entry((bi, part.kind, si, k)).or_insert_with(|| if from_rest { SylAnim::letter() } else { SylAnim::at(ts, tl, tg) });
                     settled &= letter.drive(ts, tl, tg, dt);
                 }
             }
@@ -1423,17 +1599,9 @@ impl PixelRenderer {
                         )
                     };
                     let origin = (origin.0, origin.1 + lift as f32 * size);
-                    let placed = self.stamp_lit(layer, tint.as_deref_mut(), &g.glyph, origin, scale, move |x| {
-                        let xf = ((x as f32 - fill_x0) / fill_w) as f64;
-                        let fill = effects::spring_fill(fill_p, xf);
-                        dim(raise(mix(lerp(ul as f64, l as f64, fill) as f32), hk), fill as f32)
-                    });
-                    let glow = glow * active;
-                    if glow > 0.02
-                        && let Some((key, gx, gy)) = placed
-                    {
-                        glows.push((key, gx, gy, glow, size * scale));
-                    }
+                    let ramp = effects::spring_ramp(fill_p, fill_x0, fill_w);
+                    let tone = move |fill: f32| dim(raise(mix(lerp(ul as f64, l as f64, fill as f64) as f32), hk), fill);
+                    self.lay(paper, &g.glyph, origin, scale, ramp, tone, (glow * active, size * scale));
                 }
                 VisualStyle::Flow => {
                     let w = &words[g.word.min(words.len() - 1)];
@@ -1458,20 +1626,12 @@ impl PixelRenderer {
                     let z = zoom_of(gi);
                     let origin = z.apply((origin.0, origin.1 - lift as f32 * size));
                     let scale = scale * z.k;
-                    let placed = self.stamp_lit(layer, tint.as_deref_mut(), &g.glyph, origin, scale, move |x| {
-                        let lit_amt = match edge {
-                            Some(e) => effects::bloom_edge_lit(e, ((x as f32 - z.tx) / z.k - px) as f64, fade_w),
-                            None => {
-                                if done || t >= s_end { 1.0 } else { 0.0 }
-                            }
-                        };
-                        dim(raise(mix(lerp(ul as f64, l as f64, lit_amt) as f32), hk), lit_amt as f32)
-                    });
-                    if glow > 0.02
-                        && let Some((key, gx, gy)) = placed
-                    {
-                        glows.push((key, gx, gy, glow, size * scale));
-                    }
+                    let ramp = match edge {
+                        Some(e) => effects::bloom_ramp(e, fade_w, z.tx + px * z.k, z.k),
+                        None => Ramp::flat(if done || t >= s_end { 1.0 } else { 0.0 }),
+                    };
+                    let tone = move |fill: f32| dim(raise(mix(lerp(ul as f64, l as f64, fill as f64) as f32), hk), fill);
+                    self.lay(paper, &g.glyph, origin, scale, ramp, tone, (glow, size * scale));
                 }
             }
         }
@@ -1502,6 +1662,12 @@ struct LiveBlock {
     fy: f32,
     clip: (i32, i32, i32, i32),
     glow_color: Rgb,
+}
+
+fn glow_look(style: VisualStyle, parts: &[Part], block: &LiveBlock) -> (f32, f32) {
+    let size = parts.first().map_or(16.0, |p| p.size);
+    let radius = if style == VisualStyle::Flow { bloom::GLOW_RADIUS as f32 } else { 0.078 };
+    (radius, (1.0 - block.blur / (0.15 * size)).clamp(0.0, 1.0))
 }
 
 fn hover_tone(style: VisualStyle, background: bool) -> f32 {
