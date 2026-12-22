@@ -72,6 +72,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
   - **Status bar** with the logo (it takes on the cover's colours, like the one on the About page), the player (click it to pick another one from a pop-out menu), translation and romanization switches, Syncs, Library, Settings and fullscreen. A Rise / Flow switch and a background-vocals button can be added in Settings → Window.
   - **Focused dialogs**: the window behind an open dialog softly blurs and stays out of the way until you close it.
   - **Settings beside the lyrics**: snap settings to the right edge of the window (the bottom edge on narrow windows), where they blend into the background and the lyrics move next to them, so you see every change as you make it.
+  - **Settings search**: type in the bar above the settings categories (or press `Ctrl+F`) to find any setting by its name, category, options or description. Click a result to jump straight to it.
   - **Proper text fields**: a movable cursor, selection with the mouse or `Shift`, `Ctrl+A`, copy, cut and paste.
   - **Smooth motion**: dialogs and menus scale in, settings pages slide, the cover crossfades between songs, and play/pause morphs.
   - **Depth of field**: lines further from the one being sung drift out of focus.

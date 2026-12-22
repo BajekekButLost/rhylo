@@ -17,6 +17,7 @@ pub struct Field<'a> {
     pub alpha: f32,
     pub icon: Option<Icon>,
     pub save: Option<Hit>,
+    pub clear: Option<Hit>,
 }
 
 #[derive(Clone, Debug)]
@@ -89,8 +90,25 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, f: Field, ink: &Ink) -> Rect {
     let inset = 5.0 * s;
     let save_d = r.h - inset * 2.0;
     let save = Rect::new(r.right() - inset - save_d, r.y + inset, save_d, save_d);
-    let right = if editing && f.save.is_some() { save.x - 8.0 * s } else { r.right() - 12.0 * s };
+    let filled = f.edit.map_or(!f.text.is_empty(), |e| !e.text().is_empty());
+    let button = editing && f.save.is_some() || filled && f.clear.is_some();
+    let right = if button { save.x - 8.0 * s } else { r.right() - 12.0 * s };
     let area = Rect::new(tx, r.y + 2.0 * s, (right - tx).max(1.0), r.h - 4.0 * s);
+    if let Some(hit) = f.clear {
+        let show = ui.motion.toward(motion::key("field-clear-in", f.id as usize), filled, motion::FADE, motion::FADE, motion::EASE);
+        if show > 0.0 {
+            let hot = ui.hover("field-clear", f.id as usize, save);
+            let down = ui.press("field-clear", f.id as usize, save);
+            if hot > 0.0 {
+                pen.panel(save.scale_about_center(1.0 - 0.08 * down), &ink.button(save.h / 2.0, s, 1.0, down).faded(hot * show * a));
+            }
+            pen.icon(Icon::CLOSE, save.x + save.w / 2.0, cy, 14.0, ink.t((0.5 + 0.4 * hot) * show * a));
+        }
+        if filled {
+            ui.hits.push((save, hit));
+            ui.tip(save, "Clear");
+        }
+    }
     let Some(edit) = f.edit else {
         let (text, dim) = if f.text.is_empty() { (f.placeholder.to_string(), true) } else { (shown(f.text, f.secret), false) };
         let fitted = pen.fit(&text, SIZE, WEIGHT, area.w);

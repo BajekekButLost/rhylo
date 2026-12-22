@@ -60,7 +60,8 @@ impl Icon {
     pub const BELL_OFF: Icon = Icon('\u{e05a}');
     pub const FILM: Icon = Icon('\u{e0d0}');
     pub const COPY: Icon = Icon('\u{e09e}');
-    pub const GAUGE: Icon = Icon('\u{e1bf}');
+    pub const SEARCH: Icon = Icon('\u{e151}');
+    pub const GAUGE:Icon = Icon('\u{e1bf}');
 
     pub fn section(title: &str) -> Icon {
         match title {

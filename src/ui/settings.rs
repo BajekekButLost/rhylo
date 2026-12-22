@@ -8,6 +8,7 @@ use crate::config::{
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
+use crate::ui::settings_search::{self, Search};
 use crate::ui::textedit::{Edit, TextEdit};
 
 pub const PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: real fonts with depth blur in the pixel renderer, an album-coloured gradient, syllables that grow on their own and a page that glides as one. Rhylo is the default look.";
@@ -1839,6 +1840,7 @@ pub struct SettingsState {
     pub page: Option<String>,
     pub editing: Option<TextEdit>,
     pub confirm: Option<SettingsAction>,
+    pub search: Search,
     pub pixel: bool,
 }
 
@@ -1850,6 +1852,7 @@ impl SettingsState {
             page: None,
             editing: None,
             confirm: None,
+            search: Search::default(),
             pixel,
         }
     }
@@ -1860,6 +1863,7 @@ impl SettingsState {
             Some((state, at)) if cfg.controls.remember_settings && now.saturating_duration_since(at) <= window => Self {
                 editing: None,
                 confirm: None,
+                search: Search::default(),
                 pixel,
                 ..state
             },
@@ -1965,6 +1969,7 @@ pub fn set_direct(state: &mut SettingsState, cfg: &mut Config, row: usize, value
     state.item = row;
     state.editing = None;
     state.confirm = None;
+    state.search.focused = false;
     direct_item(cfg, current, value)
 }
 
@@ -1998,7 +2003,16 @@ pub fn direct_item(cfg: &mut Config, item: &Item, value: Direct) -> SettingsOutc
     SettingsOutcome::Changed
 }
 
+pub fn leave_page(state: &mut SettingsState, cfg: &Config) {
+    if let Some(id) = state.page.take() {
+        state.item = ordered_ids(cfg).iter().position(|p| *p == id).unwrap_or(0);
+    }
+}
+
 pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) -> SettingsOutcome {
+    if let Some(out) = settings_search::handle_key(state, cfg, key) {
+        return out;
+    }
     let secs = state.sections(cfg);
     state.section = state.section.min(secs.len() - 1);
     let items = state.items(cfg);
@@ -2042,11 +2056,6 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
     let value_lock = match &current.kind {
         Kind::Provider(_) => None,
         _ => crate::overrides::item_lock(current),
-    };
-    let leave_page = |state: &mut SettingsState, cfg: &Config| {
-        if let Some(id) = state.page.take() {
-            state.item = ordered_ids(cfg).iter().position(|p| *p == id).unwrap_or(0);
-        }
     };
     match key.code {
         KeyCode::Esc if state.page.is_some() => leave_page(state, cfg),
@@ -2162,7 +2171,9 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
 }
 
 pub fn paste(state: &mut SettingsState, text: &str) {
-    if let Some(buf) = state.editing.as_mut() {
+    if state.search.focused {
+        state.search.paste(text);
+    } else if let Some(buf) = state.editing.as_mut() {
         buf.paste(text);
     }
 }
@@ -2385,13 +2396,14 @@ mod tests {
                 page: Some(crate::providers::lrcred::ID.into()),
                 editing: Some(TextEdit::new("draft")),
                 confirm: Some(SettingsAction::ClearCache),
+                search: Search { edit: TextEdit::new("glow"), ..Search::default() },
                 pixel: true,
             };
             SettingsState::reopen(Some((left, at)), cfg, true, at + Duration::from_secs(after))
         };
         let st = back(&cfg, 10);
         assert_eq!((st.section, st.item, st.page.as_deref()), (0, 2, Some(crate::providers::lrcred::ID)));
-        assert!(st.editing.is_none() && st.confirm.is_none());
+        assert!(st.editing.is_none() && st.confirm.is_none() && !st.search.active());
         assert_eq!(back(&cfg, 30).item, 2);
         assert_eq!(back(&cfg, 31).item, 0);
         cfg.controls.remember_settings_secs = 120;

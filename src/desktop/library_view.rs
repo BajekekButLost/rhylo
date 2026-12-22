@@ -582,6 +582,7 @@ fn field(ui: &mut Ui, pen: &mut Pen, d: &LibraryDialog, row: usize, ctl: Rect, c
         alpha: fade,
         icon: Some(if url { LINK } else { FILE }),
         save: Some(Hit::RowKey(row, KeyCode::Enter)),
+        clear: None,
     }, ink);
 }
 

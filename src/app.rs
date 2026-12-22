@@ -25,6 +25,7 @@ use crate::ui::keys::{self, Action};
 use crate::ui::library::{self as library_ui, ImportRequest, LibraryDialog};
 use crate::ui::onboarding::{Onboarding, Row as GuideRow, Step};
 use crate::ui::settings::{self, Kind, SettingsAction, SettingsOutcome, SettingsState};
+use crate::ui::settings_search;
 use crate::ui::textedit::{Edit, TextEdit};
 use crate::update::{self, Release, Status as UpdateStatus};
 
@@ -1313,13 +1314,36 @@ impl App {
                 state.editing = None;
                 state.item = row;
             }
+            state.search.focused = false;
         }
         self.press(code);
     }
 
+    pub fn focus_settings_search(&mut self) {
+        self.dirty = true;
+        if let Overlay::Settings(state) = &mut self.overlay {
+            settings_search::focus(state);
+        }
+    }
+
+    pub fn clear_settings_search(&mut self, focused: bool) {
+        self.dirty = true;
+        if let Overlay::Settings(state) = &mut self.overlay {
+            state.search.clear();
+            state.search.focused = focused;
+        }
+    }
+
+    pub fn open_settings_result(&mut self, index: usize) {
+        self.dirty = true;
+        if let Overlay::Settings(state) = &mut self.overlay {
+            settings_search::open(state, &self.cfg, index);
+        }
+    }
+
     pub fn editing(&self) -> bool {
         let overlay = match &self.overlay {
-            Overlay::Settings(s) => s.editing.is_some(),
+            Overlay::Settings(s) => s.editing.is_some() || s.search.focused,
             Overlay::Library(d) => d.editing.is_some(),
             _ => false,
         };
@@ -1329,7 +1353,9 @@ impl App {
     pub fn edit_mut(&mut self) -> Option<&mut TextEdit> {
         self.dirty = true;
         match &mut self.overlay {
-            Overlay::Settings(s) if s.editing.is_some() => s.editing.as_mut(),
+            Overlay::Settings(s) if s.search.focused || s.editing.is_some() => {
+                if s.search.focused { Some(&mut s.search.edit) } else { s.editing.as_mut() }
+            }
             Overlay::Library(d) if d.editing.is_some() => d.editing.as_mut(),
             _ => self.guide.as_mut().and_then(|g| g.editing.as_mut()),
         }
@@ -1346,6 +1372,7 @@ impl App {
             Overlay::Settings(s) => {
                 s.editing = None;
                 s.confirm = None;
+                s.search.focused = false;
                 s.item = i;
             }
             Overlay::Players { selected } => *selected = i,
@@ -1411,6 +1438,9 @@ impl App {
             self.close_library();
             return;
         }
+        if let Overlay::Settings(s) = &mut self.overlay {
+            s.search.focused = false;
+        }
         let key = match (&mut self.overlay, target) {
             (Overlay::Help, _) => {
                 self.set_overlay(Overlay::None);
@@ -1427,7 +1457,8 @@ impl App {
             (Overlay::Settings(s), Some(Target::Back)) => {
                 s.editing = None;
                 s.confirm = None;
-                Some(KeyCode::Esc)
+                settings::leave_page(s, &self.cfg);
+                None
             }
             (Overlay::Settings(s), Some(Target::Row(i))) => {
                 let same = s.item == i;
