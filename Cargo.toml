@@ -30,6 +30,9 @@ unicode-width = "0.2.3"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "gles", "dx12", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
 
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
 [target.'cfg(not(windows))'.dependencies]
 libc = "0.2"
 smithay-client-toolkit = { version = "0.19.2", default-features = false, features = ["calloop"] }
