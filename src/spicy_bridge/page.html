@@ -31,8 +31,9 @@ if (new URLSearchParams(location.search).has("embed")) document.documentElement.
 <script type="module">
 const KEY = __RHYLO_KEY__;
 const SDK = "https://cdn.spicylyrics.org/sdk.js";
+const host = window.webkit?.messageHandlers?.rhylo ?? window.chrome.webview;
 const post = (message) => {
-  window.webkit.messageHandlers.rhylo.postMessage(JSON.stringify(message));
+  host.postMessage(JSON.stringify(message));
 };
 const text = (value, fallback) => {
   if (value === undefined || value === null) return fallback;

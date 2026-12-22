@@ -38,11 +38,14 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 zbus ={ version = "6.4.0", default-features = false, features = ["tokio", "proxy"] }
 
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = [
     "Foundation_Collections",
     "Media_Control",
     "Storage_Streams",
+    "Win32_Graphics_DirectComposition",
     "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",

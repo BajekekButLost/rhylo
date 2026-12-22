@@ -122,9 +122,18 @@ pub async fn clear_check() -> std::io::Result<()> {
         old.stop_now().await;
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    match tokio::fs::remove_dir_all(webview_dir()).await {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    let mut tries = if cfg!(windows) { 20 } else { 1 };
+    loop {
+        tries -= 1;
+        match tokio::fs::remove_dir_all(webview_dir()).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                if tries == 0 {
+                    return Err(e);
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            _ => return Ok(()),
+        }
     }
 }
 
