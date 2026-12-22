@@ -7,7 +7,8 @@ The terminal (`rhylo tui`) is driven by the keyboard: press `?` there for this l
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+,` / `F2` | Open or close settings |
-| `Esc` | Close the open menu or dialog, or go back a step; otherwise open settings |
+| `Ctrl+F` | Search the settings while they are open |
+| `Esc` | Close the open menu or dialog, or go back a step (a settings search is cleared first); otherwise open settings |
 | `F11` | Fullscreen |
 | `F3` | Show or hide the performance overlay |
 | `Ctrl+Q` / `Ctrl+W` / `q` | Quit (`Ctrl+W` does nothing while you type in a text field) |
@@ -26,6 +27,8 @@ The terminal (`rhylo tui`) is driven by the keyboard: press `?` there for this l
 | `Tab` | Complete a folder or file path |
 | `Enter` / `Esc` | Save / cancel |
 | Click, drag, double-click, triple-click | Place the cursor, select, select a word, select everything |
+
+In the settings search, `↑` and `↓` move through the results, `Enter` opens the marked one, `Tab` leaves the search bar and keeps the results, and `Esc` clears the search.
 
 Most of the letter keys below work in the window too. The keys that only move a cursor or scroll in the terminal (`j` `k` `g` `G`, the arrow keys up and down, `PgUp` `PgDn`, `Home` `End`, `Enter`, `?` and `F1`) don't.
 
