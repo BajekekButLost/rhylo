@@ -20,6 +20,10 @@ fn aside(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+fn is_aside(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == OLD)
+}
+
 pub fn set_aside(path: &Path) -> io::Result<Option<PathBuf>> {
     if !path.exists() {
         return Ok(None);
@@ -57,7 +61,7 @@ pub fn drop_unlisted_tools(dir: &Path, files: &[PathBuf]) {
     let Ok(entries) = fs::read_dir(dir.join(TOOLS)) else { return };
     for entry in entries.flatten() {
         let relative = Path::new(TOOLS).join(entry.file_name());
-        if !files.contains(&relative) && fs::remove_file(entry.path()).is_err() {
+        if !files.contains(&relative) && !is_aside(&relative) && fs::remove_file(entry.path()).is_err() {
             let _ = set_aside(&entry.path());
         }
     }
@@ -68,9 +72,8 @@ pub fn clean(dir: &Path) -> Vec<PathBuf> {
         .iter()
         .filter_map(|folder| fs::read_dir(folder).ok())
         .flat_map(|entries| entries.flatten())
-        .filter(|entry| entry.file_name().to_string_lossy().ends_with(&format!(".{OLD}")))
         .map(|entry| entry.path())
-        .filter(|path| fs::remove_file(path).is_err())
+        .filter(|path| is_aside(path) && fs::remove_file(path).is_err())
         .collect()
 }
 
@@ -100,7 +103,10 @@ mod tests {
         fs::write(dir.join(STAGING).join(TOOLS).join("avcodec-63.dll"), "new").unwrap();
         let files = [PathBuf::from("rhylo.exe"), Path::new(TOOLS).join("avcodec-63.dll")];
         swap_in(&dir, &files).unwrap();
+        let waiting = dir.join(TOOLS).join("avutil-60.dll.1f.rhylo-old");
+        fs::write(&waiting, "old").unwrap();
         drop_unlisted_tools(&dir, &files);
+        assert!(waiting.exists() && !dir.join(TOOLS).join("avcodec-62.dll").exists());
         assert_eq!(read(dir.join("rhylo.exe")), "new");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
         assert!(clean(&dir).is_empty());
