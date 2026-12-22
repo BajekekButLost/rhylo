@@ -134,7 +134,7 @@ impl View {
         }
         self.art_url = url.clone();
         let colors = match app.artwork.as_ref() {
-            Some(a) => scenery::extract(&a.image),
+            Some(a) => a.look.colors,
             None => scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
         };
         self.scenery.set_palette(url, colors);

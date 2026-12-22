@@ -9,7 +9,7 @@ mod ink;
 mod input;
 mod intro;
 mod library_view;
-mod logo;
+pub(crate) mod logo;
 pub(crate) mod lyrics;
 mod menu;
 pub(crate) mod motion;
@@ -289,34 +289,26 @@ impl Shell {
     }
 
     fn sync_artwork(&mut self) {
-        let (url, image) = {
-            let app = &self.core.as_ref().expect("core").app;
-            match &app.artwork {
-                Some(a) => (Some(a.url.clone()), Some(a.image.clone())),
-                None => (None, None),
-            }
-        };
-        if url == self.art_url {
+        let art = self.core.as_ref().and_then(|c| c.app.artwork.as_ref());
+        if art.map(|a| &a.url) == self.art_url.as_ref() {
             return;
         }
+        let (url, look) = art.map(|a| (a.url.clone(), a.look.clone())).unzip();
         if url.is_some() && self.animated.holding(Instant::now()) {
             self.animating = true;
             return;
         }
         self.art_changed = true;
         self.art_url = url.clone();
-        self.art_lightness = image.as_deref().and_then(logo::lightness);
-        let slot = self.ui.art.change(image.is_some());
-        if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
-            r.set_cover(gpu, image.as_deref(), slot);
+        self.art_lightness = look.as_ref().and_then(|l| l.lightness);
+        let slot = self.ui.art.change(look.is_some());
+        if let (Some(gpu), Some(r), Some(look)) = (self.gpu.as_ref(), self.renderer.as_mut(), look.as_ref()) {
+            r.set_cover(gpu, &look.texture, slot);
         }
-        let colors = match image.as_deref() {
-            Some(img) => scenery::extract(img),
-            None => scenery::RHYLO.map(|c| (c, 1.0 / 6.0)),
-        };
+        let colors = look.as_ref().map_or_else(|| scenery::RHYLO.map(|c| (c, 1.0 / 6.0)), |l| l.colors);
         self.still_colors = colors;
         self.video_colors = None;
-        self.art_tint = image.is_some().then(|| logo::Tint::from_palette(&colors));
+        self.art_tint = look.is_some().then(|| logo::Tint::from_palette(&colors));
         self.scenery.set_palette(url, colors);
     }
 

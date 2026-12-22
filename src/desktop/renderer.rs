@@ -522,6 +522,17 @@ fn texture(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::Tex
     })
 }
 
+pub fn cover_texture(img: &image::RgbaImage) -> image::RgbaImage {
+    let mut out = image::imageops::resize(img, PICTURE, PICTURE, image::imageops::FilterType::Triangle);
+    for p in out.pixels_mut() {
+        let a = p[3] as f32 / 255.0;
+        for c in 0..3 {
+            p[c] = (p[c] as f32 * a).round() as u8;
+        }
+    }
+    out
+}
+
 fn upload(queue: &wgpu::Queue, tex: &wgpu::Texture, x: u32, y: u32, w: u32, h: u32, data: &[u8]) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -755,23 +766,9 @@ impl Renderer {
         }
     }
 
-    pub fn set_cover(&mut self, gpu: &Gpu, image: Option<&image::RgbaImage>, slot: u32) {
-        if let Some(img) = image {
-            let big = if img.width() == PICTURE && img.height() == PICTURE {
-                img.clone()
-            } else {
-                image::imageops::resize(img, PICTURE, PICTURE, image::imageops::FilterType::Triangle)
-            };
-            let mut big = big;
-            for p in big.pixels_mut() {
-                let a = p[3] as f32 / 255.0;
-                p[0] = (p[0] as f32 * a).round() as u8;
-                p[1] = (p[1] as f32 * a).round() as u8;
-                p[2] = (p[2] as f32 * a).round() as u8;
-            }
-            upload(&gpu.queue, &self.picture, PICTURE * slot.min(1), 0, PICTURE, PICTURE, big.as_raw());
-            self.covers += 1;
-        }
+    pub fn set_cover(&mut self, gpu: &Gpu, texture: &image::RgbaImage, slot: u32) {
+        upload(&gpu.queue, &self.picture, PICTURE * slot.min(1), 0, PICTURE, PICTURE, texture.as_raw());
+        self.covers += 1;
     }
 
     fn post_group(&self, device: &wgpu::Device, view: &wgpu::TextureView, uniform: PostUniform) -> (wgpu::Buffer, wgpu::BindGroup) {

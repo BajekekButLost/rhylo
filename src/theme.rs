@@ -17,6 +17,24 @@ pub struct Artwork {
     pub url: String,
     pub image: Arc<RgbaImage>,
     pub palette: Palette,
+    pub look: Arc<CoverLook>,
+}
+
+#[derive(Debug)]
+pub struct CoverLook {
+    pub texture: RgbaImage,
+    pub colors: [(Rgb, f32); 6],
+    pub lightness: Option<f32>,
+}
+
+impl CoverLook {
+    fn of(img: &RgbaImage) -> Self {
+        Self {
+            texture: crate::desktop::renderer::cover_texture(img),
+            colors: crate::desktop::scenery::extract(img),
+            lightness: crate::desktop::logo::lightness(img),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -169,17 +187,19 @@ pub async fn load_artwork(client: &reqwest::Client, url: &str) -> Result<Artwork
     } else {
         bail!("unsupported artwork url");
     };
-    let (image, palette) = tokio::task::spawn_blocking(move || -> Result<(RgbaImage, Palette)> {
+    let (image, palette, look) = tokio::task::spawn_blocking(move || -> Result<(RgbaImage, Palette, CoverLook)> {
         let img = image::load_from_memory(&bytes)?;
         let img = img.resize(512, 512, FilterType::Triangle).to_rgba8();
         let palette = extract_palette(&img);
-        Ok((img, palette))
+        let look = CoverLook::of(&img);
+        Ok((img, palette, look))
     })
     .await??;
     Ok(Artwork {
         url: url.to_string(),
         image: Arc::new(image),
         palette,
+        look: Arc::new(look),
     })
 }
 
