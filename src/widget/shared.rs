@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -9,9 +10,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::options::{self, Options};
 use super::socket::{self, Request};
-use super::view::{self, Ctx, Geometry, View};
+use super::view::{self, Canvas, Ctx, Geometry, View};
 use crate::app::{App, AppMsg, LyricsState};
+use crate::desktop::animated::CoverEvent;
 use crate::desktop::frame_step;
+use crate::desktop::gpu::Gpu;
+use crate::desktop::renderer::Renderer;
 use crate::desktop::text::Text;
 use crate::ipc::{self, Server};
 use crate::launch::Launch;
@@ -45,6 +49,7 @@ pub enum Event {
     Player(PlayerEvent),
     Msg(AppMsg),
     Ipc(socket::Incoming),
+    Cover(CoverEvent),
 }
 
 pub enum Outcome {
@@ -62,6 +67,7 @@ pub struct Core {
     pub interval: f64,
     pub animating: bool,
     pub wake: Option<Instant>,
+    pub pointer_at: Option<Instant>,
     runtime: Vec<Override>,
     server: Option<Server>,
     socket: PathBuf,
@@ -84,12 +90,16 @@ impl Core {
         let mut app = App::new(launch.cfg, launch.stamp, crate::term::TermCaps::default(), player_tx, msg_tx);
         app.persist = false;
         app.state.read_only = true;
-        app.set_layers(socket::defaults(), socket::forced());
+        app.set_layers(socket::defaults(&opts), socket::forced(&opts));
         let (tx, rx) = channel::channel::<Event>();
+        let covers = tx.clone();
+        let wake = Arc::new(move |ev| {
+            let _ = covers.send(Event::Cover(ev));
+        });
         forward(player_rx, msg_rx, ipc_rx, tx);
         let now = Instant::now();
         let core = Self {
-            view: View::default(),
+            view: View::new(wake, app.client.clone()),
             text: Text::new(),
             app,
             opts,
@@ -97,6 +107,7 @@ impl Core {
             interval: DEFAULT_INTERVAL,
             animating: true,
             wake: None,
+            pointer_at: None,
             runtime: Vec::new(),
             server: Some(server),
             socket: path,
@@ -122,6 +133,8 @@ impl Core {
     pub fn tick(&mut self, now: Instant) {
         self.app.tick(now);
         self.watch_state(now);
+        let hidden = self.hidden();
+        self.view.tick(&mut self.app, &self.opts, hidden, now);
         self.wake = None;
     }
 
@@ -142,7 +155,8 @@ impl Core {
         true
     }
 
-    pub fn build(&mut self, size: (u32, u32), scale: f32, now: Instant) {
+    pub fn build(&mut self, gpu: &Gpu, renderer: &mut Renderer, scale: f32, now: Instant) {
+        let size = gpu.size();
         let dt = self.app.begin_frame(now);
         let dt = if self.animating { dt } else { dt.min(self.interval) };
         let ctx = Ctx {
@@ -152,7 +166,8 @@ impl Core {
             wall: now.saturating_duration_since(self.start).as_secs_f64(),
             now,
         };
-        self.animating = self.view.build(&mut self.app, &mut self.text, &self.opts, &self.geo, &ctx);
+        let mut canvas = Canvas { gpu, renderer, text: &mut self.text };
+        self.animating = self.view.build(&mut self.app, &mut canvas, &self.opts, &self.geo, &ctx);
     }
 
     pub fn paced(&mut self, now: Instant) {
@@ -178,6 +193,10 @@ impl Core {
         match ev {
             Event::Player(e) => self.app.on_player(e),
             Event::Msg(m) => self.app.on_msg(m),
+            Event::Cover(e) => {
+                self.app.dirty = true;
+                self.view.artwork.animated.on_event(e);
+            }
             Event::Ipc(m) => return self.on_request(m),
         }
         Outcome::Done
@@ -244,11 +263,13 @@ impl Core {
             return (ipc::error(e), Outcome::Done);
         }
         let before = std::mem::replace(&mut self.opts, opts);
-        if runtime != self.runtime {
+        let layers = |o: &Options| (socket::defaults(o), socket::forced(o));
+        let (defaults, forced) = layers(&self.opts);
+        if runtime != self.runtime || layers(&before) != (defaults.clone(), forced.clone()) {
             self.runtime = runtime;
             let mut after = self.runtime.clone();
-            after.extend(socket::forced());
-            self.app.set_layers(socket::defaults(), after);
+            after.extend(forced);
+            self.app.set_layers(defaults, after);
         }
         self.app.dirty = true;
         (ipc::ok(json!({ "options": self.opts.describe() })), Outcome::Changed(Box::new(before)))

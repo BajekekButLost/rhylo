@@ -7,6 +7,7 @@ use super::logo::{self, Tint, Variant};
 use super::lyrics::{self, LyricsView};
 use super::motion::{self, Motion};
 use super::paint::{Color, Cover, NO_CLIP, Panel, Pen, Rect, TextAlign, mix_color, rgba, with_alpha};
+use super::parts::{self, Embed, Parts, Strip};
 use super::previews::Reel;
 use super::renderer::Frame;
 use super::scroll::Scrolls;
@@ -32,7 +33,6 @@ const STATUS_GAP: f32 = 4.0;
 const STATUS_ICON: f32 = 14.0;
 const STATUS_TEXT: f32 = 12.5;
 const DOCK_BOTTOM_BELOW: f32 = 1080.0;
-const VOLUME_MIN_WIDTH: f32 = 650.0;
 const CORNER_NEAR: f32 = 18.0;
 const CORNER_FAR: f32 = 260.0;
 const LYRIC_BOXES: usize = 2;
@@ -451,6 +451,8 @@ pub struct Ui {
     pub live_reels: [Option<(Reel, f32)>; 2],
     pub last_reel: Option<(Reel, f32)>,
     pub dropping: bool,
+    pub embed: Option<Embed>,
+    parts: Parts,
 }
 
 impl Default for Ui {
@@ -524,6 +526,8 @@ impl Default for Ui {
             live_reels: [None, None],
             last_reel: None,
             dropping: false,
+            embed: None,
+            parts: Parts::of(&crate::config::Config::default()),
         }
     }
 }
@@ -676,7 +680,11 @@ impl Ui {
         let ink = Ink::of(app);
         let s = ctx.scale;
         let (w, h) = ctx.size;
-        app.volume_slider = app.cfg.desktop.show_volume && app.volume().is_some() && w >= VOLUME_MIN_WIDTH * s;
+        let embedded = self.embed.is_some();
+        let shown = self.embed.as_ref().map_or_else(|| Parts::of(&app.cfg), |e| e.parts);
+        let view = self.embed.as_ref().map_or(Rect::new(0.0, 0.0, w, h), |e| e.area);
+        app.volume_slider = shown.volume && app.volume().is_some() && parts::volume_fits(embedded, view.w, s);
+        self.parts = Parts { volume: app.volume_slider, ..shown };
         if !app.volume_slider {
             self.volume_drag = None;
         }
@@ -712,15 +720,15 @@ impl Ui {
         self.scenery_light = stage.as_ref().map_or(1.0, |st| st.light);
         let side = match stage.as_ref() {
             Some(st) => !st.narrow,
-            None => super::tour::wide_layout(app, w, s),
+            None => !self.parts.lyrics || super::tour::wide_layout(app, view.w, s),
         };
         let top = stage.as_ref().map(|st| st.top);
         let shrunk = |k: f32| {
-            let base = Rect::new(0.0, 0.0, w - dock_full * k * (1.0 - below), h - dock_tall * k * below);
+            let base = Rect::new(view.x, view.y, view.w - dock_full * k * (1.0 - below), view.h - dock_tall * k * below);
             top.map_or(base, |t| Rect::new(base.x, base.y, base.w, base.h.min(t.h)))
         };
         let content = shrunk(dock_k);
-        let status_shown = app.cfg.appearance.show_status && !ctx.fullscreen && !(self.docked && settings_open) && app.guide.is_none() && !self.intro_hiding;
+        let status_shown = app.cfg.appearance.show_status && !embedded && !ctx.fullscreen &&!(self.docked && settings_open) && app.guide.is_none() && !self.intro_hiding;
         self.status_in = 1.0 - self.motion.latch(motion::key("status-hidden", 0), !status_shown, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         if !status_shown || overlay_open || app.guide.is_some() {
             self.popover.open = false;
@@ -743,12 +751,17 @@ impl Ui {
         self.reveal.step(ctx.dt * motion::pace(app.cfg.desktop.animation_speed) as f64);
         animating |= !self.reveal.is_settled();
 
-        let header = app.cfg.appearance.show_header && app.track.is_some();
+        let header = self.parts.header() && app.track.is_some();
+        let strip = self.embed.as_ref().and_then(|_| {
+            let parts = if header { self.parts } else { Parts { cover: false, title: false, ..self.parts } };
+            Strip::wanted(&parts, view, s).then(|| Strip::new(&parts, view, s))
+        });
         let gone = stage.as_ref().map_or(1.0, |st| st.gone * st.world);
         let (lyrics_dx, song_dx) = stage.as_ref().map_or((0.0, 0.0), |st| (st.lyrics_dx, st.song_dx));
-        let (lyrics_on, song_on) = stage.as_ref().map_or((true, true), |st| (st.lyrics_on, st.song_on));
+        let (lyrics_on, song_on) = stage.as_ref().map_or((self.parts.lyrics, true), |st| (st.lyrics_on, st.song_on));
         let side_k = self.motion.latch(motion::key("side-layout", 0), side, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
-        let mode = app.cfg.desktop.immersive_cover;
+        let may_immerse = !embedded || (self.parts.cover && self.parts.lyrics && strip.is_none());
+        let mode = if may_immerse { app.cfg.desktop.immersive_cover } else { ImmersiveCover::Off };
         let animated_shown = self.art.current.is_some_and(|slot| self.art.visible(slot));
         let narrow_tour = stage.as_ref().is_some_and(|st| st.narrow);
         let song_only = narrow_tour && !lyrics_on;
@@ -764,7 +777,7 @@ impl Ui {
             ImmersiveCover::Animated => animated_shown || (self.split_k > 0.0 && self.cover_expected),
         };
         let tour_big = song_only
-            && app.cfg.appearance.album_art
+            && self.parts.art
             && match mode {
                 ImmersiveCover::Off => false,
                 ImmersiveCover::On => true,
@@ -774,21 +787,23 @@ impl Ui {
         self.wants_immersive = (side && mode != ImmersiveCover::Off) || self.wants_upright;
         self.immersive_k = self.motion.latch(motion::key("immersive-cover", 0), immersive_on, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         animating |= self.immersive_k > 0.0 && self.immersive_k < 1.0;
-        let expanded = immersive_on && expand && app.cfg.appearance.album_art && self.art.current().is_some();
+        let expanded = immersive_on && expand && self.parts.art && self.art.current().is_some();
         let split_k = self.motion.latch(motion::key("immersive-split", 0), expanded, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH);
         self.split_k = split_k;
         let split_moving = split_k > 0.0 && split_k < 1.0;
         animating |= split_moving;
-        let split_at = |k: f32| SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * k;
-        let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, split_at(split_k), app, ctx);
-        let side_goal = if split_moving { areas(body_of(shrunk(0.0)), true, header, split_at(if expanded { 1.0 } else { 0.0 }), app, ctx).0 } else { side_lyrics };
-        self.immersive = (self.immersive_k > 0.0).then(|| song_half(body_of(shrunk(0.0)), split_at(split_k), app, h));
-        let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, SONG_SPLIT, app, ctx);
+        let whole = !self.parts.lyrics;
+        let split_at = |k: f32| if whole { 1.0 } else { SONG_SPLIT + (EXPANDED_SONG_SPLIT - SONG_SPLIT) * k };
+        let foot = self.parts.footer();
+        let (side_lyrics, side_info) = areas(body_of(shrunk(0.0)), true, header, split_at(split_k), foot, app, ctx);
+        let side_goal = if split_moving { areas(body_of(shrunk(0.0)), true, header, split_at(if expanded { 1.0 } else { 0.0 }), foot, app, ctx).0 } else { side_lyrics };
+        self.immersive = (self.immersive_k > 0.0 && may_immerse).then(|| song_half(body_of(shrunk(0.0)), split_at(split_k), app, view));
+        let (stack_lyrics, stack_info) = areas(body_of(shrunk(0.0)), false, header, SONG_SPLIT, foot, app, ctx);
         let stack_lyrics = match stage.as_ref().filter(|st| st.narrow) {
-            Some(st) => areas(body_of(shrunk(0.0)), false, false, SONG_SPLIT, app, ctx).0.lerp(&stack_lyrics, st.header_k),
+            Some(st) => areas(body_of(shrunk(0.0)), false, false, SONG_SPLIT, foot, app, ctx).0.lerp(&stack_lyrics, st.header_k),
             None => stack_lyrics,
         };
-        let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, SONG_SPLIT, app, ctx);
+        let (docked_lyrics, docked_info) = areas(body_of(shrunk(1.0)), false, header, SONG_SPLIT, foot, app, ctx);
         let open_lyrics = stack_lyrics.lerp(&side_lyrics, side_k);
         let lyrics_area = open_lyrics.lerp(&docked_lyrics, dock_k);
         let moving = (dock_k > 0.0 && dock_k < 1.0) || (side_k > 0.0 && side_k < 1.0) || (side && split_moving);
@@ -802,8 +817,24 @@ impl Ui {
         let lyrics_shift = lyrics_dx;
         let lyrics_area = Rect::new(lyrics_area.x + lyrics_shift, lyrics_area.y, lyrics_area.w, lyrics_area.h);
         let lyrics_render = Rect::new(lyrics_render.x + lyrics_shift, lyrics_render.y, lyrics_render.w, lyrics_render.h);
+        let (lyrics_area, lyrics_render) = strip.map_or((lyrics_area, lyrics_render), |st| (st.lyrics, st.lyrics));
+        let mut look = self.embed.as_ref().map_or(crate::render::TextLook::APP, |e| e.look.clone());
+        if strip.is_some() && header {
+            look.padding = Some(0.0);
+        }
+        let mut fades = [parts::edge_fade(lyrics_area, s); 2];
+        let message_area = lyrics_area;
+        let (lyrics_area, lyrics_render) = match self.embed.as_ref() {
+            Some(e) => {
+                let (area, soft) = parts::lines_area(&app.cfg, &look, e.lines, lyrics_area, lyrics_area, s);
+                let size = e.inner_fade_size.map_or(soft.unwrap_or_else(|| parts::edge_fade(area, s)), |px| (px * s).min(area.h * 0.5));
+                fades = e.inner_fade.map(|on| if on { size } else { 0.0 });
+                (area, Rect::new(lyrics_render.x, area.y, lyrics_render.w, area.h))
+            }
+            None => (lyrics_area, lyrics_render),
+        };
         let lyrics_clip = union(lyrics_area, lyrics_render);
-        let reflow = moving || self.dock_moving;
+        let reflow = strip.is_none() && (moving || self.dock_moving);
         self.dock_moving = moving;
 
         {
@@ -815,9 +846,11 @@ impl Ui {
                 family: &ctx.family,
                 scale: s,
             };
-            self.hits.push((Rect::new(0.0, 0.0, w, 28.0 * s), Hit::Drag));
+            if !embedded {
+                self.hits.push((Rect::new(0.0, 0.0, w, 28.0 * s), Hit::Drag));
+            }
             let mark = pen.layer.mark();
-            let mode = match (side_info, side) {
+            let mode = match (side_info.filter(|_| strip.is_none()), side) {
                 (Some(_), true) => 2,
                 (Some(_), false) => 1,
                 (None, _) => 0,
@@ -828,6 +861,7 @@ impl Ui {
             let song_hits = self.hits.len();
             let p = 1.0 - side_k * (1.0 - dock_k);
             match (side_info, stack_info, docked_info) {
+                _ if let Some(st) = strip => self.draw_strip(&mut pen, app, st, &ink, ctx),
                 (Some((from, _)), Some((stack, _)), Some((docked, _))) => {
                     let to = stack.lerp(&docked, dock_k);
                     if p >= 1.0 {
@@ -857,13 +891,19 @@ impl Ui {
             }
         }
 
-        if let LyricsState::Ready { prepared, id, .. } = &app.lyrics {
+        if embedded && !lyrics_on {
+            self.last_item = None;
+            app.frame.animating = false;
+        } else if let LyricsState::Ready { prepared, id, .. } = &app.lyrics {
             let prepared = prepared.clone();
             let id = *id;
             let t = app.song_time(ctx.now);
             let length = app.clock.duration.unwrap_or(0.0);
-            let in_header = app.cfg.appearance.show_header;
-            let source = credit_source(app);
+            let in_header = self.parts.title;
+            let source = credit_source(app).filter(|_| in_header || !embedded);
+            let lyric_ink = self.embed.as_ref().and_then(|e| e.ink);
+            let mut theme = app.theme;
+            theme.text = lyric_ink.unwrap_or(theme.text);
             let hover: Vec<(f64, f32)> = if app.cfg.desktop.hover_highlight == HoverHighlight::Colored {
                 self.lyric_hover.iter().map(|(time, k, _)| (*time, *k)).collect()
             } else {
@@ -871,7 +911,7 @@ impl Ui {
             };
             let out = {
                 let input = lyrics::Input {
-                    look: &crate::render::TextLook::APP,
+                    look: &look,
                     prepared: &prepared,
                     prepared_id: id,
                     credits_in_header: in_header,
@@ -881,12 +921,12 @@ impl Ui {
                     wall: ctx.wall,
                     dt: ctx.dt,
                     cfg: &app.cfg,
-                    theme: &app.theme,
+                    theme: &theme,
                     follow: &app.follow,
                     area: lyrics_render,
                     blend: reflow,
                     scale: s,
-                    text: ink.text,
+                    text: lyric_ink.unwrap_or(ink.text),
                     reveal: self.reveal.position as f32,
                     playing: app.clock.is_playing(),
                     hover: &hover,
@@ -899,8 +939,7 @@ impl Ui {
                 frame.lyrics_dirty = out.changed;
                 if let Some((r, alpha)) = self.lyrics.placed {
                     let clip = [lyrics_clip.x, lyrics_clip.y, lyrics_clip.right(), lyrics_clip.bottom()];
-                    let f = (lyrics_area.h * 0.14).min(110.0 * s);
-                    let edge = [f, f, 0.0, 0.0];
+                    let edge = [fades[0], fades[1], 0.0, 0.0];
                     frame.scene.quads.insert(quad_at, super::renderer::Quad {
                         rect: [r.x, r.y, r.w, r.h],
                         shape: [0.0; 4],
@@ -951,7 +990,7 @@ impl Ui {
             };
             let mark = pen.layer.mark();
             let keep = self.hits.len();
-            animating |= self.draw_message(&mut pen, app, lyrics_area, &ink, ctx);
+            animating |= self.draw_message(&mut pen, app, message_area, &ink, ctx);
             pen.layer.fade(mark, gone);
             if !lyrics_on {
                 self.hits.truncate(keep);
@@ -1035,10 +1074,14 @@ impl Ui {
                 );
                 pen.chunk();
             }
-            self.corner_button(&mut pen, &ink, ctx, (w, h), overlay_open);
-            animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, 0.0, content.w, h - status_h), &ink);
+            if !embedded {
+                self.corner_button(&mut pen, &ink, ctx, (w, h), overlay_open);
+            }
+            if self.parts.messages {
+                animating |= self.draw_toast(&mut pen, app, Rect::new(content.x, view.y, content.w, view.h - status_h), &ink);
+            }
             self.cursor = ctx.cursor;
-            let live = if crate::providers::spicy_sdk::challenge_active() { crate::providers::spicy_sdk::challenge_frame() } else { None };
+            let live = if !embedded && crate::providers::spicy_sdk::challenge_active() { crate::providers::spicy_sdk::challenge_frame() } else { None };
             if live.is_some() || self.check.is_some() {
                 let k = super::check_view::draw(self, &mut pen, live, Rect::new(0.0, 0.0, w, h), &ink);
                 frame.dim = frame.dim.min(1.0 - 0.28 * k);
@@ -1078,8 +1121,9 @@ impl Ui {
         }
     }
 
-    fn cover(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, floating: f32) {
-        let shown = |slot: Option<u32>| slot.filter(|_| app.cfg.appearance.album_art);
+    fn cover(&mut self, pen: &mut Pen, r: Rect, ink: &Ink, floating: f32) {
+        let art = self.parts.art;
+        let shown = |slot: Option<u32>| slot.filter(|_| art);
         let (k, _) = self.motion.enter(motion::key("cover-art", 0), self.art.generation, motion::OPEN * 1.6);
         let hot = self.hover("cover", 0, r);
         let r = r.scale_about_center(1.0 + 0.012 * hot);
@@ -1149,6 +1193,7 @@ impl Ui {
                 let panel = Panel {
                     shadow: m(base.shadow, r.w * 0.15 * lift),
                     shadow_alpha: m(base.shadow_alpha, 0.45),
+                    glass: if self.see_through() { 0.0 } else { base.glass },
                     ..base
                 };
                 pen.panel(r, &Panel {
@@ -1161,25 +1206,85 @@ impl Ui {
         }
     }
 
+    fn see_through(&self) -> bool {
+        self.embed.as_ref().is_some_and(|e| e.clear)
+    }
+
+    fn groove(&self, ink: &Ink, radius: f32, s: f32, hot: f32) -> Panel {
+        if self.see_through() {
+            return Panel::flat([1.0, 1.0, 1.0, 0.24 + 0.08 * hot], radius);
+        }
+        Panel {
+            shadow: 0.0,
+            shadow_alpha: 0.0,
+            border: 0.0,
+            stroke: [0.0; 4],
+            rim: 0.0,
+            sheen: 0.0,
+            cap: 0.0,
+            inset: 0.0,
+            ..ink.control(radius, s, hot * 0.6, 0.0)
+        }
+    }
+
+    fn draw_strip(&mut self, pen: &mut Pen, app: &App, strip: Strip, ink: &Ink, ctx: &Ctx) {
+        let s = pen.scale;
+        if let Some(track) = app.track.as_ref() {
+            if let Some(r) = strip.cover {
+                self.avoid.push(r);
+                self.cover(pen,r, ink, 0.0);
+            }
+            if let Some(r) = strip.text {
+                self.avoid.push(r);
+                let text_in = self.track_in(track);
+                let mark = pen.layer.mark();
+                pen.fitted(&crate::title::shown(&track.title, &app.cfg), r.x, r.y, r.w, 17.0, 700, ink.t(0.97));
+                let y = r.y + 23.0 * s;
+                let used = pen.fitted(&track.artists.join(", "), r.x, y, r.w, 13.5, 500, ink.t(0.72));
+                let source = header_source(app);
+                let left = r.w - used - 12.0 * s;
+                if !source.is_empty() && left > 60.0 * s {
+                    pen.fitted(&source, r.x + used + 12.0 * s, y + 1.0 * s, left, 12.0, 600, ink.a(0.9));
+                }
+                pen.layer.fade(mark, text_in);
+                pen.layer.slide(mark, ((1.0 - text_in) * 8.0 * s, 0.0));
+            }
+        }
+        if let Some(r) = strip.foot {
+            self.controls_row(pen, app, r, ink, ctx);
+        }
+    }
+
     fn draw_side(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx, morph: Option<(Rect, f32)>) {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
-        let source = header_source(app);
+        let on = self.parts;
+        let source = if on.title { header_source(app) } else { String::new() };
         let title = crate::title::shown(&track.title, &app.cfg);
         let artists = track.artists.join(", ");
-        let volume = app.volume_slider;
-        let controls = 26.0 * s
-            + 18.0 * s
-            + if app.cfg.appearance.show_progress { 44.0 * s } else { 0.0 }
-            + 52.0 * s
-            + if volume { 40.0 * s } else { 0.0 };
+        let transport = on.buttons || on.modes;
+        let foot = on.progress || transport || on.volume;
+        let room = |on: bool, h: f32| if on { h * s } else { 0.0 };
+        let under_cover = room(on.cover, 26.0);
+        let over_foot = room(foot && (on.cover || on.title), 18.0);
+        let controls = under_cover + over_foot + room(on.progress, 44.0) + room(transport, 52.0) + room(on.volume, 40.0);
         let below_for = |pen: &mut Pen, w: f32| {
+            if !on.title {
+                return controls;
+            }
             let t = pen.clamp_lines(&title, 25.0, 700, w, 2).height + 4.0 * s;
             let a = pen.clamp_lines(&artists, 17.0, 500, w, 2).height + 3.0 * s;
             controls + t + a + if source.is_empty() { 0.0 } else { 22.0 * s }
         };
-        let full = self.immersive.filter(|_| app.cfg.appearance.album_art && self.art.current().is_some());
-        let normal = {
+        let full = self.immersive.filter(|_| on.art && self.art.current().is_some());
+        let normal = if !on.cover {
+            let width = r.w.min(560.0 * s);
+            let below = below_for(pen, width);
+            let top = r.y + ((r.h - below) * 0.45).max(0.0);
+            let r = Rect::new(r.x + (r.w - width) / 2.0, r.y, width, r.h);
+            let edge = Rect::new(r.x, top, width, 0.0);
+            (r, width, edge, edge)
+        } else {
             let mut below = below_for(pen, r.w.max(260.0 * s));
             let mut art = r.w.min(r.h - below).max(120.0 * s);
             if art < r.w {
@@ -1204,7 +1309,7 @@ impl Ui {
             None => (normal.0, normal.1, normal.3),
         };
         let (stack, p) = morph.unwrap_or((r, 0.0));
-        let small = stacked_cover(stack, s);
+        let small = stacked_cover(stack, on.cover, s);
         let carried = anchor.lerp(&small, p);
         if let Some((_, _, full, i_anchor)) = immersive.filter(|_| k > 0.0) {
             let mark = pen.layer.mark();
@@ -1220,13 +1325,13 @@ impl Ui {
                 pen.layer.fade(mark, k);
             }
         }
-        if k < 1.0 {
+        if k < 1.0 && on.cover {
             let shown = normal.2.lerp(&small, p);
             let mark = pen.layer.mark();
             if k < 0.5 {
                 self.avoid.push(shown);
             }
-            self.cover(pen, app, shown, ink, 1.0 - p);
+            self.cover(pen,shown, ink, 1.0 - p);
             if k > 0.0 {
                 pen.layer.fade(mark, 1.0 - k);
             }
@@ -1237,8 +1342,8 @@ impl Ui {
         let shift = (carried.x - cover.x, carried.bottom() - cover.bottom());
         let text_in = self.track_in(track);
         let side_a = (1.0 - p / 0.4).clamp(0.0, 1.0);
-        let mut y = cover.bottom() + 26.0 * s;
-        if side_a > 0.0 {
+        let mut y = cover.bottom() + under_cover;
+        if side_a > 0.0 && on.title {
             let mark = pen.layer.mark();
             let shaped = pen.clamp_lines(&title, 25.0, 700, width, 2);
             pen.shaped(&shaped, r.x, y, ink.t(0.97));
@@ -1258,14 +1363,17 @@ impl Ui {
         if controls_a > 0.0 {
             let mark = pen.layer.mark();
             let keep = self.hits.len();
-            y += 18.0 * s;
-            if app.cfg.appearance.show_progress {
+            y += over_foot;
+            if on.progress {
                 self.progress(pen, app, Rect::new(r.x, y, width, 34.0 * s), ink, ctx, false);
                 y += 44.0 * s;
             }
-            self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), false);
-            if volume {
-                self.volume(pen, app, Rect::new(r.x, y + 62.0 * s, width, 26.0 * s), ink, ctx);
+            if transport {
+                self.transport(pen, app, Rect::new(r.x, y, width, 52.0 * s), false);
+                y += 52.0 * s;
+            }
+            if on.volume {
+                self.volume(pen, app, Rect::new(r.x, y + 10.0 * s, width, 26.0 * s), ink, ctx);
             }
             pen.layer.fade(mark, controls_a);
             pen.layer.transform(mark, pin, scale, shift);
@@ -1274,7 +1382,7 @@ impl Ui {
             }
         }
         let stacked_a = ((p - 0.5) / 0.5).clamp(0.0, 1.0);
-        if stacked_a > 0.0 {
+        if stacked_a > 0.0 && on.title {
             let to = (small.right() + 18.0 * s, small.y + 2.0 * s);
             let mark = pen.layer.mark();
             Self::stacked_text(pen, app, track, to, stack.right() - to.0, ink, (stacked_a, text_in));
@@ -1335,11 +1443,15 @@ impl Ui {
         let s = pen.scale;
         let Some(track) = app.track.as_ref() else { return };
         self.avoid.push(r);
-        let cover = stacked_cover(r, s);
-        self.cover(pen, app, cover, ink, 0.0);
-        let at = (cover.right() + 18.0 * s, cover.y + 2.0 * s);
-        let text_in = self.track_in(track);
-        Self::stacked_text(pen, app, track, at, r.right() - at.0, ink, (1.0, text_in));
+        let cover = stacked_cover(r, self.parts.cover, s);
+        if self.parts.cover {
+            self.cover(pen,cover, ink, 0.0);
+        }
+        if self.parts.title {
+            let at = (cover.right() + 18.0 * s, cover.y + 2.0 * s);
+            let text_in = self.track_in(track);
+            Self::stacked_text(pen, app, track, at, r.right() - at.0, ink, (1.0, text_in));
+        }
         self.draw_footer_bar(pen, app, body, ink, ctx);
     }
 
@@ -1349,11 +1461,11 @@ impl Ui {
         let Some(track) = app.track.as_ref() else { return };
         let big = self.motion.latch(motion::key("tour-big", 0), wants_big, motion::MORPH_IN * 2.2, motion::MORPH_OUT * 2.2, motion::MORPH);
         self.avoid.push(r);
-        let thumb = stacked_cover(r, s);
+        let thumb = stacked_cover(r, true, s);
         let text_in = self.track_in(track);
         let small_a = (1.0 - big / 0.45).clamp(0.0, 1.0);
         if big <= 0.001 {
-            self.cover(pen, app, thumb, ink, 0.0);
+            self.cover(pen,thumb, ink, 0.0);
         }
         if small_a > 0.0 {
             let at = (thumb.right() + 18.0 * s, thumb.y + 2.0 * s);
@@ -1362,7 +1474,7 @@ impl Ui {
             pen.layer.slide(mark, (big * 30.0 * s, 0.0));
         }
         if big > 0.001 {
-            let slot = self.art.current.filter(|_| app.cfg.appearance.album_art);
+            let slot = self.art.current.filter(|_| self.parts.art);
             let aspect = slot
                 .and_then(|slot| self.art.clip(slot).map(|c| (c.aspect, c.shown)))
                 .map_or(1.0, |(aspect, shown)| if shown { aspect } else { 1.0 });
@@ -1422,26 +1534,35 @@ impl Ui {
         let bar_h = 54.0 * s;
         let shown = !(self.docked && matches!(app.overlay, Overlay::Settings(_)));
         let k = self.motion.toward(motion::key("footer-shown", 0), shown, motion::MORPH_IN, motion::MORPH_OUT, motion::MORPH) * shown_k;
-        if k <= 0.001 {
+        if k <= 0.001 || !self.parts.footer() {
             return;
         }
         let drop = (1.0 - k) * (bar_h + 24.0 * s);
         let r = Rect::new(body.x + 24.0 * s, body.bottom() - bar_h - 8.0 * s + drop, body.w - 48.0 * s, bar_h);
-        let controls_w = 150.0 * s;
         let mark = pen.layer.mark();
         let keep = self.hits.len();
-        self.transport(pen, app, Rect::new(r.x, r.y, controls_w, bar_h), true);
-        let volume_w = if app.volume_slider { (178.0 * s).min((r.w - controls_w) * 0.3) } else { 0.0 };
-        if volume_w > 0.0 {
-            self.volume(pen, app, Rect::new(r.right() - volume_w, r.y, volume_w, bar_h), ink, ctx);
-        }
-        if app.cfg.appearance.show_progress {
-            let gap = if volume_w > 0.0 { volume_w + 22.0 * s } else { 0.0 };
-            self.progress(pen, app, Rect::new(r.x + controls_w + 18.0 * s, r.y, r.w - controls_w - 18.0 * s - gap, bar_h), ink, ctx, true);
-        }
+        self.controls_row(pen, app, r, ink, ctx);
         pen.layer.fade(mark, k);
         if shown_k < 1.0 {
             self.hits.truncate(keep);
+        }
+    }
+
+    fn controls_row(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) {
+        let s = pen.scale;
+        let on = self.parts;
+        let controls_w = if on.buttons { 150.0 * s } else { 0.0 };
+        if on.buttons {
+            self.transport(pen, app, Rect::new(r.x, r.y, controls_w, r.h), true);
+        }
+        let volume_w = if on.volume { (178.0 * s).min((r.w - controls_w) * 0.3) } else { 0.0 };
+        if volume_w > 0.0 {
+            self.volume(pen, app, Rect::new(r.right() - volume_w, r.y, volume_w, r.h), ink, ctx);
+        }
+        if on.progress {
+            let lead = if on.buttons { controls_w + 18.0 * s } else { 0.0 };
+            let gap = if volume_w > 0.0 { volume_w + 22.0 * s } else { 0.0 };
+            self.progress(pen, app, Rect::new(r.x + lead, r.y, r.w - lead - gap, r.h), ink, ctx, true);
         }
     }
 
@@ -1468,17 +1589,7 @@ impl Ui {
         let hot = self.motion.hover(motion::key("progress", 0), on);
         let thick = (8.0 + 2.0 * hot) * s;
         let bar = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
-        pen.panel(bar, &Panel {
-            shadow: 0.0,
-            shadow_alpha: 0.0,
-            border: 0.0,
-            stroke: [0.0; 4],
-            rim: 0.0,
-            sheen: 0.0,
-            cap: 0.0,
-            inset: 0.0,
-            ..ink.control(thick / 2.0, s, hot * 0.6, 0.0)
-        });
+        pen.panel(bar, &self.groove(ink, thick / 2.0, s, hot));
         let frac = self.motion.glide(motion::key("progress-fill", 0), frac * bar.w, self.scrub.is_some()) / bar.w.max(1.0);
         let lit = bar.inset(1.0 * s);
         let cut = bar.x + bar.w * frac;
@@ -1530,17 +1641,7 @@ impl Ui {
         let hot = self.motion.hover(motion::key("volume", 0), on);
         let thick = (6.0 + 2.0 * hot) * s;
         let bar = Rect::new(track.x, track.y + (5.0 * s - thick) / 2.0, track.w, thick);
-        pen.panel(bar, &Panel {
-            shadow: 0.0,
-            shadow_alpha: 0.0,
-            border: 0.0,
-            stroke: [0.0; 4],
-            rim: 0.0,
-            sheen: 0.0,
-            cap: 0.0,
-            inset: 0.0,
-            ..ink.control(thick / 2.0, s, hot * 0.6, 0.0)
-        });
+        pen.panel(bar, &self.groove(ink, thick / 2.0, s, hot));
         let frac = self.motion.glide(motion::key("volume-fill", 0), level.clamp(0.0, 1.0) as f32 * bar.w, self.volume_drag.is_some()) / bar.w.max(1.0);
         let lit = bar.inset(1.0 * s);
         let cut = bar.x + bar.w * frac;
@@ -1589,7 +1690,7 @@ impl Ui {
             (Rect::new(x0 + small + gap, cy - big / 2.0, big, big), Action::PlayPause),
             (Rect::new(x0 + small + gap * 2.0 + big, cy - small / 2.0, small, small), Action::Next),
         ];
-        let modes = app.snapshot.as_ref().filter(|_| !compact).map(|x| (x.shuffle, x.repeat));
+        let modes = app.snapshot.as_ref().filter(|_| !compact && self.parts.modes).map(|x| (x.shuffle, x.repeat));
         let edge = 40.0 * s;
         if let Some((Some(on), _)) = modes {
             let hit_box = Rect::new(r.x - (edge - 24.0 * s) / 2.0, cy - edge / 2.0, edge, edge);
@@ -1603,6 +1704,9 @@ impl Ui {
                 Repeat::Track => (Icon::REPEAT_ONE, "Repeating this song"),
             };
             self.mode_button(pen, hit_box, glyph, mode != Repeat::Off, 4, Action::Repeat, tip);
+        }
+        if !self.parts.buttons {
+            return;
         }
         for (i, (hit_box, action)) in buttons.into_iter().enumerate() {
             let hot = self.hover("transport", i, hit_box);
@@ -1659,7 +1763,12 @@ impl Ui {
 
     fn draw_message(&mut self, pen: &mut Pen, app: &App, r: Rect, ink: &Ink, ctx: &Ctx) -> bool {
         let s = pen.scale;
+        let idle_text = self.embed.as_ref().and_then(|e| e.idle_text.clone()).filter(|_| !matches!(app.lyrics, LyricsState::Ready { .. } | LyricsState::Loading));
+        if idle_text.is_none() && !self.parts.messages {
+            return false;
+        }
         let (title, hint, busy) = match &app.lyrics {
+            _ if let Some(text) = &idle_text => (text.clone(), String::new(), false),
             LyricsState::NotFound if app.demo_shown() => {
                 let shaped = pen.shape("The demo lyrics couldn't load right now. Everything else still works.", 16.0, 500, Some(r.w.min(520.0 * s)), TextAlign::Center);
                 let x = r.x + (r.w - shaped.width.max(r.w.min(520.0 * s))) / 2.0;
@@ -1674,6 +1783,7 @@ impl Ui {
             LyricsState::NoTrack => ("Nothing is playing".to_string(), "Play a song and its lyrics show up here.".to_string(), false),
             LyricsState::Unsupported(what) => (what.to_string(), "There are no lyrics for this.".to_string(), false),
             LyricsState::Waiting | LyricsState::Loading => ("Looking for lyrics".to_string(), String::new(), true),
+            LyricsState::NotFound if self.embed.is_some() => ("No lyrics for this song".to_string(), String::new(), false),
             LyricsState::NotFound => ("No lyrics for this song".to_string(), "Syncs searches every provider, and the Library adds your own.".to_string(), false),
             LyricsState::Ready { .. } => return false,
         };
@@ -1681,11 +1791,15 @@ impl Ui {
         let size = if busy { 18.0 } else { (app.cfg.desktop.text_size * 0.8).clamp(22.0, 48.0) };
         let shaped = pen.shape(&title, size, if busy { 600 } else { 700 }, Some(r.w), TextAlign::Center);
         let hint_w = r.w.min(620.0 * s);
-        let hint_shaped = (!hint.is_empty()).then(|| pen.shape(&hint, 16.0, 500, Some(hint_w), TextAlign::Center));
-        let with_logo = matches!(app.lyrics, LyricsState::NoPlayer | LyricsState::NoTrack);
+        let hint_shaped = (!hint.is_empty())
+            .then(|| pen.shape(&hint, 16.0, 500, Some(hint_w), TextAlign::Center))
+            .filter(|h| self.embed.is_none() || shaped.height + h.height + 12.0 * s <= r.h);
+        let with_logo = idle_text.is_none() && matches!(app.lyrics, LyricsState::NoPlayer | LyricsState::NoTrack);
         let mark = size * 2.6 * s;
         let spinner = 40.0 * s;
-        let lead = if busy {
+        let lead = if busy && self.embed.is_some() && spinner + 22.0 * s + shaped.height > r.h {
+            0.0
+        } else if busy {
             spinner + 22.0 * s
         } else if with_logo && mark + 20.0 * s < r.h * 0.5 {
             mark + 20.0 * s
@@ -1695,7 +1809,7 @@ impl Ui {
         let hint_h = hint_shaped.as_ref().map_or(0.0, |h| h.height + 12.0 * s);
         let block = lead + shaped.height + hint_h;
         let top = r.y + ((r.h - block) / 2.0).max(0.0);
-        if busy {
+        if busy && lead > 0.0 {
             self.spinner(pen, cx, top + spinner / 2.0, spinner, ink, ctx.wall);
         } else if lead > 0.0 {
             self.logo(pen, Rect::new(cx - mark / 2.0, top, mark, mark), 1.0);
@@ -2146,15 +2260,16 @@ impl Ui {
     }
 }
 
-fn stacked_cover(r: Rect, s: f32) -> Rect {
+fn stacked_cover(r: Rect, shown: bool, s: f32) -> Rect {
     let art = r.h.min(84.0 * s);
-    Rect::new(r.x, r.y + (r.h - art) / 2.0, art, art)
+    let y = r.y + (r.h - art) / 2.0;
+    if shown { Rect::new(r.x, y, art, art) } else { Rect::new(r.x - 18.0 * s, y, 0.0, art) }
 }
 
-fn song_half(body: Rect, split: f32, app: &App, height: f32) -> Rect {
+fn song_half(body: Rect, split: f32, app: &App, view: Rect) -> Rect {
     let song_w = body.w * split * 1.14;
     let x = if app.cfg.desktop.song_side == SongSide::Right { body.right() - song_w } else { body.x };
-    Rect::new(x, 0.0, song_w, height)
+    Rect::new(x, view.y, song_w, view.h)
 }
 
 fn reflow_rect(area: Rect, goal: Rect, left: f32) -> Rect {
@@ -2167,7 +2282,7 @@ fn union(a: Rect, b: Rect) -> Rect {
     Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
 }
 
-fn areas(body: Rect, side: bool, header: bool, split: f32, app: &App, ctx: &Ctx) -> (Rect, Option<(Rect, bool)>) {
+fn areas(body: Rect, side: bool, header: bool, split: f32, foot: bool, app: &App, ctx: &Ctx) -> (Rect, Option<(Rect, bool)>) {
     let s = ctx.scale;
     if side && header {
         let song_w = body.w * split;
@@ -2183,8 +2298,9 @@ fn areas(body: Rect, side: bool, header: bool, split: f32, app: &App, ctx: &Ctx)
         )
     } else if header {
         let top = 112.0 * s;
+        let bottom = if foot { 64.0 } else { 16.0 } * s;
         (
-            Rect::new(body.x + 36.0 * s, body.y + top, body.w - 72.0 * s, body.h - top - 64.0 * s),
+            Rect::new(body.x + 36.0 * s, body.y + top, body.w - 72.0 * s, body.h - top - bottom),
             Some((Rect::new(body.x + 24.0 * s, body.y + 20.0 * s, body.w - 48.0 * s, top - 28.0 * s), false)),
         )
     } else {

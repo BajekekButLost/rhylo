@@ -1,3 +1,4 @@
+mod mouse;
 mod ndi;
 mod options;
 mod shared;

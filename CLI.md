@@ -285,7 +285,7 @@ Builds running from a `cargo build` `target/` folder don't update themselves. A 
 
 ## `rhylo widget`
 
-Shows the lyrics on a Wayland layer-shell surface, so bars and shells such as Quickshell, waybar setups or a plain compositor config can put them anywhere on screen. The lyrics look and move exactly like in the window: the same renderer draws them.
+Shows the lyrics on a Wayland layer-shell surface, so bars and shells such as Quickshell, waybar setups or a plain compositor config can put them anywhere on screen. The lyrics look and move exactly like in the window: the same renderer draws them. On its own it shows only the lyrics; [`--full`](#fullscreen) shows everything the window does in fullscreen, and every [part](#parts) can be turned on or off by itself.
 
 ```text
 rhylo widget [global options] [widget options]
@@ -293,14 +293,14 @@ rhylo widget [global options] [widget options]
 
 The widget is a Rhylo of its own. It follows the player, fetches lyrics and uses your config, cache, library, chosen syncs and per-track offsets, so it works without the window open, and several widgets can run at once next to the app. It picks up sync choices and offsets the app saves, but never writes `state.json` or `config.json` itself.
 
-It only shows lyrics. It takes no mouse or keyboard input (clicks go through it to whatever is underneath) and never plays, pauses, seeks or skips, whatever `controls.enabled` says. It needs a compositor with `wlr-layer-shell`, such as Hyprland, Sway, KDE Plasma, niri or river; GNOME doesn't have it. With [`--ndi`](#ndi) it streams over the NDI protocol instead and needs no compositor at all. See [QML.md](QML.md) for building it into a Quickshell config.
+Unless you add [`--interactive`](#fullscreen), it is display only: clicks go through it to whatever is underneath, and it never plays, pauses, seeks or skips, whatever `controls.enabled` says. It never takes keyboard input. It needs a compositor with `wlr-layer-shell`, such as Hyprland, Sway, KDE Plasma, niri or river; GNOME doesn't have it. With [`--ndi`](#ndi) it streams over the NDI protocol instead and needs no compositor at all. See [QML.md](QML.md) for building it into a Quickshell config.
 
 ### How the settings stack up
 
 Later steps win:
 
 1. Your `config.json`, reloaded live like the app does (`general.liveReload`).
-2. The widget's own defaults: only the lyrics, no header, album art, progress or status bar, no background.
+2. The widget's own defaults: only the lyrics, no header, album art, progress or status bar, no background. With `--full`, everything your settings show in the window, except the status bar.
 3. The flags below, `--set` and the shortcuts `--style`, `--preset`, `--player` and `--offset`.
 4. Changes sent over the widget's [socket](#the-widgets-socket) with `set`, using the same names as the flags.
 
@@ -311,6 +311,38 @@ None of it is saved. Settings changed in the app or with `rhylo settings` reach 
 The surface the widget opens is a fixed canvas: it covers the largest area the lyrics may ever need and never moves, because moving a layer surface takes a round trip to the compositor and stutters. Inside it, the lyrics are drawn in a content rectangle and cut to a clip rectangle, both in the canvas's own pixels, starting at its top left corner. Without the socket both are the whole canvas, or `--clip`. Moving the content only shifts the lyrics, it doesn't lay them out again, so a shell can slide them in smoothly.
 
 The canvas never reserves space on the screen, and it ignores the space other panels reserve, so it can sit right on top of a bar. Use `--margin` to keep a standalone widget clear of one.
+
+### Fullscreen
+
+| Option | What it does |
+| --- | --- |
+| `--full` | Show the window's whole fullscreen view: cover, animated artwork, title, progress bar, buttons, volume and lyrics over the scenery |
+| `--interactive [all\|parts\|off]` | Let the mouse control playback. `all`, or just the flag, takes every click and scroll on the widget. `parts` only takes them on the buttons, the bars, the lyrics and links, and lets the rest through. Default `off` |
+
+`--full` is a set of defaults, so any other flag still wins: it covers the monitor (`--anchor all --size 0x0 --margin 0`) on the `overlay` layer, above bars and fullscreen windows, with `--background scenery`, and sets every [part](#parts), `--focus` and `--padding` to `auto`. Use `--layer background` to turn it into a live wallpaper. The layout follows your settings, e.g. `--set desktop.layout=stacked`, `--set desktop.songSide=right` or `--set desktop.immersiveCover=off`.
+
+A `--full` widget has no close button and doesn't react to `Esc`. End it by stopping the process, or fade it out with the socket's [`hide`](#show-and-hide), e.g. from a key binding.
+
+With `--interactive` you can press the buttons, drag the progress bar and the volume slider, click a lyric to jump to it, scroll the lyrics, and scroll over the volume to change it. It follows your settings for controls (`controls.enabled`) and clicking lyrics (`scroll.clickSeek`). With `--full --interactive all` the pointer hides when it rests, like in the window (`desktop.hideCursor`). A widget that is hidden, also by `--hide-when-idle`, takes no clicks.
+
+### Parts
+
+Each takes `on`, `off` or `auto`. Just the flag means `on`, and `auto` follows the window's setting.
+
+| Option | What it shows | Default | `auto` follows |
+| --- | --- | --- | --- |
+| `--cover` | The album cover | `off` | `appearance.showHeader`, `appearance.albumArt` |
+| `--animated-cover` | The cover's animated artwork, when there is one. Needs the cover and `ffmpeg` | `auto` | `desktop.animatedCovers.enabled` |
+| `--title` | The song's title and artists | `off` | `appearance.showHeader` |
+| `--source` | Where the lyrics come from, next to the title. `off` moves it under the lyrics | `auto` | `appearance.sourceInHeader` |
+| `--progress` | The progress bar and the times | `off` | `appearance.showProgress` |
+| `--buttons` | Previous, play and next | `off` | always on |
+| `--modes` | Shuffle and repeat, when the player has them. Only in the side by side layout, like in the window | `auto` | `--buttons` |
+| `--volume` | The volume slider, when the player has a volume and the widget is at least 420 pixels wide | `off` | `desktop.showVolume` |
+| `--lyrics` | The lyrics. `off` leaves a now playing card | `on` | always on |
+| `--messages` | Messages such as "Looking for lyrics" or "Nothing is playing" | `off` | always on |
+
+With `--full` they are all `auto`. The parts work without it too, at any size: a widget lower than 480 pixels puts the cover on the left and everything else next to it, a taller one uses the window's stacked or side by side layout.
 
 ### Placement
 
@@ -328,9 +360,9 @@ The canvas never reserves space on the screen, and it ignores the space other pa
 | Option | What it does |
 | --- | --- |
 | `--lines <N>` | Show at most this many lines around the current one. `1` makes a single-line karaoke strip, `0` fills the content rectangle. Default `0` |
-| `--focus <0..1>` | Where the current line sits, from 0 (top) to 1 (bottom). Default `0.5` |
+| `--focus <0..1>` | Where the current line sits, from 0 (top) to 1 (bottom). `auto` is the window's spot. Default `0.5`, or `auto` with `--full` |
 | `--align <left\|center\|right>` | Line up the lyrics on this side. `auto` follows the app's alignment, the default |
-| `--padding <PX>` | Space between the content rectangle's edges and the lyrics in pixels. Default `16` |
+| `--padding <PX>` | Space between the content rectangle's edges and the lyrics in pixels. `auto` is the window's margin. Default `16`, or `auto` with `--full` |
 | `--inner-fade <EDGES>` | Soft gradient on these edges of the lyrics area, the same one the window draws, so lines don't appear out of nowhere: `top`, `bottom`, `top,bottom`, `all` (the same as `top,bottom`) or `none`. Default `top,bottom` |
 | `--inner-fade-size <PX>` | How far the inner fade reaches in pixels. `auto`, the default, matches the window: 14% of the lyrics area's height, at most 110. With `--lines` it is half the gap between lines, so only the lines scrolling in and out fade and the ones in the window stay solid |
 
@@ -401,7 +433,7 @@ The stream has a real alpha channel, so with `--background none` receivers that 
 
 It needs the NDI runtime, `libndi.so.6` (NDI 5 works too), which Rhylo loads when the widget starts. Install it from [ndi.video](https://ndi.video) or your distribution, e.g. `ndi-sdk` on the AUR. When it isn't on the library path, point `NDI_RUNTIME_DIR_V6` at its folder.
 
-`--size` needs a fixed width and height, and `--output`, `--layer`, `--anchor` and `--margin` are ignored. Nothing is drawn or sent while no receiver is connected. While a song plays, frames go out at `--ndi-fps`; while it's paused, a connected receiver still gets about 2 frames a second. A receiver that connects gets a frame right away. `ndi` can't change while the widget runs, but `size`, `ndi-fps` and `ndi-scale` can, over the socket.
+`--size` needs a fixed width and height (1920x1080 with `--full`, unless you give one), and `--output`, `--layer`, `--anchor` and `--margin` are ignored. Nothing is drawn or sent while no receiver is connected. While a song plays, frames go out at `--ndi-fps`; while it's paused, a connected receiver still gets about 2 frames a second. A receiver that connects gets a frame right away. `ndi` can't change while the widget runs, but `size`, `ndi-fps` and `ndi-scale` can, over the socket.
 
 ### Settings for this widget
 
@@ -420,6 +452,9 @@ rhylo widget --anchor top,left,right --size 0x48 --lines 1 --align center --font
 rhylo widget --name desk --layer bottom --anchor none --size 1000x420 --style flow --background scenery --clip-radius 24 --fade-edges top,bottom --fade-size 60
 rhylo widget --name side --anchor right --size 520x700 --inner-fade top --inner-fade-size 80 --color "#ffffff" --highlight-color album
 rhylo widget --name stream --ndi "Stream lyrics" --size 1280x240 --lines 2 --font-size 44 --shadow 0.8
+rhylo widget --name full --full --interactive
+rhylo widget --name wallpaper --full --layer background --buttons off --volume off
+rhylo widget --name card --cover --title --progress --buttons --lyrics off --size 520x130 --background scenery --clip-radius 20 --interactive parts
 ```
 
 ### The widget's socket
@@ -462,7 +497,7 @@ or several, all or nothing:
 {"cmd": "set", "values": {"lines": 3, "italic": true, "appearance.style": "flow", "anchor": "top,right", "size": "460x320"}}
 ```
 
-Answer: `{"ok": true, "options": {…}}` with every widget option as its flag value. Changing `output` or `layer` opens the canvas again; `anchor`, `margin` and `size` move it. `name` can't change while the widget runs, and `controls.*` is refused.
+Answer: `{"ok": true, "options": {…}}` with every widget option as its flag value. Changing `output` or `layer` opens the canvas again; `anchor`, `margin` and `size` move it. `full` switches between the fullscreen view and the plain widget and keeps every option you set yourself. `name` can't change while the widget runs, and `controls.*` is refused; set `interactive` instead.
 
 #### `show` and `hide`
 

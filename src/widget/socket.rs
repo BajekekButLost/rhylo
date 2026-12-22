@@ -3,9 +3,12 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use super::options::{Input, Options, Part, Show};
 use super::view::Geometry;
 use crate::overrides::{self, Override};
 use crate::setting_keys::normalize;
+
+const CONTROLS_HINT: &str = "playback control has its own option, set interactive to all, parts or off";
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "kebab-case")]
@@ -123,7 +126,7 @@ pub fn settings(key: &str, value: &str) -> Result<Vec<Override>, String> {
         "renderer" => Some("appearance.renderer"),
         "offset" => Some("sync.offsetMs"),
         "player" => return Ok(vec![make("player.mode", "fixed")?, make("player.target", value)?]),
-        "nocontrols" | "controls" => return Err("the widget never controls playback".into()),
+        "nocontrols" | "controls" => return Err(CONTROLS_HINT.into()),
         _ => None,
     };
     if let Some(k) = short {
@@ -134,26 +137,36 @@ pub fn settings(key: &str, value: &str) -> Result<Vec<Override>, String> {
     }
     let o = make(key, value)?;
     if o.key.starts_with("controls.") {
-        return Err("the widget never controls playback".into());
+        return Err(CONTROLS_HINT.into());
     }
     Ok(vec![o])
 }
 
-pub fn defaults() -> Vec<Override> {
-    [
-        ("appearance.showHeader", "off"),
-        ("appearance.albumArt", "off"),
-        ("appearance.showProgress", "off"),
-        ("appearance.showStatus", "off"),
-        ("appearance.background", "none"),
-    ]
-    .iter()
-    .filter_map(|(k, v)| overrides::make(k, v, "widget").ok())
-    .collect()
+fn layer(pairs: &[(&str, &str, bool)]) -> Vec<Override> {
+    pairs.iter().filter(|(_, _, wanted)| *wanted).filter_map(|(k, v, _)| overrides::make(k, v, "widget").ok()).collect()
 }
 
-pub fn forced() -> Vec<Override> {
-    overrides::make("controls.enabled", "off", "widget").into_iter().collect()
+pub fn defaults(opts: &Options) -> Vec<Override> {
+    let auto = |part: Part| opts.part(part) == Show::Auto;
+    layer(&[
+        ("appearance.showHeader", "off", !auto(Part::Cover) && !auto(Part::Title)),
+        ("appearance.albumArt", "off", !auto(Part::Cover)),
+        ("appearance.showProgress", "off", !auto(Part::Progress)),
+        ("appearance.showStatus", "off", true),
+        ("appearance.background", "none", true),
+    ])
+}
+
+pub fn forced(opts: &Options) -> Vec<Override> {
+    let is = |part: Part, show: Show| opts.part(part) == show;
+    layer(&[
+        ("controls.enabled", "off", opts.interactive == Input::Off),
+        ("appearance.albumArt", "on", is(Part::Cover, Show::On)),
+        ("desktop.animatedCovers.enabled", "on", is(Part::AnimatedCover, Show::On)),
+        ("desktop.animatedCovers.enabled", "off", is(Part::AnimatedCover, Show::Off)),
+        ("appearance.sourceInHeader", "on", is(Part::Source, Show::On)),
+        ("appearance.sourceInHeader", "off", is(Part::Source, Show::Off)),
+    ])
 }
 
 #[cfg(test)]
@@ -188,7 +201,25 @@ mod tests {
         assert!(settings("no-controls", "off").is_err());
         assert!(settings("appearance.fontScale", "99").is_err());
         assert!(settings("bogus", "1").is_err());
-        assert_eq!(defaults().len(), 5);
-        assert_eq!(forced().len(), 1);
+        assert_eq!(defaults(&Options::default()).len(), 5);
+        assert_eq!(forced(&Options::default()).len(), 1);
+    }
+
+    #[test]
+    fn parts_reach_the_settings_they_need() {
+        let mut o = Options::default();
+        o.set("full", "on").unwrap();
+        o.set("interactive", "on").unwrap();
+        assert_eq!(defaults(&o).len(), 2);
+        assert!(forced(&o).is_empty());
+        o.set("cover", "on").unwrap();
+        o.set("animated-cover", "off").unwrap();
+        o.set("source", "off").unwrap();
+        let list = forced(&o);
+        let found = |key: &str| list.iter().find(|f| f.key == key).map(|f| f.value.as_str());
+        assert_eq!(found("appearance.albumArt"), Some("on"));
+        assert_eq!(found("desktop.animatedCovers.enabled"), Some("off"));
+        assert_eq!(found("appearance.sourceInHeader"), Some("off"));
+        assert_eq!(found("controls.enabled"), None);
     }
 }

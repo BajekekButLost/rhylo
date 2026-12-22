@@ -290,7 +290,7 @@ Options choose other locations for the config file, the state file, the cache an
 
 Every command, option and output format is described in **[CLI.md](CLI.md)**. `rhylo --help` and `rhylo <command> --help` list them too.
 
-`rhylo widget` puts the lyrics on a layer-shell surface for Wayland bars and shells; **[QML.md](QML.md)** shows how to build it into a Quickshell config. `rhylo widget --ndi` streams them with transparency over the NDI protocol.
+`rhylo widget` puts the lyrics on a layer-shell surface for Wayland bars and shells; **[QML.md](QML.md)** shows how to build it into a Quickshell config. `rhylo widget --full` shows the whole fullscreen view there, with the cover, animated artwork and controls, and every part can be turned on or off by itself. `rhylo widget --ndi` streams them with transparency over the NDI protocol.
 
 ## Key bindings
 

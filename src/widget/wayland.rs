@@ -10,11 +10,14 @@ use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::{self, EventLoop, channel};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::pointer::{BTN_LEFT, CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer};
+use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
-use smithay_client_toolkit::{delegate_compositor, delegate_layer, delegate_output, delegate_registry, registry_handlers};
+use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::{delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry, delegate_seat, delegate_shm, registry_handlers};
 use wayland_client::globals::registry_queue_init;
-use wayland_client::protocol::{wl_output, wl_surface};
+use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_surface};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{self, WpFractionalScaleV1};
@@ -74,6 +77,20 @@ struct Surface {
     whole: i32,
     fraction: Option<f64>,
     pending: bool,
+    touchable: Vec<[i32; 4]>,
+}
+
+fn accept_input(compositor: &CompositorState, layer: &LayerSurface, current: &mut Vec<[i32; 4]>, rects: Vec<[i32; 4]>) {
+    if rects == *current {
+        return;
+    }
+    if let Ok(region) = Region::new(compositor) {
+        for [x, y, w, h] in &rects {
+            region.add(*x, *y, *w, *h);
+        }
+        layer.set_input_region(Some(region.wl_region()));
+        *current = rects;
+    }
 }
 
 impl Surface {
@@ -112,8 +129,13 @@ struct Widget {
     outputs: OutputState,
     compositor: CompositorState,
     layer_shell: LayerShell,
+    seats: SeatState,
+    shm: Option<Shm>,
+    pointer: Option<ThemedPointer>,
+    icon: Option<CursorIcon>,
     fractional: Option<WpFractionalScaleManagerV1>,
     viewporter: Option<WpViewporter>,
+    conn: Connection,
     display: Display,
     qh: QueueHandle<Widget>,
     surface: Option<Surface>,
@@ -152,8 +174,13 @@ pub fn run(opts: Options, launch: Launch) -> Result<()> {
         outputs: OutputState::new(&globals, &qh),
         compositor,
         layer_shell,
+        seats: SeatState::new(&globals, &qh),
+        shm: Shm::bind(&globals, &qh).ok(),
+        pointer: None,
+        icon: None,
         fractional,
         viewporter,
+        conn: conn.clone(),
         display,
         qh,
         surface: None,
@@ -253,6 +280,7 @@ impl Widget {
             whole: 1,
             fraction: None,
             pending: false,
+            touchable: Vec::new(),
         });
         self.core.app.dirty = true;
     }
@@ -282,7 +310,8 @@ impl Widget {
         match Gpu::for_target(target, self.display, phys, &[wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate, wgpu::PresentMode::Fifo], card) {
             Ok(gpu) => {
                 surf.renderer = Some(Renderer::new(&gpu));
-                self.core.view.frame.lyrics = Default::default();
+                self.core.view.renewed();
+                self.core.text.atlas = Default::default();
                 surf.gpu = Some(gpu);
                 true
             }
@@ -302,13 +331,14 @@ impl Widget {
         let Some(surf) = self.surface.as_mut() else { return };
         let scale = surf.scale() as f32;
         let (Some(gpu), Some(renderer)) = (surf.gpu.as_mut(), surf.renderer.as_mut()) else { return };
-        self.core.build(gpu.size(), scale, now);
+        self.core.build(gpu, renderer, scale, now);
         let Some(texture) = gpu.acquire() else {
             self.core.animating = true;
             return;
         };
         let target = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         renderer.render(gpu, &mut self.core.view.frame, &mut self.core.text, &target);
+        accept_input(&self.compositor, &surf.layer, &mut surf.touchable, self.core.touchable(surf.size, scale));
         let wl = surf.layer.wl_surface();
         wl.frame(&self.qh, wl.clone());
         surf.pending = true;
@@ -319,12 +349,28 @@ impl Widget {
     fn after(&mut self) {
         let now = Instant::now();
         self.core.tick(now);
+        self.update_pointer(now);
         let Some(surf) = self.surface.as_ref() else { return };
         if !surf.configured || surf.pending {
             return;
         }
         if self.core.due(now) {
             self.draw();
+        }
+    }
+
+    fn update_pointer(&mut self, now: Instant) {
+        let Some(pointer) = self.pointer.as_ref().filter(|_| self.core.pointer_at.is_some()) else { return };
+        if self.core.pointer_idle(now) {
+            if self.icon.is_some() && pointer.hide_cursor().is_ok() {
+                self.icon = None;
+                self.core.rest_pointer();
+            }
+            return;
+        }
+        let icon = self.core.pointer_icon();
+        if self.icon != Some(icon) && pointer.set_cursor(&self.conn, icon).is_ok() {
+            self.icon = Some(icon);
         }
     }
 
@@ -423,6 +469,67 @@ impl OutputHandler for Widget {
     }
 }
 
+impl SeatHandler for Widget {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seats
+    }
+
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+
+    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+        if capability != Capability::Pointer || self.pointer.is_some() {
+            return;
+        }
+        let Some(shm) = self.shm.as_ref() else { return };
+        let cursor = self.compositor.create_surface(qh);
+        self.pointer = self.seats.get_pointer_with_theme(qh, &seat, shm.wl_shm(), cursor, ThemeSpec::System).ok();
+    }
+
+    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
+        if capability == Capability::Pointer {
+            self.pointer = None;
+            self.icon = None;
+            self.core.pointer_left();
+        }
+    }
+
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl PointerHandler for Widget {
+    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+        let now = Instant::now();
+        for ev in events {
+            let Some(scale) = self.surface.as_ref().filter(|s| s.owns(&ev.surface)).map(|s| s.scale() as f32) else { continue };
+            let at = (ev.position.0 as f32 * scale, ev.position.1 as f32 * scale);
+            match &ev.kind {
+                PointerEventKind::Enter { .. } => {
+                    self.icon = None;
+                    self.core.pointer_moved(at, now);
+                }
+                PointerEventKind::Motion { .. } => self.core.pointer_moved(at, now),
+                PointerEventKind::Leave { .. } => self.core.pointer_left(),
+                PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                    self.core.pointer_moved(at, now);
+                    self.core.pointer_pressed();
+                }
+                PointerEventKind::Release { button: BTN_LEFT, .. } => self.core.pointer_released(),
+                PointerEventKind::Axis { vertical, .. } => {
+                    self.core.pointer_moved(at, now);
+                    self.core.pointer_scrolled(vertical.discrete, vertical.absolute, scale);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl ShmHandler for Widget {
+    fn shm_state(&mut self) -> &mut Shm {
+        self.shm.as_mut().expect("shm events only arrive once it is bound")
+    }
+}
+
 impl LayerShellHandler for Widget {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         if self.surface.as_ref().is_some_and(|s| &s.layer == layer) {
@@ -476,9 +583,12 @@ impl ProvidesRegistryState for Widget {
         &mut self.registry
     }
 
-    registry_handlers![OutputState];
+    registry_handlers![OutputState, SeatState];
 }
 
+delegate_seat!(Widget);
+delegate_pointer!(Widget);
+delegate_shm!(Widget);
 delegate_compositor!(Widget);
 delegate_output!(Widget);
 delegate_layer!(Widget);
