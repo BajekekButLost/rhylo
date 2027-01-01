@@ -69,6 +69,14 @@ impl ScrollMode {
     }
 }
 
+fn step_without_bouncing(spring: &mut Spring, dt: f64) {
+    let ahead = spring.goal - spring.position;
+    spring.step(dt);
+    if (spring.goal - spring.position) * ahead < 0.0 {
+        spring.snap(spring.goal);
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Row {
     Timed {
@@ -102,13 +110,13 @@ impl Row {
     fn advance(&mut self, now: f64, dt: f64) {
         let Row::Sprung { spring, release } = self else { return };
         if now < *release || spring.goal == 0.0 {
-            spring.step(dt);
+            step_without_bouncing(spring, dt);
             return;
         }
         let released_for = (now - *release).clamp(0.0, dt);
-        spring.step(dt - released_for);
+        step_without_bouncing(spring, dt - released_for);
         spring.set_goal(0.0);
-        spring.step(released_for);
+        step_without_bouncing(spring, released_for);
     }
 
     fn sprung(previous: Option<&Row>, now: f64, shift: f64, delay: f64, (frequency, damping): (f64, f64)) -> Self {
@@ -172,6 +180,12 @@ pub struct ScrollInput<'a> {
 impl Scroller {
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn shift(&mut self, by: f64) {
+        self.base += by;
+        self.page.position += by;
+        self.page.goal += by;
     }
 
     pub fn base(&self) -> f64 {
@@ -241,12 +255,16 @@ impl Scroller {
                 self.page.position += desired - self.page.goal;
             }
             self.page.set_goal(desired);
-            self.page.step(dt);
+            if manual {
+                self.page.step(dt);
+            } else {
+                step_without_bouncing(&mut self.page, dt);
+            }
             self.base = self.page.position;
             return;
         }
         let shift = desired - self.base;
-        if shift.abs() >= 1e-9 {
+        if shift.abs() >= 1e-6 {
             self.move_rows(tops, shift, viewport, |rows, item| {
                 let previous = rows.get(&item);
                 let current = previous.map_or(0.0, |r| r.offset(now));
@@ -428,6 +446,41 @@ mod tests {
             let moved = last - rig.y(5);
             assert!(moved > pace * 0.5, "{moved} after {pace}");
             last = rig.y(5);
+        }
+    }
+
+    #[test]
+    fn springs_stop_at_the_line_instead_of_bouncing_back() {
+        let (frequency, damping) = physical((1.0, 100.0, 6.0));
+        for stagger in [Stagger::Together, Stagger::Ripple, Stagger::Every(0.05)] {
+            let mode = ScrollMode {
+                motion: Motion::Spring { frequency, damping },
+                stagger,
+            };
+            let mut rig = Rig::new(mode, 1.0);
+            let mut last = [f64::MAX; 8];
+            for frame in 0..480 {
+                rig.frame((frame / 24).min(3));
+                for (item, last) in last.iter_mut().enumerate() {
+                    let y = rig.y(item);
+                    assert!(y <= *last + 1e-9, "{mode:?} line {item}: {last} -> {y} at frame {frame}");
+                    assert!(y >= TOPS[item] - 300.0 - 1e-9, "{mode:?} line {item} passed its place: {y}");
+                    *last = y;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shifting_moves_every_line_at_once_and_keeps_the_scroll_going() {
+        for mode in combos().into_iter().chain([ScrollMode::flow()]) {
+            let mut rig = Rig::new(mode, 1.0);
+            rig.run(1, 0.1);
+            let before: Vec<f64> = (0..TOPS.len()).map(|i| rig.y(i)).collect();
+            rig.scroller.shift(25.0);
+            for (item, before) in before.iter().enumerate() {
+                assert!((rig.y(item) - (before - 25.0)).abs() < 1e-9, "{mode:?}");
+            }
         }
     }
 

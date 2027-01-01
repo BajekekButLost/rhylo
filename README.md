@@ -592,7 +592,10 @@ In Settings → Scrolling:
 - **Smooth scrolling**: the lyrics glide to the next line and settle softly. Off by default. Turn on both for lines that glide one after another; with both off, the whole page moves over quickly, like Spicy Lyrics does by default. The Flow style always uses its own scroll, whatever these two are set to.
 - **Speed**: how fast the lyrics move to the next line, for every kind of scroll. Scrolling by hand always responds at the same speed.
 - **Scroll ahead**: start moving to a line slightly before it's sung.
+- **Wait for background vocals**: off by default, so the lyrics move on when the next line starts, even if the previous line's background vocals are still being sung; on keeps that line in focus until they end.
 - **Resume following after**: how long after you stop scrolling before the lyrics follow the song again (5 s by default).
+
+While a song plays, the lyrics only ever move forward, even when lines overlap or the sync lists them out of order. They go back when the song does, when you change the sync offset or Scroll ahead, or when they return from scrolling by hand. If your player corrects its position by a second or less, the lyrics wait for the song to catch up instead of jumping back.
 
 ### Lyrics options
 

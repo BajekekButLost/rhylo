@@ -240,6 +240,7 @@ pub struct PixelRenderer {
     pub canvas: Canvas,
     layout: Option<PLayout>,
     scroller: Scroller,
+    height: Option<f32>,
     space: InterludeSpace,
     masks: HashMap<MaskKey, (Mask, f64)>,
     glows: HashMap<CacheKey, Mask>,
@@ -507,6 +508,7 @@ impl PixelRenderer {
             canvas: Canvas::new(1, 1),
             layout: None,
             scroller: Scroller::default(),
+            height: None,
             space: InterludeSpace::default(),
             masks: HashMap::new(),
             glows: HashMap::new(),
@@ -1043,13 +1045,25 @@ impl PixelRenderer {
         let kind = prepared.lyrics.kind;
         let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
         let (target, silence) = input.scroll_target(t);
-        let anchor = match look.focus {
+        let anchor_in = |height: f32| match look.focus {
             Some(f) => {
-                let bh = self.layout.as_ref().and_then(|l| l.blocks.iter().find(|b| b.item == target)).map_or(size, |b| b.height);
-                ((lh - bh).max(0.0) * f.clamp(0.0, 1.0)) as f64
+                let tall = |item: usize| self.layout.as_ref().and_then(|l| l.blocks.get(item)).map_or(size, |b| b.height);
+                let bh = match target.checked_sub(1).filter(|i| matches!(prepared.items[*i].kind, ItemKind::Interlude { .. })) {
+                    Some(opening) => tall(target).max(tall(opening)),
+                    None => tall(target),
+                };
+                ((height - bh).max(0.0) * f.clamp(0.0, 1.0)) as f64
             }
-            None => (lh * 0.4) as f64,
+            None => (height * 0.4) as f64,
         };
+        let anchor = anchor_in(lh);
+        let resized = self.height.replace(lh).filter(|old| *old != lh).map(|old| anchor_in(old) - anchor);
+        if let Some(by) = resized
+            && !input.follow.manual
+            && kind != SyncKind::Static
+        {
+            self.scroller.shift(by);
+        }
         let (total, credits_top) = {
             let l = self.layout.as_ref().unwrap();
             (l.total, l.credits_top)
@@ -1119,7 +1133,7 @@ impl PixelRenderer {
             let state = if kind == SyncKind::Static { State::Active } else { process::state(t, it.start, it.end) };
             let distance = item_idx.abs_diff(target);
             if let ItemKind::Interlude { start, end } = it.kind {
-                if state == State::Active {
+                if state == State::Active && spacing.has_room(item_idx) {
                     let dots = if style == VisualStyle::Flow { effects::bloom_dots(t, start, end) } else { effects::spring_dots(t, start, end) };
                     let spacing = size * 0.62;
                     let r0 = size * 0.17;
@@ -1937,7 +1951,7 @@ mod tests {
         let mut renderer = PixelRenderer::new(load_fonts());
         for (name, style, t) in [("spring", VisualStyle::Rise, 4.6), ("spring-held", VisualStyle::Rise, 6.4), ("bloom", VisualStyle::Flow, 4.6)] {
             let appearance = AppearanceConfig { style, ..Default::default() };
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: (style == VisualStyle::Flow).then_some(bloom::MAX_END_OFFSET), join_split_words: false, fix_background: false, background_interludes: true });
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: (style == VisualStyle::Flow).then_some(bloom::MAX_END_OFFSET), join_split_words: false, fix_background: false, background_interludes: true, hold_background: false });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();
@@ -1972,6 +1986,43 @@ mod tests {
     }
 
     #[test]
+    fn resizing_keeps_the_followed_line_in_place() {
+        let prepared = prepare(&crate::lyrics::process::jumble::jumbled(3), PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true, hold_background: false });
+        let appearance = AppearanceConfig::default();
+        let theme = Theme::build(&appearance, None, None);
+        let lyrics_cfg = LyricsConfig::default();
+        let scroll_cfg = crate::config::ScrollConfig::default();
+        let follow = Follow::default();
+        for focus in [None, Some(0.5)] {
+            let look = crate::render::TextLook { focus, ..crate::render::TextLook::APP };
+            let mut renderer = PixelRenderer::new(load_fonts());
+            for (i, height) in [16, 30, 20, 21].into_iter().enumerate() {
+                let area = Rect::new(0, 0, 60, height);
+                let input = FrameInput {
+                    look: &look,
+                    prepared: &prepared,
+                    t: 40.0,
+                    length: 0.0,
+                    wall: i as f64 / 60.0,
+                    dt: 1.0 / 60.0,
+                    theme: &theme,
+                    appearance: &appearance,
+                    lyrics: &lyrics_cfg,
+                    scroll: &scroll_cfg,
+                    follow: &follow,
+                    screen_height: height,
+                    show_cursor: false,
+                    hover: &[],
+                    press: None,
+                    credit_source: None,
+                };
+                renderer.render(&input, 1, area, area, (10.0, 22.0));
+                assert!(!renderer.scroller.is_animating(), "focus {focus:?}, {height} rows");
+            }
+        }
+    }
+
+    #[test]
     #[ignore]
     fn render_transition_strips() {
         let lyrics = sample();
@@ -1984,7 +2035,7 @@ mod tests {
         for (name, style, times, (cx, cy, cw, chh)) in strips {
             let mut renderer = PixelRenderer::new(load_fonts());
             let appearance = AppearanceConfig { style, ..Default::default() };
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: (style == VisualStyle::Flow).then_some(bloom::MAX_END_OFFSET), join_split_words: false, fix_background: false, background_interludes: true });
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: (style == VisualStyle::Flow).then_some(bloom::MAX_END_OFFSET), join_split_words: false, fix_background: false, background_interludes: true, hold_background: false });
             let theme = Theme::build(&appearance, Some(Palette { dominant: Rgb::new(0.12, 0.1, 0.25), accent: Rgb::new(0.85, 0.35, 0.55) }), None);
             let lyrics_cfg = LyricsConfig::default();
             let scroll_cfg = crate::config::ScrollConfig::default();
