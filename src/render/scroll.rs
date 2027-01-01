@@ -1,10 +1,12 @@
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 use super::effects::{QUICK_SCROLL_CURVE, SCROLL_CURVE, bloom, quick_scroll_duration, ripple_delay, scroll_duration, spring_step};
-use crate::anim::{CubicBezier, Spring, physical};
+use crate::anim::{Spring, physical};
 
 const MANUAL_FREQ: f64 = 5.0;
 const SPRING_REST: f64 = 0.00001;
+const ARRIVED: f64 = 0.02;
+const ARRIVAL_STEPS: u32 = 100;
 const GLIDE_SPRING: (f64, f64) = (1.0, 1.0);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,10 +72,66 @@ impl ScrollMode {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Course {
-    Eased(CubicBezier),
-    Sprung((f64, f64, f64)),
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollMotion {
+    pub mode: ScrollMode,
+    pub speed: f64,
+}
+
+impl ScrollMotion {
+    fn rate(&self) -> f64 {
+        self.speed.clamp(0.1, 5.0)
+    }
+
+    pub fn duration(&self, distance_px: f64, silence: f64) -> f64 {
+        let secs = match self.mode.motion {
+            Motion::Quick => quick_scroll_duration(distance_px),
+            Motion::Timed => scroll_duration(silence),
+            Motion::Spring { frequency, damping } => settle_time(frequency, damping),
+        };
+        secs / self.rate()
+    }
+
+    fn progress(&self, share: f64) -> f64 {
+        match self.mode.motion {
+            Motion::Quick => QUICK_SCROLL_CURVE.ease(share),
+            Motion::Timed => SCROLL_CURVE.ease(share),
+            Motion::Spring { frequency, damping } => {
+                let w = frequency * TAU;
+                let t = share * settle_time(frequency, damping);
+                if t >= first_arrival(frequency, damping) { 1.0 } else { spring_step(t, (1.0, w * w, 2.0 * damping * w)) }
+            }
+        }
+    }
+
+    pub fn arrival_share(&self) -> f64 {
+        (0..ARRIVAL_STEPS)
+            .rev()
+            .map(|i| i as f64 / ARRIVAL_STEPS as f64)
+            .find(|&share| 1.0 - self.progress(share) > ARRIVED)
+            .map_or(0.0, |share| share + 1.0 / ARRIVAL_STEPS as f64)
+    }
+}
+
+fn settle_time(frequency: f64, damping: f64) -> f64 {
+    let w = frequency * TAU;
+    let decay = if damping < 1.0 { damping * w } else { w * (damping - (damping * damping - 1.0).sqrt()) };
+    (1.0 / SPRING_REST).ln() / decay.max(1e-6)
+}
+
+fn first_arrival(frequency: f64, damping: f64) -> f64 {
+    if damping >= 1.0 {
+        return f64::INFINITY;
+    }
+    (PI - damping.acos()) / (frequency * TAU * (1.0 - damping * damping).sqrt())
+}
+
+fn step_without_bouncing(spring: &mut Spring, dt: f64) {
+    let ahead = spring.goal - spring.position;
+    spring.step(dt);
+    if (spring.goal - spring.position) * ahead < 0.0 {
+        spring.snap(spring.goal);
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -106,30 +164,23 @@ impl Cascade {
 struct Step {
     delta: f64,
     start: f64,
-    speed: f64,
     duration: f64,
-    course: Course,
+    motion: ScrollMotion,
     cascade: Cascade,
 }
 
 impl Step {
     fn left(&self, item: usize, now: f64) -> f64 {
-        let t = (now - self.start) * self.speed - self.cascade.delay(item);
-        let covered = match self.course {
-            Course::Eased(curve) => curve.ease(t / self.duration),
-            Course::Sprung(spring) => spring_step(t, spring),
-        };
-        self.delta * (1.0 - covered)
+        let t = now - self.start - self.cascade.delay(item) / self.motion.rate();
+        if t <= 0.0 {
+            return self.delta;
+        }
+        self.delta * (1.0 - self.motion.progress(t / self.duration))
     }
 
     fn done(&self, now: f64) -> bool {
-        (now - self.start) * self.speed >= self.cascade.longest() + self.duration
+        now >= self.start + self.cascade.longest() / self.motion.rate() + self.duration
     }
-}
-
-fn settle_time(frequency: f64, damping: f64) -> f64 {
-    let decay = if damping < 1.0 { damping } else { damping - (damping * damping - 1.0).sqrt() };
-    (1.0 / SPRING_REST).ln() / (decay * frequency * TAU).max(1e-6)
 }
 
 #[derive(Debug, Clone)]
@@ -161,18 +212,23 @@ pub struct ScrollInput<'a> {
     pub desired: f64,
     pub target: usize,
     pub tops: &'a [f64],
-    pub mode: ScrollMode,
+    pub motion: ScrollMotion,
     pub silence: f64,
     pub viewport: f64,
     pub unit_px: f64,
     pub manual: bool,
     pub direct: bool,
-    pub speed: f64,
 }
 
 impl Scroller {
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn shift(&mut self, by: f64) {
+        self.base += by;
+        self.page.position += by;
+        self.page.goal += by;
     }
 
     pub fn base(&self) -> f64 {
@@ -193,10 +249,11 @@ impl Scroller {
 
     fn cascade(&self, input: &ScrollInput) -> Cascade {
         let &ScrollInput { now, desired, target, tops, viewport, .. } = input;
+        let stagger = input.motion.mode.stagger;
         if desired > self.page.goal {
             let end = tops.partition_point(|&y| y < desired + viewport);
             return Cascade {
-                stagger: input.mode.stagger,
+                stagger,
                 from: target,
                 rows: end.saturating_sub(target),
                 rising: false,
@@ -208,7 +265,7 @@ impl Scroller {
             .unwrap_or(target);
         let highest = tops.partition_point(|&y| y < desired).saturating_sub(1);
         Cascade {
-            stagger: match input.mode.stagger {
+            stagger: match stagger {
                 Stagger::Every(_) => Stagger::Ripple,
                 other => other,
             },
@@ -218,54 +275,51 @@ impl Scroller {
         }
     }
 
+    fn land(&mut self, desired: f64) {
+        self.page.snap(desired);
+        self.base = desired;
+    }
+
     pub fn update(&mut self, input: ScrollInput) {
         let ScrollInput {
             now,
             dt,
             desired,
             target,
-            mode,
+            motion,
             silence,
             viewport,
             unit_px,
             manual,
             direct,
-            speed,
             ..
         } = input;
-        let speed = speed.clamp(0.1, 5.0);
         self.steps.retain(|s| !s.done(now));
         self.jumped = !self.initialized || (desired - self.base).abs() > viewport * 1.5;
         let target_changed = self.last_target.replace(target) != Some(target);
-        if self.jumped {
+        if !self.initialized {
             self.initialized = true;
-            self.steps.clear();
-            self.page.snap(desired);
-            self.base = desired;
+            self.land(desired);
             return;
         }
-        let delta = desired - self.page.goal;
-        let glide = match mode.motion {
-            Motion::Spring { frequency, damping } if !manual && mode.stagger == Stagger::Together => Some((frequency * speed, damping)),
+        if self.jumped {
+            self.steps.clear();
+            self.land(desired);
+            return;
+        }
+        let glide = match motion.mode.motion {
+            Motion::Spring { frequency, damping } if !manual && motion.mode.stagger == Stagger::Together => Some((frequency * motion.rate(), damping)),
             _ => None,
         };
         (self.page.frequency, self.page.damping) = glide.unwrap_or((MANUAL_FREQ, 1.0));
         let by_steps = !manual && glide.is_none();
-        if by_steps && delta.abs() >= 1e-9 {
-            let (duration, course) = match mode.motion {
-                Motion::Spring { frequency, damping } => {
-                    let w = frequency * TAU;
-                    (settle_time(frequency, damping), Course::Sprung((1.0, w * w, 2.0 * damping * w)))
-                }
-                Motion::Timed => (scroll_duration(silence), Course::Eased(SCROLL_CURVE)),
-                Motion::Quick => (quick_scroll_duration(delta * unit_px), Course::Eased(QUICK_SCROLL_CURVE)),
-            };
+        let delta = desired - self.page.goal;
+        if by_steps && delta.abs() >= 1e-6 {
             self.steps.push(Step {
                 delta,
                 start: now,
-                speed,
-                duration,
-                course,
+                duration: motion.duration(delta * unit_px, silence),
+                motion,
                 cascade: if target_changed { self.cascade(&input) } else { Cascade::TOGETHER },
             });
         }
@@ -273,7 +327,11 @@ impl Scroller {
             self.page.position += delta;
         }
         self.page.set_goal(desired);
-        self.page.step(dt);
+        if manual {
+            self.page.step(dt);
+        } else {
+            step_without_bouncing(&mut self.page, dt);
+        }
         self.base = self.page.position;
     }
 }
@@ -321,13 +379,12 @@ mod tests {
                 desired: TOPS[target],
                 target,
                 tops: &TOPS,
-                mode: self.mode,
+                motion: ScrollMotion { mode: self.mode, speed: self.speed },
                 silence: 0.0,
                 viewport: 600.0,
                 unit_px: 1.0,
                 manual: false,
                 direct: false,
-                speed: self.speed,
             });
         }
 
@@ -348,6 +405,46 @@ mod tests {
                 assert!(self.now - start < 10.0, "{:?} never arrives", self.mode);
             }
             self.now - start
+        }
+    }
+
+    #[test]
+    fn arrival_matches_the_drawn_scroll() {
+        let step = 1.0 / 480.0;
+        for mode in combos().into_iter().chain([ScrollMode::flow()]) {
+            for speed in [0.25, 1.0, 3.0] {
+                for (distance, silence) in [(40.0, 0.0), (100.0, 1.0), (900.0, 0.4)] {
+                    for unit_px in [1.0, 20.0] {
+                        let motion = ScrollMotion { mode, speed };
+                        let duration = motion.duration(distance * unit_px, silence);
+                        let arrival = motion.arrival_share() * duration;
+                        let tops = [0.0, distance];
+                        let mut s = Scroller::default();
+                        let mut arrived = None;
+                        for frame in 0..(duration * 1.5 / step) as usize {
+                            let now = frame as f64 * step;
+                            let target = (frame > 0) as usize;
+                            s.update(ScrollInput {
+                                now,
+                                dt: step,
+                                desired: tops[target],
+                                target,
+                                tops: &tops,
+                                motion,
+                                silence,
+                                viewport: 1000.0,
+                                unit_px,
+                                manual: false,
+                                direct: false,
+                            });
+                            let left = distance - s.base() + s.item_offset(1, now);
+                            arrived = if left.abs() > ARRIVED * distance { None } else { arrived.or(Some(now)) };
+                        }
+                        let drawn = arrived.unwrap() - step;
+                        assert!((drawn - arrival).abs() < 0.03 * duration + 2.0 * step, "{motion:?} over {distance}: {drawn} {arrival}");
+                    }
+                }
+            }
         }
     }
 
@@ -432,6 +529,41 @@ mod tests {
     }
 
     #[test]
+    fn springs_stop_at_the_line_instead_of_bouncing_back() {
+        let (frequency, damping) = physical((1.0, 100.0, 6.0));
+        for stagger in [Stagger::Together, Stagger::Ripple, Stagger::Every(0.05)] {
+            let mode = ScrollMode {
+                motion: Motion::Spring { frequency, damping },
+                stagger,
+            };
+            let mut rig = Rig::new(mode, 1.0);
+            let mut last = [f64::MAX; 8];
+            for frame in 0..480 {
+                rig.frame((frame / 24).min(3));
+                for (item, last) in last.iter_mut().enumerate() {
+                    let y = rig.y(item);
+                    assert!(y <= *last + 1e-9, "{mode:?} line {item}: {last} -> {y} at frame {frame}");
+                    assert!(y >= TOPS[item] - 300.0 - 1e-9, "{mode:?} line {item} passed its place: {y}");
+                    *last = y;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shifting_moves_every_line_at_once_and_keeps_the_scroll_going() {
+        for mode in combos().into_iter().chain([ScrollMode::flow()]) {
+            let mut rig = Rig::new(mode, 1.0);
+            rig.run(1, 0.1);
+            let before: Vec<f64> = (0..TOPS.len()).map(|i| rig.y(i)).collect();
+            rig.scroller.shift(25.0);
+            for (item, before) in before.iter().enumerate() {
+                assert!((rig.y(item) - (before - 25.0)).abs() < 1e-9, "{mode:?}");
+            }
+        }
+    }
+
+    #[test]
     fn switching_the_toggles_during_a_scroll_does_not_jump() {
         for from in combos() {
             for to in combos() {
@@ -458,13 +590,12 @@ mod tests {
                     desired,
                     target: 7,
                     tops: &TOPS,
-                    mode,
+                    motion: ScrollMotion { mode, speed: 1.0 },
                     silence: 0.0,
                     viewport: 100.0,
                     unit_px: 1.0,
                     manual: false,
                     direct: false,
-                    speed: 1.0,
                 })
             };
             input(1.0, 700.0);
@@ -563,13 +694,12 @@ mod tests {
                 desired: self.desired(),
                 target: self.target,
                 tops: &self.tops,
-                mode: self.mode,
+                motion: ScrollMotion { mode: self.mode, speed: self.speed },
                 silence: 0.5,
                 viewport: VIEWPORT,
                 unit_px: 1.0,
                 manual: self.wheel.is_some(),
                 direct: false,
-                speed: self.speed,
             });
             self.ys = (0..self.tops.len())
                 .map(|i| self.tops[i] - self.scroller.base() + self.scroller.item_offset(i, self.now))
@@ -688,9 +818,34 @@ mod tests {
                 page.click(target, [0.01, 0.03, 0.08, 0.15, 0.3][dice.roll(5)]);
             }
             page.run(8.0);
-            assert!(page.squeeze < 1.5, "seed {seed} squeezed {}", page.squeeze);
+            assert!(page.squeeze < 1e-6, "seed {seed} squeezed {}", page.squeeze);
             assert!(page.strays() < 0.01, "seed {seed} strays {}", page.strays());
             assert!(!page.scroller.is_animating(), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn fast_clicks_forward_never_pass_the_line_or_turn_around() {
+        for seed in 1..100u64 {
+            let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let heights: Vec<f64> = (0..60).map(|_| [60.0, 90.0, 180.0, 420.0][dice.roll(4)]).collect();
+            let modes = every_mode();
+            let mut page = Page::new(&heights, modes[dice.roll(modes.len())], [0.5, 1.0, 2.0][dice.roll(3)], 5);
+            let mut wait = 0;
+            for frame in 0..1_200 {
+                if wait == 0 && frame < 400 {
+                    page.target = (page.target + 1 + dice.roll(2)).min(59);
+                    wait = 1 + dice.roll(40);
+                }
+                wait = wait.saturating_sub(1);
+                let before = page.clone();
+                page.frame();
+                let desired = page.desired();
+                for (i, moved) in page.moved_since(&before).into_iter().enumerate() {
+                    assert!(moved <= 1e-6, "seed {seed} {:?}: line {i} came back by {moved}", page.mode);
+                    assert!(page.ys[i] >= page.tops[i] - desired - 1e-6, "seed {seed} {:?}: line {i} went too far", page.mode);
+                }
+            }
         }
     }
 
@@ -701,13 +856,15 @@ mod tests {
             desired,
             target: 0,
             tops: &[0.0, 100.0],
-            mode: ScrollMode::chosen(true, false),
+            motion: ScrollMotion {
+                mode: ScrollMode::chosen(true, false),
+                speed: 0.6,
+            },
             silence: 0.5,
             viewport: 1000.0,
             unit_px: 1.0,
             manual: true,
             direct,
-            speed: 0.6,
         }
     }
 
