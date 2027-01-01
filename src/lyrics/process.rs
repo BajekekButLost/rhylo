@@ -344,6 +344,10 @@ impl Prepared {
         self.stops.iter().rfind(|s| s.at <= t).map_or(0, |s| s.item)
     }
 
+    pub fn next_stop(&self, t: f64) -> Option<f64> {
+        self.stops.iter().map(|s| s.at).find(|at| *at > t)
+    }
+
     pub fn scroll_landing(&self, t: f64, arrival: impl Fn(usize, usize) -> f64) -> usize {
         let mut item = 0;
         let mut next = 0;
@@ -501,6 +505,16 @@ mod tests {
     fn scroll_skips_a_held_line_that_is_over() {
         assert_eq!(moves_of(&[(10.0, 16.0), (12.0, 14.0), (18.0, 22.0)]), vec![(0.0, 0), (18.0, 2)]);
         assert_eq!(moves_of(&[(10.0, 16.0), (12.0, 14.0)]), vec![(0.0, 0)]);
+    }
+
+    #[test]
+    fn the_next_stop_is_where_the_scroll_moves_next() {
+        let l = timed(&[(10.0, 20.0), (12.0, 14.0), (18.0, 22.0)]);
+        let p = prepare(&l, PrepareOptions { interludes: false, ..opts() });
+        assert_eq!(p.next_stop(12.0), Some(18.0));
+        assert_eq!(p.scroll_target(17.99), 0);
+        assert_eq!(p.scroll_target(18.0), 2);
+        assert_eq!(p.next_stop(18.0), None);
     }
 
     #[test]

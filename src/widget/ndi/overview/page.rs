@@ -99,6 +99,7 @@ fn system(s: &Snapshot) -> Group {
 pub fn sample(app: &App, receivers: u32, now: Instant) -> Snapshot {
     let live = receivers > 0;
     let moving = live && app.clock.is_playing();
+    let early = app.cfg.sync.offset_ms + app.track_offset_ms() + app.cfg.scroll.lead_ms as i64;
     Snapshot {
         at: now,
         stream: Stream {
@@ -128,7 +129,7 @@ pub fn sample(app: &App, receivers: u32, now: Instant) -> Snapshot {
             adapter: "Test card".into(),
         },
         song: Song::of(app, now),
-        lines: Lines::of(app, now),
+        lines: Lines::of(app, app.position(now) + early as f64 / 1000.0),
         system: System::default(),
     }
 }

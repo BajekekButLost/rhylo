@@ -483,7 +483,7 @@ It needs the NDI runtime, `libndi.so.6` (NDI 5 works too), which Rhylo loads whe
 
 `--size` needs a fixed width and height (1920x1080 with `--full`, unless you give one), and `--output`, `--layer`, `--anchor` and `--margin` are ignored. `ndi` can't change while the widget runs, but `size`, `ndi-fps`, `ndi-scale` and `ndi-overview` can, over the socket.
 
-While no receiver is connected, the source idles: it draws one frame a second while a song plays, plus one whenever something changes, and animated artwork stops playing, so it costs next to nothing. A receiver that connects gets a current picture right away, and the stream runs at `--ndi-fps` from then on. While the song is paused or nothing plays, a connected receiver gets at least one frame a second. The source goes back to idling 5 seconds after the last receiver left, so one that reconnects finds it still running.
+While no receiver is connected, the source idles: it draws one frame a second while a song plays, plus one whenever something changes or the lyrics move on, and animated artwork stops playing, so it costs next to nothing. A receiver that connects gets a current picture right away, and the stream runs at `--ndi-fps` from then on. While the song is paused or nothing plays, a connected receiver gets at least one frame a second. The source goes back to idling 5 seconds after the last receiver left, so one that reconnects finds it still running.
 
 #### The overview in the terminal
 

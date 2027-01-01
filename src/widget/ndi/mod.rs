@@ -60,7 +60,7 @@ fn serve(core: Core, events: channel::Channel<Event>, source: String, card: Grap
     let _watcher = sender.watch(move |count| {
         let _ = counts.send(count);
     })?;
-    log::info!("streaming “{source}” over NDI at {}x{} and {fps} fps", size.0, size.1);
+    log::info!("streaming “{source}” over NDI at {}x{} and {fps} fps, idle until a receiver connects", size.0, size.1);
     let mut event_loop: EventLoop<Ndi> = EventLoop::try_new().context("starting the event loop")?;
     let handle = event_loop.handle();
     handle
@@ -129,6 +129,7 @@ impl Ndi {
     fn after(&mut self) {
         let now = Instant::now();
         if self.monitor.rest(now) {
+            log::info!("NDI idle, no receiver left: {IDLE_FPS} fps");
             self.capture.meter.settle(false);
         }
         self.core.resting = self.idle();
@@ -174,14 +175,15 @@ impl Ndi {
     }
 
     fn publish(&mut self, now: Instant) {
-        let Some(feed) = self.feed.as_ref() else { return };
+        let Some(feed) = self.feed.clone() else { return };
         if feed.take_reset() {
             self.capture.meter.reset();
         }
         feed.publish(self.snapshot(now), &self.core.app);
     }
 
-    fn snapshot(&self, now: Instant) -> Snapshot {
+    fn snapshot(&mut self, now: Instant) -> Snapshot {
+        let scrolled = self.core.scroll_time(now);
         let activity = self.activity();
         let tally = self.sender.tally();
         let meter = &self.capture.meter;
@@ -218,7 +220,7 @@ impl Ndi {
                 adapter: self.capture.gpu.adapter.clone(),
             },
             song: Song::of(&self.core.app, now),
-            lines: Lines::of(&self.core.app, now),
+            lines: Lines::of(&self.core.app, scrolled),
             system: System::default(),
         }
     }
@@ -272,6 +274,11 @@ impl Ndi {
         let step = if self.idle() { idle_step() } else { Duration::from_secs_f64(self.core.interval) };
         let next = self.next_frame + step;
         self.next_frame = if next > now && !settle { next } else { now + step };
+        if self.idle()
+            && let Some(at) = self.core.next_scroll(now)
+        {
+            self.next_frame = self.next_frame.min(at.max(now + REFRESH_GAP));
+        }
         self.core.paced(now);
         let moving = self.moving();
         self.capture.meter.settle(moving);
@@ -280,7 +287,10 @@ impl Ndi {
     fn on_connections(&mut self, count: u32) {
         log::info!("NDI receivers connected: {count}");
         match self.monitor.connected(count, Instant::now()) {
-            Change::Woke => self.woken = true,
+            Change::Woke => {
+                log::info!("NDI active: {} fps", self.core.opts.ndi_fps);
+                self.woken = true;
+            }
             Change::Joined => self.core.app.dirty = true,
             Change::None => {}
         }
