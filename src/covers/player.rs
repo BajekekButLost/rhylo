@@ -57,6 +57,7 @@ const STALE: Duration = Duration::from_secs(2);
 
 pub struct Player {
     shared: Arc<Shared>,
+    decoder: Option<thread::Thread>,
 }
 
 pub async fn prepare(client: &reqwest::Client, store: &Store, master: &str, want_height: u32, cache: CoverCache) -> Result<Spec> {
@@ -110,8 +111,14 @@ impl Player {
             let _ = thread::Builder::new().name("rhylo-cover-fetch".into()).spawn(move || download(&inner, &url, &save, meta));
         }
         let inner = shared.clone();
-        let _ = thread::Builder::new().name("rhylo-cover".into()).spawn(move || run(&inner, spec, &wake));
-        Self { shared }
+        let decoder = thread::Builder::new().name("rhylo-cover".into()).spawn(move || run(&inner, spec, &wake)).ok().map(|t| t.thread().clone());
+        Self { shared, decoder }
+    }
+
+    fn rouse(&self) {
+        if let Some(t) = self.decoder.as_ref() {
+            t.unpark();
+        }
     }
 
     pub fn take(&self) -> Option<Frame> {
@@ -127,7 +134,9 @@ impl Player {
     }
 
     pub fn set_paused(&self, paused: bool) {
-        self.shared.paused.store(paused, Ordering::Relaxed);
+        if self.shared.paused.swap(paused, Ordering::Relaxed) && !paused {
+            self.rouse();
+        }
     }
 
     pub fn started(&self) -> bool {
@@ -146,6 +155,7 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
+        self.rouse();
         kill(&self.shared.child);
         kill(&self.shared.fetch);
     }
@@ -309,7 +319,7 @@ fn pump(shared: &Shared, mut out: ChildStdout, meta: VideoMeta, streaming: bool,
         if shared.paused.load(Ordering::Relaxed) {
             let since = Instant::now();
             while shared.paused.load(Ordering::Relaxed) && !shared.stop.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(30));
+                thread::park();
             }
             if streaming && (since.elapsed() > STALE || shared.ready.lock().is_ok_and(|r| r.is_some())) {
                 return (count, true);
