@@ -93,7 +93,7 @@ mod tests {
         let dir = std::env::var("RHYLO_SETUP_PREVIEW").unwrap();
         let scale = std::env::var("RHYLO_SETUP_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.5f32);
         let size = ((SIZE.0 * scale) as u32, (SIZE.1 * scale) as u32);
-        let gpu = Gpu::headless(size, FORMAT).unwrap();
+        let gpu = Gpu::headless(size, FORMAT, crate::config::GraphicsCard::Automatic).unwrap();
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },

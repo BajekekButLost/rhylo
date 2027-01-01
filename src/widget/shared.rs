@@ -11,7 +11,9 @@ use tokio::sync::{mpsc, oneshot};
 use super::options::{self, Options};
 use super::socket::{self, Request};
 use super::view::{self, Canvas, Ctx, Geometry, View};
+use crate::app::mirror::Reflection;
 use crate::app::{App, AppMsg, LyricsState};
+use crate::config::Config;
 use crate::desktop::animated::CoverEvent;
 use crate::desktop::frame_step;
 use crate::desktop::gpu::Gpu;
@@ -50,6 +52,9 @@ pub enum Event {
     Msg(AppMsg),
     Ipc(socket::Incoming),
     Cover(CoverEvent),
+    Reflect(Box<Reflection>),
+    Options(Box<Options>),
+    Wake,
 }
 
 pub enum Outcome {
@@ -90,15 +95,23 @@ impl Core {
         let mut app = App::new(launch.cfg, launch.stamp, crate::term::TermCaps::default(), player_tx, msg_tx);
         app.persist = false;
         app.state.read_only = true;
-        app.set_layers(socket::defaults(&opts), socket::forced(&opts));
         let (tx, rx) = channel::channel::<Event>();
-        let covers = tx.clone();
-        let wake = Arc::new(move |ev| {
-            let _ = covers.send(Event::Cover(ev));
-        });
+        let core = Self::around(app, opts, path, Some(server), tx.clone());
         forward(player_rx, msg_rx, ipc_rx, tx);
+        Ok((core, rx))
+    }
+
+    pub fn mirror(opts: Options, cfg: Config, tx: channel::Sender<Event>) -> Self {
+        Self::around(App::mirror(cfg), opts, PathBuf::new(), None, tx)
+    }
+
+    fn around(mut app: App, opts: Options, socket: PathBuf, server: Option<Server>, tx: channel::Sender<Event>) -> Self {
+        app.set_layers(socket::defaults(&opts), socket::forced(&opts));
+        let wake = Arc::new(move |ev| {
+            let _ = tx.send(Event::Cover(ev));
+        });
         let now = Instant::now();
-        let core = Self {
+        Self {
             view: View::new(wake, app.client.clone()),
             text: Text::new(),
             app,
@@ -109,14 +122,17 @@ impl Core {
             wake: None,
             pointer_at: None,
             runtime: Vec::new(),
-            server: Some(server),
-            socket: path,
+            server,
+            socket,
             start: now,
             next_frame: now,
             state_stamp: State::stamp(),
             next_state_check: now + STATE_CHECK,
-        };
-        Ok((core, rx))
+        }
+    }
+
+    fn mirrored(&self) -> bool {
+        self.server.is_none() && self.socket.as_os_str().is_empty()
     }
 
     pub fn close(&mut self) {
@@ -148,7 +164,7 @@ impl Core {
             return false;
         }
         let early = Duration::from_secs_f64(self.interval * 0.5);
-        if frame_step(self.app.cfg.desktop.max_fps, self.interval).is_some() && now + early < self.next_frame {
+        if self.step().is_some() && now + early < self.next_frame {
             self.wake = Some(self.wake.map_or(self.next_frame, |w| w.min(self.next_frame)));
             return false;
         }
@@ -170,15 +186,19 @@ impl Core {
         self.animating = self.view.build(&mut self.app, &mut canvas, &self.opts, &self.geo, &ctx);
     }
 
+    fn step(&self) -> Option<Duration> {
+        frame_step(self.app.cfg.desktop.max_fps, self.interval).filter(|_| !self.mirrored())
+    }
+
     pub fn paced(&mut self, now: Instant) {
-        if let Some(step) = frame_step(self.app.cfg.desktop.max_fps, self.interval) {
+        if let Some(step) = self.step() {
             let next = self.next_frame + step;
             self.next_frame = if next > now { next } else { now + step };
         }
     }
 
     fn watch_state(&mut self, now: Instant) {
-        if now < self.next_state_check {
+        if self.mirrored() || now < self.next_state_check {
             return;
         }
         self.next_state_check = now + STATE_CHECK;
@@ -198,8 +218,18 @@ impl Core {
                 self.view.artwork.animated.on_event(e);
             }
             Event::Ipc(m) => return self.on_request(m),
+            Event::Reflect(r) => self.app.reflect(*r),
+            Event::Options(o) => return self.replace_options(*o),
+            Event::Wake => {}
         }
         Outcome::Done
+    }
+
+    fn replace_options(&mut self, opts: Options) -> Outcome {
+        let before = std::mem::replace(&mut self.opts, opts);
+        self.app.set_layers(socket::defaults(&self.opts), socket::forced(&self.opts));
+        self.app.dirty = true;
+        Outcome::Changed(Box::new(before))
     }
 
     fn forward(&mut self, request: ipc::Request, reply: oneshot::Sender<Value>) -> Outcome {

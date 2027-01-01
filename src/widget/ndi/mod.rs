@@ -1,6 +1,7 @@
 mod activity;
 mod capture;
 mod sdk;
+pub mod session;
 
 use std::time::{Duration, Instant};
 
@@ -11,8 +12,10 @@ use smithay_client_toolkit::reexports::calloop::{self, EventLoop, channel};
 use self::activity::{Activity, Change, Mode, Monitor};
 use self::capture::{Capture, pack};
 use self::sdk::Sender;
+use self::session::Report;
 use super::options::Options;
 use super::shared::{self, Core, Event, Outcome};
+use crate::config::GraphicsCard;
 use crate::launch::Launch;
 
 const CONNECTION_CHECK: Duration = Duration::from_millis(250);
@@ -29,11 +32,14 @@ struct Ndi {
 }
 
 pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
-    let size = opts.ndi_size();
-    let fps = opts.ndi_fps;
     let (core, events) = Core::start(opts, launch)?;
-    let sender = Sender::new(&source, fps)?;
-    let capture = Capture::new(size)?;
+    shared::catch_signals();
+    serve(core, events, source, GraphicsCard::Automatic, &shared::stopped, None)
+}
+
+fn serve(core: Core, events: channel::Channel<Event>, source: String, card: GraphicsCard, stop: &dyn Fn() -> bool, report: Option<&Report>) -> Result<()> {
+    let sender = Sender::new(&source, core.opts.ndi_fps)?;
+    let capture = Capture::new(core.opts.ndi_size(), card)?;
     let mut event_loop: EventLoop<Ndi> = EventLoop::try_new().context("starting the event loop")?;
     event_loop
         .handle()
@@ -43,7 +49,6 @@ pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
             }
         })
         .map_err(|e| anyhow!("watching the player: {}", e.error))?;
-    shared::catch_signals();
     let now = Instant::now();
     let mut n = Ndi {
         core,
@@ -56,8 +61,12 @@ pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
     };
     n.apply();
     let result = loop {
-        if shared::stopped() {
+        if stop() {
             break Ok(());
+        }
+        if let Some(report) = report {
+            let activity = n.activity();
+            report.publish(Instant::now(), activity.connections, || activity);
         }
         match event_loop.dispatch(n.core.timeout(), &mut n) {
             Ok(()) => {}

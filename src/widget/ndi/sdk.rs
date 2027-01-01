@@ -34,6 +34,27 @@ struct VideoFrame {
 
 type Instance = *mut c_void;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fault {
+    Missing,
+    Outdated(String),
+    Refused,
+    Taken(String),
+}
+
+impl std::error::Error for Fault {}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing => f.write_str("--ndi needs the NDI runtime (libndi.so.6), which isn't installed or isn't on the library path; get it from ndi.video or your distribution (e.g. ndi-sdk on the AUR), or point NDI_RUNTIME_DIR_V6 at its folder"),
+            Self::Outdated(what) => write!(f, "the NDI runtime has no {what}; it may be too old, NDI 5 or newer is needed"),
+            Self::Refused => f.write_str("the NDI runtime refused to start; it needs a CPU with SSE4.2"),
+            Self::Taken(name) => write!(f, "the NDI runtime couldn't create the source “{name}”; another program on this computer may already use that name"),
+        }
+    }
+}
+
 struct Api {
     initialize: unsafe extern "C" fn() -> bool,
     destroy: unsafe extern "C" fn(),
@@ -57,7 +78,7 @@ fn candidates() -> Vec<PathBuf> {
 unsafe fn symbol<T: Copy>(lib: *mut c_void, name: &CStr) -> Result<T> {
     let f = unsafe { libc::dlsym(lib, name.as_ptr()) };
     if f.is_null() {
-        return Err(anyhow!("the NDI runtime has no {}; it may be too old, NDI 5 or newer is needed", name.to_string_lossy()));
+        return Err(Fault::Outdated(name.to_string_lossy().into_owned()).into());
     }
     Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&f) })
 }
@@ -69,9 +90,7 @@ impl Api {
             .filter_map(|p| CString::new(p.into_os_string().into_encoded_bytes()).ok())
             .map(|p| unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) })
             .find(|h| !h.is_null())
-            .ok_or_else(|| {
-                anyhow!("--ndi needs the NDI runtime (libndi.so.6), which isn't installed or isn't on the library path; get it from ndi.video or your distribution (e.g. ndi-sdk on the AUR), or point NDI_RUNTIME_DIR_V6 at its folder")
-            })?;
+            .ok_or(Fault::Missing)?;
         unsafe {
             Ok(Self {
                 initialize: symbol(lib, c"NDIlib_initialize")?,
@@ -97,7 +116,7 @@ impl Sender {
     pub fn new(source: &str, fps: f32) -> Result<Self> {
         let api = Api::load()?;
         if !unsafe { (api.initialize)() } {
-            return Err(anyhow!("the NDI runtime refused to start; it needs a CPU with SSE4.2"));
+            return Err(Fault::Refused.into());
         }
         let name = CString::new(source).map_err(|_| anyhow!("the NDI source name can't contain a NUL character"))?;
         let create = SendCreate {
@@ -109,7 +128,7 @@ impl Sender {
         let instance = unsafe { (api.send_create)(&create) };
         if instance.is_null() {
             unsafe { (api.destroy)() };
-            return Err(anyhow!("the NDI runtime couldn't create the source “{source}”"));
+            return Err(Fault::Taken(source.to_string()).into());
         }
         let mut sender = Self {
             api,
