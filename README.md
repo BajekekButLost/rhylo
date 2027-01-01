@@ -588,7 +588,7 @@ In Settings → Appearance:
 
 In Settings → Scrolling:
 
-- **Staggered scrolling**: each line follows the one above it with a short delay, rippling down the screen. Off by default.
+- **Staggered scrolling**: each line follows the one above it with a short delay, rippling down the screen. When you jump back to an earlier line, the ripple runs from the bottom up instead. Off by default.
 - **Smooth scrolling**: the lyrics glide to the next line and settle softly. Off by default. Turn on both for lines that glide one after another; with both off, the whole page moves over quickly, like Spicy Lyrics does by default. The Flow style always uses its own scroll, whatever these two are set to.
 - **Speed**: how fast the lyrics move to the next line, for every kind of scroll. Scrolling by hand always responds at the same speed.
 - **Scroll ahead**: start moving to a line slightly before it's sung.
