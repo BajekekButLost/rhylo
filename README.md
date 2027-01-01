@@ -593,6 +593,8 @@ In Settings → Scrolling:
 - **Scroll ahead**: start moving to a line slightly before it's sung.
 - **Resume following after**: how long after you stop scrolling before the lyrics follow the song again (5 s by default).
 
+When two lines are sung at the same time and the second one would end while the lyrics are still moving to it, they go straight to the line after it instead of scrolling twice in a row. How long that takes follows the animation and its speed, so a faster scroll skips fewer lines.
+
 ### Lyrics options
 
 In Settings → Lyrics:
