@@ -346,12 +346,12 @@ impl App {
         self.handoff = false;
         self.replay_intro = false;
         self.stop_update();
-        if let Some(sandbox) = self.sandbox.as_mut() {
+        if self.sandbox.is_some() {
             self.update = UpdateStatus::Idle;
-            #[cfg(not(windows))]
-            {
-                sandbox.ndi = None;
-            }
+        }
+        #[cfg(not(windows))]
+        if let Some(sandbox) = self.sandbox.as_mut() {
+            sandbox.ndi = None;
         }
         self.update_dialog_due = false;
         self.overlay = Overlay::None;
