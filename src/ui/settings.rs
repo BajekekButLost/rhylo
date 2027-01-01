@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
     Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, FPS_LIMITS, GraphicsCard, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
-    SCENERY_LIMITS, SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, SceneryQuality, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, UNFOCUSED_LIMITS, VisualStyle, WindowLayout,
+    SCENERY_LIMITS, SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, SceneryQuality, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, UNFOCUSED_LIMITS, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
@@ -1315,15 +1315,21 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
             title: "Scrolling",
             items: vec![
                 setting(
-                    "scroll.animation",
-                    "Animation",
-                    "Staggered: each line follows the one above it with a short delay, rippling down the screen. Smooth: the whole page glides as one.",
-                    Kind::Choice {
-                        options: &["Staggered", "Smooth"],
-                        get: |c| (c.scroll.animation == ScrollAnimation::Smooth) as usize,
-                        set: |c, i| {
-                            c.scroll.animation = if i == 1 { ScrollAnimation::Smooth } else { ScrollAnimation::Staggered }
-                        },
+                    "scroll.staggered",
+                    "Staggered scrolling",
+                    "Each line follows the one above it with a short delay, rippling down the screen. Flow always ripples in its own way.",
+                    Kind::Toggle {
+                        get: |c| c.scroll.staggered,
+                        set: |c, v| c.scroll.staggered = v,
+                    },
+                ),
+                setting(
+                    "scroll.smooth",
+                    "Smooth scrolling",
+                    "Lyrics glide to the next line and settle softly instead of moving there quickly. Works together with Staggered scrolling. Flow always uses its own motion.",
+                    Kind::Toggle {
+                        get: |c| c.scroll.smooth,
+                        set: |c, v| c.scroll.smooth = v,
                     },
                 ),
                 setting(

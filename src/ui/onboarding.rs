@@ -7,7 +7,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::anim::Rgb;
 use crate::app::{App, LyricsState};
-use crate::config::{PlayerMode, Preset, VisualStyle};
+use crate::config::{Config, PlayerMode, Preset, VisualStyle};
 use crate::migrate::Parts;
 use crate::providers::{ordered_ids, provider_name};
 use crate::theme::Theme;
@@ -354,7 +354,7 @@ impl Onboarding {
                 rows.extend(setting("Window", "Depth of field"));
                 rows.extend(setting("Appearance", "Glow"));
                 rows.extend(setting("Appearance", "Fade sung lines"));
-                rows.extend(setting("Scrolling", "Animation"));
+                rows.extend(scroll_toggles(cfg, &setting));
                 rows.extend(lyric_extras(app, &setting));
                 rows.extend([Row::Next, Row::Back]);
             }
@@ -372,7 +372,7 @@ impl Onboarding {
                 ] {
                     rows.extend(setting("Appearance", label));
                 }
-                rows.extend(setting("Scrolling", "Animation"));
+                rows.extend(scroll_toggles(cfg, &setting));
                 rows.extend(lyric_extras(app, &setting));
                 rows.extend([Row::Next, Row::Back]);
             }
@@ -388,7 +388,7 @@ impl Onboarding {
                 } else {
                     rows.extend(setting("Appearance", "Line gap"));
                 }
-                rows.extend(setting("Scrolling", "Animation"));
+                rows.extend(scroll_toggles(cfg, &setting));
                 rows.extend(lyric_extras(app, &setting));
                 rows.extend([Row::Next, Row::Back]);
             }
@@ -398,7 +398,14 @@ impl Onboarding {
     }
 }
 
-fn lyric_extras(app: &App, setting: &dyn Fn(&str, &str) -> Option<Row>) -> Vec<Row> {
+fn scroll_toggles(cfg: &Config, setting: &dyn Fn(&str, &str) -> Option<Row>) -> Vec<Row> {
+    if cfg.appearance.style == VisualStyle::Flow {
+        return Vec::new();
+    }
+    ["Staggered scrolling", "Smooth scrolling"].into_iter().filter_map(|label| setting("Scrolling", label)).collect()
+}
+
+fn lyric_extras(app: &App,setting: &dyn Fn(&str, &str) -> Option<Row>) -> Vec<Row> {
     let mut rows = Vec::new();
     if let LyricsState::Ready { prepared, .. } = &app.lyrics {
         if prepared.lyrics.has_translation() {

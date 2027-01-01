@@ -6,7 +6,7 @@ pub mod pixel;
 pub mod scroll;
 
 use crate::anim::Rgb;
-use crate::config::{AppearanceConfig, LyricsConfig, ScrollAnimation, ScrollConfig, VisualStyle};
+use crate::config::{AppearanceConfig, LyricsConfig, ScrollConfig, VisualStyle};
 use crate::lyrics::process::Prepared;
 use crate::theme::Theme;
 
@@ -90,13 +90,11 @@ impl FrameInput<'_> {
     }
 
     pub fn scroll_mode(&self) -> scroll::ScrollMode {
-        if self.prepared.lyrics.kind == crate::lyrics::SyncKind::Static {
-            return scroll::ScrollMode::Rigid;
-        }
-        match self.scroll.animation {
-            ScrollAnimation::Staggered => scroll::ScrollMode::Ripple,
-            ScrollAnimation::Smooth => scroll::ScrollMode::Rigid,
-        }
+        let mode = match self.style() {
+            VisualStyle::Rise => scroll::ScrollMode::chosen(self.scroll.staggered, self.scroll.smooth),
+            VisualStyle::Flow => scroll::ScrollMode::flow(),
+        };
+        if self.prepared.lyrics.kind == crate::lyrics::SyncKind::Static { mode.as_one_page() } else { mode }
     }
 
     pub fn scroll_target(&self, t: f64) -> (usize, f64) {
