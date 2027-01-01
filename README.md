@@ -82,6 +82,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
   - **See-through window**: lower the window opacity and compositors such as Hyprland blur what is behind it.
   - Your own font, weight and lyrics size, a layout that splits the window into a song half and a lyrics half (either way round) or stacks them.
   - **Performance settings**: a frame rate limit up to 360 fps, even above your screen's refresh rate, a lower one while the window is unfocused, and a choice of what the CPU and the graphics card do.
+  - **NDI output** (Linux only for now): stream a fullscreen view to OBS and other NDI receivers while you use the window for something else, with a live status page in the settings. See [NDI output](#ndi-output).
 - **A terminal mode** (`rhylo tui`, Linux only for now) with two renderers:
   - **Pixel**: real fonts with blur, scaling and glow, drawn with the kitty graphics protocol (the GIFs above).
   - **Cell**: truecolor terminal text that works in any modern terminal. Rhylo falls back to it when the terminal can't show images.
@@ -119,6 +120,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - **A music player that speaks MPRIS**: Spotifast, Spotify, most browsers, mpv with an MPRIS plugin, and so on.
 - **Optional, for importing from the clipboard**: `wl-paste` (Wayland), `xclip` or `xsel`.
 - **Optional, for animated covers**: `ffmpeg`. Without it the window shows the still cover. The Choose file button for your own artwork also needs a desktop portal (`xdg-desktop-portal` with a file chooser such as `xdg-desktop-portal-gtk`); dropping a file or typing its path works without one.
+- **Optional, for NDI output**: the NDI runtime, `libndi.so.6` (NDI 5 works too), from [ndi.video](https://ndi.video) or your distribution, e.g. `ndi-sdk` on the AUR.
 - **For Spicy Lyrics** (once it requires its human check): WebKitGTK 4.1 (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-0` on Debian and Ubuntu). A systemd user session with zram or swap keeps its memory use low while idle. Without WebKitGTK, Spicy Lyrics is skipped and the other providers keep working. See [Spicy Lyrics' human check](#spicy-lyrics-human-check).
 
 ## Installation
@@ -325,7 +327,7 @@ Every command, option and output format is described in **[CLI.md](CLI.md)**. `r
 
 On Windows, every command except `tui` and `widget` works. Rhylo isn't added to your `PATH` there; see [CLI.md](CLI.md#on-windows).
 
-`rhylo widget` puts the lyrics on a layer-shell surface for Wayland bars and shells; **[QML.md](QML.md)** shows how to build it into a Quickshell config. `rhylo widget --full` shows the whole fullscreen view there, with the cover, animated artwork and controls, and every part can be turned on or off by itself. `rhylo widget --ndi` streams them with transparency over the NDI protocol.
+`rhylo widget` puts the lyrics on a layer-shell surface for Wayland bars and shells; **[QML.md](QML.md)** shows how to build it into a Quickshell config. `rhylo widget --full` shows the whole fullscreen view there, with the cover, animated artwork and controls, and every part can be turned on or off by itself. `rhylo widget --ndi` streams them with transparency over the NDI protocol; the app can do that by itself too, see [NDI output](#ndi-output).
 
 ## Key bindings
 
@@ -521,6 +523,27 @@ In Settings → Window:
 | Animation speed | Speed of every transition: scrolling lines, words, panels and the background fade |
 | Start in fullscreen | Open the window in fullscreen. `F11`, the status bar button or a double-click switch at any time |
 | Hide idle pointer | In fullscreen, hide the pointer after a few seconds without moving the mouse |
+| NDI output | Streams a fullscreen view of Rhylo over the network and adds the [NDI page](#ndi-output) to the settings (off by default, Linux only for now) |
+
+#### NDI output
+
+With Settings → Window → NDI output on, Rhylo streams a fullscreen view of itself over the NDI protocol for OBS and other receivers. It starts with the app, stops when you switch it off or quit, and keeps running while the window is minimised, covered or on another workspace.
+
+The picture is drawn apart from the window, at its own size and frame rate. It follows the app's settings as you change them, and the song, lyrics and covers the app already has. Settings, menus, messages and the welcome tour never show up in it.
+
+Settings → NDI shows how the stream is doing: the receivers, the song, rendering, and how much of the computer it uses. Start, Stop and Restart are at the top. Stop only lasts until Rhylo starts again; to keep it off, turn the switch in Settings → Window off. Below are the options for the output:
+
+| Setting | What it does |
+| --- | --- |
+| Source name | The name receivers list the stream under, `Rhylo` by default |
+| Resolution | `1920x1080` by default. `custom` adds a width and a height |
+| Frame rate | Frames sent every second while a receiver is connected, `60 fps` by default. The window's own limit doesn't apply |
+| Scale | Multiplies the resolution and everything in the picture, like a display scale |
+| Background | `app` sends the app's background. `transparent` leaves it out, to lay the lyrics over other sources |
+| Hide when nothing plays | Fades the picture out while the music is paused or a song has no lyrics (off by default) |
+| Cover, Song details, Song progress, Playback buttons, Volume, Lyrics | `app` shows the part when the app does; `on` and `off` decide it for the output only |
+
+To stream something other than the app, such as a strip with two lines of lyrics, use [`rhylo widget --ndi`](CLI.md#ndi).
 
 In Settings → Performance:
 
@@ -692,6 +715,12 @@ Settings are best changed in the app or with `rhylo settings`, but the file is p
 - If Spicy Lyrics says it is rate limited, wait a minute or add your own key in Settings → Providers → Spicy Lyrics.
 - Press `R` to try again without the cache, or `s` to search all providers.
 - You can always add your own sync with `L`.
+
+**The NDI output doesn't start**
+
+- Settings → NDI says why, and Retry tries again.
+- If the NDI runtime isn't installed, get `libndi.so.6` from [ndi.video](https://ndi.video) or your distribution. When it isn't on the library path, start Rhylo with `NDI_RUNTIME_DIR_V6` set to its folder. The Flatpak only sees your home folder, so the file has to be in there.
+- If the source name is taken, another program on this computer streams under it, perhaps a `rhylo widget --ndi`. Close that one or pick another source name.
 
 **The clipboard import fails on Linux**
 
