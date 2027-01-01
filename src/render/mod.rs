@@ -16,6 +16,7 @@ pub struct Follow {
     pub manual: bool,
     pub direct: bool,
     pub offset: f64,
+    pub held: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +88,7 @@ impl FrameInput<'_> {
     }
 
     pub fn unsynced_offset(&self, extent: f64, total: f64, viewport: f64, margin: f64) -> f64 {
-        unsynced_offset(self.t, self.length, extent, total, viewport, margin)
+        unsynced_offset(self.t + self.follow.held, self.length, extent, total, viewport, margin)
     }
 
     fn scroll_mode(&self) -> scroll::ScrollMode {
@@ -109,12 +110,14 @@ impl FrameInput<'_> {
     }
 
     pub fn scroll_target(&self, t: f64, motion: &ScrollMotion) -> (usize, f64) {
-        let prepared = self.prepared;
-        let share = motion.arrival_share();
-        let arrival = |item: usize| share * motion.duration(prepared.silence_before(item));
-        let target = prepared.scroll_landing(t + self.scroll.lead_ms as f64 / 1000.0, arrival);
-        (target, prepared.silence_before(target))
+        let target = landing(self.prepared, t + self.follow.held + self.scroll.lead_ms as f64 / 1000.0, motion);
+        (target, self.prepared.silence_before(target))
     }
+}
+
+fn landing(prepared: &Prepared, at: f64, motion: &ScrollMotion) -> usize {
+    let share = motion.arrival_share();
+    prepared.scroll_landing(at, |item| share * motion.duration(prepared.silence_before(item)))
 }
 
 fn unsynced_offset(t: f64, length: f64, extent: f64, total: f64, viewport: f64, margin: f64) -> f64 {
@@ -183,11 +186,88 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
-    use super::{Follow, FrameInfo, FrameInput, TextLook, unsynced_offset};
+    use super::effects::bloom;
+    use super::interlude::InterludeSpace;
+    use super::scroll::{ScrollInput, ScrollMode, ScrollMotion, ScrollPhysics, Scroller};
+    use super::{Follow, FrameInfo, FrameInput, TextLook, landing, unsynced_offset};
     use crate::config::{AppearanceConfig, LyricsConfig, ScrollConfig};
-    use crate::lyrics::process::{PrepareOptions, prepare};
+    use crate::lyrics::process::jumble::jumbled;
+    use crate::lyrics::process::{ItemKind, PrepareOptions, prepare};
     use crate::lyrics::{LyricLine, Lyrics, SyncKind, VocalGroup};
     use crate::theme::Theme;
+
+    fn play(seed: u64, hold_background: bool, motion: ScrollMotion, skips: bool, reserve: bool) {
+        let prepared = prepare(
+            &jumbled(seed),
+            PrepareOptions {
+                interludes: true,
+                interlude_threshold: 3.0,
+                extend_lines: None,
+                join_split_words: false,
+                fix_background: false,
+                background_interludes: seed.is_multiple_of(2),
+                hold_background,
+            },
+        );
+        let mut tops = Vec::new();
+        let mut end = 0.0;
+        for (i, item) in prepared.items.iter().enumerate() {
+            tops.push(end);
+            end += match item.kind {
+                ItemKind::Interlude { .. } => 60.0,
+                ItemKind::Line(_) => [75.0, 124.0, 173.0][(i as u64 + seed) as usize % 3],
+            };
+        }
+        let (viewport, anchor) = (800.0, 320.0);
+        let mut scroller = Scroller::default();
+        let mut space = InterludeSpace::default();
+        let mut previous: Vec<f64> = Vec::new();
+        for frame in 0..5_400 {
+            let now = frame as f64 / 60.0;
+            let target = if skips { landing(&prepared, now + 0.25, &motion) } else { prepared.scroll_target(now + 0.25) };
+            let mut spacing = space.settle(&prepared, &tops, end, now, target, now, reserve);
+            scroller.update(ScrollInput {
+                now,
+                dt: 1.0 / 60.0,
+                desired: spacing.tops[target] - anchor,
+                target,
+                tops: &spacing.tops,
+                motion,
+                silence: 0.5,
+                viewport,
+                manual: false,
+                direct: false,
+            });
+            if scroller.jumped() {
+                space.snap();
+            }
+            space.show(&mut spacing, now);
+            let places: Vec<f64> = (0..=target).map(|i| tops[i] - spacing.shift(i) - scroller.base() + scroller.item_offset(i, now)).collect();
+            for (i, (place, before)) in places.iter().zip(&previous).enumerate() {
+                assert!(*place <= before + 0.01, "seed {seed} {motion:?} skips {skips}: item {i} of {target} went {before} -> {place} at {now}");
+            }
+            previous = places;
+        }
+    }
+
+    #[test]
+    fn playing_forward_never_moves_the_followed_line_down() {
+        let flow = Some(ScrollPhysics { spring: bloom::LINE_CHANGE_SPRING, line_delay: bloom::LINE_DELAY });
+        for seed in 0..60 {
+            for mode in [ScrollMode::Ripple, ScrollMode::Rigid] {
+                for physics in [None, flow] {
+                    for hold_background in [false, true] {
+                        let motion = |speed: f64| ScrollMotion { mode, speed, physics };
+                        play(seed, hold_background, motion(1.0), false, seed.is_multiple_of(5));
+                        if seed < 6 {
+                            play(seed, hold_background, motion(1.0), true, seed == 0);
+                            play(seed, hold_background, motion(0.3), true, seed == 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fn overlap_bases(mut render: impl FnMut(&FrameInput, Rect) -> FrameInfo) -> Vec<f64> {
         let lines = [(10.0, 20.0), (12.0, 14.0), (18.0, 22.0)].map(|(start, end)| LyricLine {

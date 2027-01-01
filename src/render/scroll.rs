@@ -42,7 +42,7 @@ impl ScrollMotion {
 
     fn progress(&self, share: f64) -> f64 {
         match self.spring() {
-            Some(spring) => spring_step(share * settle_time(spring), spring),
+            Some(spring) => spring_step(share * settle_time(spring), spring).min(1.0),
             None => SCROLL_CURVE.ease(share),
         }
     }
@@ -51,7 +51,7 @@ impl ScrollMotion {
         (0..ARRIVAL_STEPS)
             .rev()
             .map(|i| i as f64 / ARRIVAL_STEPS as f64)
-            .find(|&share| (1.0 - self.progress(share)).abs() > ARRIVED)
+            .find(|&share| 1.0 - self.progress(share) > ARRIVED)
             .map_or(0.0, |share| share + 1.0 / ARRIVAL_STEPS as f64)
     }
 }
@@ -131,6 +131,12 @@ impl Scroller {
         *self = Self::default();
     }
 
+    pub fn shift(&mut self, by: f64) {
+        self.base += by;
+        self.spring.position += by;
+        self.spring.goal += by;
+    }
+
     pub fn base(&self) -> f64 {
         self.base
     }
@@ -184,7 +190,11 @@ impl Scroller {
                     self.spring.position += desired - self.spring.goal;
                 }
                 self.spring.set_goal(desired);
+                let ahead = desired - self.spring.position;
                 self.spring.step(dt);
+                if !manual && (desired - self.spring.position) * ahead < 0.0 {
+                    self.spring.snap(desired);
+                }
             }
             self.base = self.spring.position;
             self.last_target = Some(target);
@@ -367,6 +377,34 @@ mod tests {
             s.update(by_hand(60.0, false));
         }
         assert!(s.base() > 54.0 && s.base() < 60.0, "{}", s.base());
+    }
+
+    #[test]
+    fn springs_stop_at_the_line_instead_of_bouncing_back() {
+        let tops = [0.0, 100.0, 200.0, 300.0];
+        for mode in [ScrollMode::Ripple, ScrollMode::Rigid] {
+            let mut s = Scroller::default();
+            let mut last = f64::MAX;
+            for frame in 0..240 {
+                let target = (frame / 12).min(3);
+                s.update(ScrollInput {
+                    now: frame as f64 / 60.0,
+                    dt: 1.0 / 60.0,
+                    desired: tops[target],
+                    target,
+                    tops: &tops,
+                    motion: motion(mode, 1.0, Some(ScrollPhysics { spring: (1.0, 100.0, 6.0), line_delay: 0.05 })),
+                    silence: 0.5,
+                    viewport: 800.0,
+                    manual: false,
+                    direct: false,
+                });
+                let place = s.item_offset(3, frame as f64 / 60.0) - s.base();
+                assert!(mode == ScrollMode::Ripple || place <= last, "{last} -> {place} at frame {frame}");
+                assert!(place >= -300.0 - 1e-9, "{mode:?} passed the line: {place}");
+                last = place;
+            }
+        }
     }
 
     #[test]

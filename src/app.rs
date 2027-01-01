@@ -433,6 +433,7 @@ impl App {
 
     pub fn song_time(&mut self, now: Instant) -> f64 {
         let offset = (self.cfg.sync.offset_ms + self.track_offset_ms()) as f64 / 1000.0;
+        self.follow.held = self.clock.held_back(now);
         self.clock.now(now) + offset
     }
 
@@ -731,7 +732,7 @@ impl App {
                     let status_changed = self.snapshot.as_ref().map(|o| o.status) != Some(s.status);
                     self.clock.duration = s.track.as_ref().and_then(|t| t.length);
                     if same_song {
-                        self.clock.reset(s.position, s.sampled_at, playing, s.rate);
+                        self.clock.switch_player(s.position, s.sampled_at, playing, s.rate);
                     } else {
                         self.clock.set_playing(playing, s.rate, s.sampled_at);
                         self.clock.sample(s.position, s.sampled_at, status_changed);

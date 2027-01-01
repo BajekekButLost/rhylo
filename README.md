@@ -596,6 +596,8 @@ In Settings → Scrolling:
 
 When two lines are sung at the same time and the second one would end while the lyrics are still moving to it, they go straight to the line after it instead of scrolling twice in a row. How long that takes follows the animation and its speed, so a faster scroll skips fewer lines.
 
+While a song plays, the lyrics only ever move forward, even when lines overlap or the sync lists them out of order. They go back when the song does, when you change the sync offset or Scroll ahead, or when they return from scrolling by hand. If your player corrects its position by a second or less, the lyrics wait for the song to catch up instead of jumping back.
+
 ### Lyrics options
 
 In Settings → Lyrics:
