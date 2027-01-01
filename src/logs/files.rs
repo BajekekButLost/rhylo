@@ -75,6 +75,33 @@ fn remove_unused(path: &Path) -> io::Result<bool> {
     fs::remove_file(path).map(|()| true)
 }
 
+#[cfg(unix)]
+pub fn in_use(path: &Path) -> bool {
+    OpenOptions::new().read(true).write(true).open(path).is_ok_and(|f| !claim(&f))
+}
+
+#[cfg(not(unix))]
+pub fn in_use(path: &Path) -> bool {
+    OpenOptions::new().write(true).open(path).is_err_and(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
+impl Cleared {
+    pub fn describe(&self) -> String {
+        let logs = |n: usize| if n == 1 { "1 log".to_string() } else { format!("{n} logs") };
+        let mut out = if self.removed == 0 { "There were no old logs to delete".to_string() } else { format!("Deleted {}", logs(self.removed)) };
+        if self.failed > 0 {
+            out = format!("Could not delete {}", logs(self.failed));
+            if self.removed > 0 {
+                out.push_str(&format!(", deleted {}", self.removed));
+            }
+        }
+        if self.in_use > 0 {
+            out.push_str(&format!(" · kept {} of another running Rhylo", logs(self.in_use)));
+        }
+        out
+    }
+}
+
 fn parse(file: &str) -> Option<&str> {
     let stem = file.strip_suffix(".log")?;
     let (stamp, rest) = (stem.get(..STAMP)?, stem.get(STAMP..)?.strip_prefix('_')?);
@@ -160,8 +187,7 @@ pub fn before(dir: &Path, name: &str, current: Option<&Path>) -> Option<PathBuf>
     let current = current.filter(|c| c.parent() == Some(dir)).and_then(|c| c.file_name()?.to_str());
     list(dir)
         .into_iter()
-        .filter(|f| f.name == name && current.is_none_or(|c| f.file.as_str() < c))
-        .next_back()
+        .rfind(|f| f.name == name && current.is_none_or(|c| f.file.as_str() < c))
         .map(|f| f.path)
 }
 
@@ -255,6 +281,15 @@ mod tests {
         assert_eq!(clear(&dir, Some(&mine)).removed, 1);
         assert!(mine.exists() && dir.join("notes.txt").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn says_what_was_deleted() {
+        let say = |removed, in_use, failed| Cleared { removed, in_use, failed }.describe();
+        assert_eq!(say(0, 0, 0), "There were no old logs to delete");
+        assert_eq!(say(1, 0, 0), "Deleted 1 log");
+        assert_eq!(say(4, 2, 0), "Deleted 4 logs · kept 2 logs of another running Rhylo");
+        assert_eq!(say(2, 0, 1), "Could not delete 1 log, deleted 2");
     }
 
     #[test]
