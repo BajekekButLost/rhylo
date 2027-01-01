@@ -11,6 +11,7 @@ Run `rhylo` with no command to open the lyrics window, or `rhylo tui` to show th
 - [`rhylo providers`](#rhylo-providers)
 - [`rhylo library`](#rhylo-library)
 - [`rhylo now-playing`](#rhylo-now-playing)
+- [`rhylo logs`](#rhylo-logs)
 - [`rhylo update`](#rhylo-update)
 - [`rhylo widget`](#rhylo-widget)
 - [Talking to the running app](#talking-to-the-running-app)
@@ -59,6 +60,9 @@ These work for the app and for every command, and can go before or after the com
 | `--cache-dir <DIR>` | Keep cached lyrics and lookups in `DIR` |
 | `--library-dir <DIR>` | Use `DIR` as the local library (its `index.json` and the saved syncs) |
 | `--socket <FILE>` | The socket the running app listens on (see [Talking to the running app](#talking-to-the-running-app)) |
+| `--log-level <LEVEL>` | How much to log in this session: `off`, `error`, `warn`, `info`, `debug` or `trace` (see [`rhylo logs`](#rhylo-logs)) |
+| `--log-stdout <on\|off>` | Print the log to stdout as well. `on` by default for the window and widgets, `off` for commands. `rhylo tui` draws on the terminal, so it never prints its log |
+| `--log-file <FILE>` | Write this session's log to `FILE` instead of a new file in the log folder. An older Rhylo log in `FILE` is replaced; any other file is left alone and Rhylo doesn't start |
 | `-h`, `--help` | Show the help |
 | `-V`, `--version` | Show the version |
 
@@ -98,10 +102,10 @@ The window's own settings live under `desktop`, such as `desktop.scenery`, `desk
 ## `rhylo paths`
 
 ```text
-rhylo paths [config|state|cache|library|socket]
+rhylo paths [config|state|cache|library|socket|logs]
 ```
 
-Prints where Rhylo keeps its files, after any path options are applied. Give one name to print only that path, e.g. `cd "$(rhylo paths library)"`.
+Prints where Rhylo keeps its files, after any path options are applied. Give one name to print only that path, e.g. `cd "$(rhylo paths library)"`. `logs` is the folder with the [log files](#rhylo-logs).
 
 ## `rhylo settings`
 
@@ -266,6 +270,40 @@ A waybar module, for example:
     "format": "{}"
 }
 ```
+
+## `rhylo logs`
+
+Every launch of the window, `rhylo tui` and each widget writes a log file of its own, such as `2027-01-02_20-31-05_window_48213.log`: the start time, what was started and its process id. A widget is called `widget-NAME`. The file starts with the version and details about your system, followed by one line per event with the time, the level, the part of Rhylo it comes from and the message.
+
+| Command | What it does |
+| --- | --- |
+| `logs list [--json]` | The saved logs, oldest first, with their size and whether that Rhylo is still running |
+| `logs path [LOG] [-p]` | Print where a log file is |
+| `logs show [LOG] [-p] [-f]` | Print a log. `-f`, `--follow` keeps running and prints new lines as they are written |
+| `logs clear [-y]` | Delete the saved logs, except those of a running Rhylo. In a terminal it asks first, unless you pass `-y` |
+
+`LOG` is `window`, `tui`, `widget` or `widget-NAME` for the newest log of that kind, or a file name from `logs list`. Without it, the newest log of all is used. `-p`, `--previous` takes the log of the launch before it, e.g. to look at a crash.
+
+```sh
+rhylo logs show window --follow
+rhylo logs show window --previous | grep -E 'WARN|ERROR'
+less "$(rhylo logs path)"
+rhylo --log-level debug
+rhylo widget --name bar --log-stdout off
+```
+
+`logs.level` sets how much is logged and `logs.keepDays` how long logs are kept (`1-day`, `3-days`, `1-week`, `2-weeks`, `1-month`, `3-months` or `forever`). Both are in Settings → About as well, next to buttons that copy the current and the previous log. Old logs are deleted when Rhylo starts.
+
+| Level | What it logs |
+| --- | --- |
+| `error`, `warn` | Only problems (`errors-only` and `warnings` as setting values) |
+| `info` | Also starting up, players, songs, which lyrics were picked, covers, updates and changed settings. The default |
+| `debug` | Also every provider's answer, messages shown in the app, commands sent to the player and socket requests |
+| `trace` | Everything, including more from the libraries Rhylo uses |
+
+API keys, tokens and cookies are replaced with `[hidden]` and your home folder with `~`. Song titles, artists and player names are in the log, so have a look before you post one in public. A log that grows past 8 MB loses its oldest lines.
+
+Other commands, such as `rhylo settings`, write no log. With `--log-level` they print what they do to stderr, which keeps their stdout clean for scripts, and with `--log-file` they write it to a file.
 
 ## `rhylo update`
 
@@ -552,7 +590,7 @@ $rhylo = "$env:LOCALAPPDATA\Programs\Rhylo\rhylo.exe"
 
 That is where Rhylo goes when it's installed just for you. For everyone it is `$env:ProgramFiles\Rhylo`.
 
-Rhylo is a window app, so PowerShell and the Command Prompt don't wait for it: the prompt can come back before the output does. Piping the output makes them wait: `| Out-String` in PowerShell, as in the last line above, or `| more` in the Command Prompt.
+Rhylo is a window app, so PowerShell and the Command Prompt don't wait for it: the prompt can come back before the output does. Piping the output makes them wait: `| Out-String` in PowerShell, as in the last line above, or `| more` in the Command Prompt. For the same reason the window only prints its log in the terminal when it is started with an option, such as `--log-stdout on`.
 
 ## The Windows installer
 

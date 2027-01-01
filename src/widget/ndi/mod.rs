@@ -32,6 +32,7 @@ pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
     let (core, events) = Core::start(opts, launch)?;
     let sender = Sender::new(&source, fps)?;
     let capture = Capture::new(size)?;
+    log::info!("streaming “{source}” over NDI at {}x{} and {fps} fps", size.0, size.1);
     let mut event_loop: EventLoop<Ndi> = EventLoop::try_new().context("starting the event loop")?;
     event_loop
         .handle()
@@ -81,6 +82,9 @@ impl Ndi {
         if now >= self.next_check {
             self.next_check = now + CONNECTION_CHECK;
             let count = self.sender.connections();
+            if count != self.connections {
+                log::info!("NDI receivers connected: {count}");
+            }
             if count > self.connections {
                 self.core.app.dirty = true;
             }

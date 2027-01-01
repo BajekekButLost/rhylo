@@ -32,6 +32,18 @@ pub enum Request {
     UseEntry { id: String },
 }
 
+impl Request {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Request::NowPlaying => "now-playing",
+            Request::ReloadConfig => "reload-config",
+            Request::LibraryChanged(_) => "library-changed",
+            Request::Temporary(_) => "temporary",
+            Request::UseEntry { .. } => "use-entry",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemporaryLyrics {
     pub text: String,
@@ -88,7 +100,11 @@ pub fn serve<R>(path: PathBuf, tx: mpsc::UnboundedSender<Incoming<R>>) -> Option
 where
     R: serde::de::DeserializeOwned + Send + 'static,
 {
-    let (mut listener, address) = link::bind(&path)?;
+    let Some((mut listener, address)) = link::bind(&path) else {
+        log::warn!("not listening on {}: another Rhylo has it, or it can't be made", path.display());
+        return None;
+    };
+    log::info!("listening on {}", path.display());
     let task = tokio::spawn(async move {
         while let Ok(stream) = listener.accept().await {
             let tx = tx.clone();
@@ -114,7 +130,10 @@ where
                 }
                 rx.await.unwrap_or_else(|_| error("Rhylo is shutting down"))
             }
-            Err(e) => error(format!("bad request: {e}")),
+            Err(e) => {
+                log::warn!("socket: bad request: {e}");
+                error(format!("bad request: {e}"))
+            }
         };
         let mut text = answer.to_string();
         text.push('\n');

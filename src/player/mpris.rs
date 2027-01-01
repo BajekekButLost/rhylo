@@ -217,7 +217,10 @@ async fn describe(conn: &Connection, dbus: &DBusProxy<'_>, bus: &str) -> Option<
 }
 
 async fn scan(conn: &Connection, dbus: &DBusProxy<'_>, previous: &[PlayerInfo], slow: &mut HashMap<String, Instant>) -> Vec<PlayerInfo> {
-    let names = dbus.list_names().await.unwrap_or_default();
+    let names = dbus.list_names().await.unwrap_or_else(|e| {
+        log::warn!("the session bus didn't list its names: {e}");
+        Default::default()
+    });
     let buses: Vec<String> = names.iter().map(|n| n.to_string()).filter(|n| n.starts_with(BUS_PREFIX)).collect();
     let now = Instant::now();
     slow.retain(|bus, until| *until > now && buses.contains(bus));
@@ -233,6 +236,7 @@ async fn scan(conn: &Connection, dbus: &DBusProxy<'_>, previous: &[PlayerInfo], 
         match result {
             Ok(info) => out.extend(info),
             Err(_) => {
+                log::debug!("{bus} didn't answer within {} ms, asking again in {} s", DESCRIBE_TIMEOUT.as_millis(), SLOW_RETRY.as_secs());
                 slow.insert(bus.clone(), now + SLOW_RETRY);
             }
         }
@@ -248,12 +252,16 @@ async fn scan(conn: &Connection, dbus: &DBusProxy<'_>, previous: &[PlayerInfo], 
     out
 }
 
+fn answered<T>(bus: &str, what: &str, result: zbus::Result<T>) -> Option<T> {
+    result.inspect_err(|e| log::debug!("{bus} gave no {what}: {e}")).ok()
+}
+
 async fn snapshot(player: &PlayerProxy<'_>, info: &PlayerInfo) -> Snapshot {
-    let track = player.metadata().await.ok().as_ref().and_then(parse_meta);
-    let status = Status::parse(&player.playback_status().await.unwrap_or_default());
+    let track = answered(&info.bus, "metadata", player.metadata().await).as_ref().and_then(parse_meta);
+    let status = Status::parse(&answered(&info.bus, "status", player.playback_status().await).unwrap_or_default());
     let rate = player.rate().await.unwrap_or(1.0);
     let before = Instant::now();
-    let position = player.position().await.unwrap_or(0) as f64 / 1_000_000.0;
+    let position = answered(&info.bus, "position", player.position().await).unwrap_or(0) as f64 / 1_000_000.0;
     let after = Instant::now();
     let sampled_at = before + (after - before) / 2;
     let caps = Capabilities {
@@ -323,6 +331,7 @@ pub async fn run(
     loop {
         match zbus::connection::Builder::session().method_timeout(CALL_TIMEOUT).build().await {
             Ok(conn) => {
+                log::info!("connected to the session bus");
                 if let Err(e) = run_conn(&conn, &mut cfg, &mut cmd_rx, &ev_tx).await {
                     let _ = ev_tx.send(PlayerEvent::Error(format!("media bus: {e}")));
                 }
@@ -466,7 +475,7 @@ async fn run_conn(
                 next_poll = now + interval.mul_f64(0.5 + poll_phase);
                 if let Some(sel) = selected.as_ref() {
                     let before = Instant::now();
-                    if let Ok(us) = sel.player.position().await {
+                    if let Some(us) = answered(&sel.bus, "position", sel.player.position().await) {
                         let after = Instant::now();
                         let _ = ev_tx.send(PlayerEvent::Position {
                             position: (us as f64 / 1_000_000.0).max(0.0),
@@ -550,6 +559,7 @@ async fn run_conn(
                     }
                     other => {
                         if let Some(sel) = selected.as_ref() {
+                            log::debug!("sending {other:?} to {}", sel.bus);
                             let result = control(sel, other).await;
                             if let Err(e) = result {
                                 let _ = ev_tx.send(PlayerEvent::Error(format!("control failed: {e}")));

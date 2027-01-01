@@ -2,6 +2,7 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use crossterm::clipboard::CopyToClipboard;
 use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, EventStream};
 use crossterm::execute;
 use futures::StreamExt;
@@ -77,6 +78,14 @@ async fn event_loop(
         app.tick(now);
         if app.quit {
             return Ok(());
+        }
+        if let Some(text) = app.clipboard_out.take() {
+            app.copy_in_terminal(text);
+        }
+        if let Some(text) = app.terminal_copy.take()
+            && let Err(e) = execute!(std::io::stdout(), CopyToClipboard::to_clipboard_from(text))
+        {
+            log::warn!("could not hand the text to the terminal: {e}");
         }
         if app.cfg.appearance.mouse != *mouse {
             *mouse = app.cfg.appearance.mouse;

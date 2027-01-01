@@ -42,10 +42,20 @@ impl State {
     }
 
     pub fn load() -> Self {
-        fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        let path = Self::path();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("could not read {}: {e}", path.display());
+                }
+                return Self::default();
+            }
+        };
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            log::warn!("{} has a mistake and is ignored: {e}", path.display());
+            Self::default()
+        })
     }
 
     pub fn stamp() -> Option<(std::time::SystemTime, u64)> {
@@ -61,8 +71,10 @@ impl State {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        if let Ok(text) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(path, text);
+        if let Ok(text) = serde_json::to_string_pretty(self)
+            && let Err(e) = fs::write(&path, text)
+        {
+            log::error!("could not save {}: {e}", path.display());
         }
     }
 

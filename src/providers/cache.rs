@@ -74,8 +74,10 @@ impl Cache {
             saved_at: now(),
             value,
         };
-        if let Ok(text) = serde_json::to_string(&entry) {
-            let _ = fs::write(path, text);
+        if let Ok(text) = serde_json::to_string(&entry)
+            && let Err(e) = fs::write(path, text)
+        {
+            log::warn!("could not write to the lyrics cache: {e}");
         }
     }
 
