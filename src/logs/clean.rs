@@ -10,7 +10,7 @@ const PATTERNS: [(&str, &str); 4] = [
     (r#"(?i)\b((?:set-)?cookie|(?:proxy-)?authorization)(["']?\s*[:=]\s*).+"#, "${1}${2}[hidden]"),
     (r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=\-]{8,}", "${1} [hidden]"),
     (
-        r#"(?i)((?:api|access|secret|private)[-_]?key|(?:access|refresh|auth|session|id|clearance)?[-_]?token|client[-_]?secret|secret|password|passwd|signature)(["']?\s*[=:]\s*["']?)[^\s"'&,;})\]]+"#,
+        r#"(?i)((?:api|access|secret|private)[-_]?key|(?:access|refresh|auth|session|id|clearance)?[-_]?token|client[-_]?secret|secret|password|passwd|signature)(["']?\s*[=:]\s*["']?)[^\s"'&,;})\[\]][^\s"'&,;})\]]*"#,
         "${1}${2}[hidden]",
     ),
 ];
@@ -111,7 +111,9 @@ mod tests {
         let cleaner = Cleaner::with_home(None);
         for (text, want) in [
             ("key correct-horse-battery sent", "key [hidden] sent"),
+            ("--set apiKey=correct-horse-battery --style flow", "--set apiKey=[hidden] --style flow"),
             ("using sl_sk_ab12_CD-34 now", "using [hidden] now"),
+            ("apiKey = sl_sk_ab12_CD-34", "apiKey = [hidden]"),
             ("--set providers.spicyLyrics.apiKey=abc123def", "--set providers.spicyLyrics.apiKey=[hidden]"),
             ("--set providers.spicy-lyrics.api-key=abc123def --style flow", "--set providers.spicy-lyrics.api-key=[hidden] --style flow"),
             (r#"{"apiKey": "abc123", "minTier": "exact"}"#, r#"{"apiKey": "[hidden]", "minTier": "exact"}"#),
