@@ -43,8 +43,30 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+static PRETEND: Mutex<Option<Arc<ChallengeFrame>>> = Mutex::new(None);
+
+pub fn pretend(check: Option<image::RgbaImage>) {
+    let frame = check.map(|img| {
+        Arc::new(ChallengeFrame {
+            seq: FRAME_SEQ.fetch_add(1, Ordering::Relaxed) + 1,
+            width: img.width(),
+            height: img.height(),
+            rgba: img.into_raw(),
+        })
+    });
+    let changed = frame.is_some() || pretending();
+    *lock(&PRETEND) = frame;
+    if changed {
+        wake();
+    }
+}
+
+pub fn pretending() -> bool {
+    lock(&PRETEND).is_some()
+}
+
 pub fn challenge_active() -> bool {
-    CHALLENGE_ACTIVE.load(Ordering::Relaxed)
+    CHALLENGE_ACTIVE.load(Ordering::Relaxed) || pretending()
 }
 
 pub fn challenge_events() -> u64 {
@@ -74,16 +96,26 @@ fn current() -> Option<Arc<Bridge>> {
 }
 
 pub fn challenge_frame() -> Option<Arc<ChallengeFrame>> {
-    current()?.frame()
+    let pretend = lock(&PRETEND).clone();
+    pretend.or_else(|| current()?.frame())
 }
 
 pub fn pointer(kind: PointerKind, x: f64, y: f64) {
+    if pretending() {
+        if kind == PointerKind::Up {
+            pretend(None);
+        }
+        return;
+    }
     if let Some(b) = current() {
         b.pointer(kind, x, y);
     }
 }
 
 pub fn dismiss() {
+    if pretending() {
+        return pretend(None);
+    }
     if let Some(b) = current() {
         b.dismiss();
     }

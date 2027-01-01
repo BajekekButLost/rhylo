@@ -42,6 +42,10 @@ struct Ndi {
     report: Option<Arc<Report>>,
 }
 
+pub fn available() -> Result<()> {
+    sdk::available()
+}
+
 pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
     let (core, events) = Core::start(opts, launch)?;
     shared::catch_signals();

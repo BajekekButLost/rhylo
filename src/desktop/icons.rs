@@ -64,6 +64,16 @@ impl Icon {
     pub const GAUGE: Icon = Icon('\u{e1bf}');
     pub const BROADCAST: Icon = Icon('\u{e142}');
     pub const ACTIVITY: Icon = Icon('\u{e038}');
+    pub const ROCKET: Icon = Icon('\u{e286}');
+    pub const MESSAGE: Icon = Icon('\u{e117}');
+    pub const SHIELD: Icon = Icon('\u{e1ff}');
+    pub const IMAGE: Icon = Icon('\u{e0f6}');
+    pub const LOGS: Icon = Icon('\u{e5f4}');
+    pub const MICROSCOPE: Icon = Icon('\u{e2e4}');
+    pub const SCAN: Icon = Icon('\u{e257}');
+    pub const REPORT: Icon = Icon('\u{e086}');
+    pub const SNOWFLAKE: Icon = Icon('\u{e165}');
+    pub const STEP: Icon = Icon('\u{e3ea}');
     #[cfg(any(windows, test))]
     pub const USER: Icon = Icon('\u{e19f}');
     #[cfg(any(windows, test))]

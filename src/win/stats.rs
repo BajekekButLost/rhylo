@@ -2,7 +2,7 @@ use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetProcessTimes, GetSystemTimes};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetProcessTimes, GetSystemTimes, GetThreadTimes};
 
 pub const TICKS_PER_SECOND: f32 = 10_000_000.0;
 
@@ -14,6 +14,12 @@ pub fn process() -> Option<(u64, u32)> {
     let (mut created, mut exited, mut kernel, mut user) = Default::default();
     unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
     Some((ticks(kernel) + ticks(user), threads().unwrap_or(0)))
+}
+
+pub fn thread_seconds() -> Option<f64> {
+    let (mut created, mut exited, mut kernel, mut user) = Default::default();
+    unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    Some((ticks(kernel) + ticks(user)) as f64 / TICKS_PER_SECOND as f64)
 }
 
 pub fn system() -> Option<(u64, u64)> {

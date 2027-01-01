@@ -1,7 +1,9 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use super::super::sdk::FORMAT_NAME;
 use super::view::{bytes, grouped, millis, missed, speed, tally, uptime, usage};
-use super::{Snapshot, Song};
+use super::{Lines, Pace, Rendering, Snapshot, Song, Stream, System};
+use crate::app::App;
 use crate::desktop::icons::Icon;
 use crate::desktop::ndi_view::{Group, Page, Tone};
 use crate::player::Status;
@@ -94,6 +96,43 @@ fn system(s: &Snapshot) -> Group {
     }
 }
 
+pub fn sample(app: &App, receivers: u32, now: Instant) -> Snapshot {
+    let live = receivers > 0;
+    let moving = live && app.clock.is_playing();
+    Snapshot {
+        at: now,
+        stream: Stream {
+            source: format!("TEST ({})", app.cfg.ndi.source_name()),
+            runtime: "test".into(),
+            format: FORMAT_NAME,
+            uptime: Duration::from_secs(754),
+            receivers,
+            addresses: (1..=receivers).map(|i| format!("192.168.1.{}", 20 + i)).collect(),
+            program: live,
+            preview: false,
+            sent: if live { 41_230 } else { 754 },
+        },
+        rendering: Rendering {
+            size: app.cfg.ndi.size(),
+            pace: match (live, moving) {
+                (false, _) => Pace::Idle,
+                (true, false) => Pace::Still,
+                (true, true) => Pace::Moving,
+            },
+            fps: if moving { app.cfg.ndi.rate() } else { 1.0 },
+            target_fps: if live { app.cfg.ndi.rate() } else { 1.0 },
+            frame: Some(Duration::from_micros(5200)),
+            worst: Duration::from_micros(19_400),
+            late: 3,
+            dropped: 0,
+            adapter: "Test card".into(),
+        },
+        song: Song::of(app, now),
+        lines: Lines::of(app, now),
+        system: System::default(),
+    }
+}
+
 pub fn of(s: &Snapshot, now: Instant) -> Page {
     let found = format!("Receivers list it as {}.", s.stream.source);
     let (tone, title, detail) = match s.stream.receivers {
@@ -111,9 +150,6 @@ pub fn of(s: &Snapshot, now: Instant) -> Page {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use super::super::{Lines, Pace, Rendering, Stream, System};
     use super::*;
 
     fn snapshot() -> Snapshot {

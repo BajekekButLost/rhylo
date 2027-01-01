@@ -91,6 +91,48 @@ impl Phase {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct Staged {
+    phase: Phase,
+    receivers: u32,
+}
+
+impl Staged {
+    pub fn running(receivers: u32) -> Self {
+        Self {
+            phase: Phase::Running,
+            receivers,
+        }
+    }
+
+    pub fn failed(trouble: Trouble) -> Self {
+        Self {
+            phase: Phase::Failed(trouble),
+            receivers: 0,
+        }
+    }
+
+    fn after(command: Command) -> Self {
+        match command {
+            Command::Start | Command::Restart => Self::running(0),
+            Command::Stop => Self {
+                phase: Phase::Stopped,
+                receivers: 0,
+            },
+        }
+    }
+
+    fn page(&self, app: &App) -> Page {
+        match self.phase {
+            Phase::Running => {
+                let now = Instant::now();
+                overview::page::of(&overview::page::sample(app, self.receivers, now), now)
+            }
+            _ => self.phase.page(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Report {
     phase: Mutex<(u64, Phase)>,
@@ -184,8 +226,8 @@ pub fn options(cfg: &NdiConfig) -> Options {
 impl Session {
     fn start(app: &App) -> Self {
         let (tx, rx) = channel::channel::<Event>();
-        let setup = Setup::of(&app.cfg);
-        let look = app.cfg.ndi.clone();
+        let setup = Setup::of(app.live_cfg());
+        let look = app.live_cfg().ndi.clone();
         log::info!("starting the NDI output");
         let stop = Arc::new(AtomicBool::new(false));
         let report = Arc::new(Report::default());
@@ -252,8 +294,8 @@ impl Session {
     }
 
     fn follow(&mut self, app: &App) {
-        if app.cfg.ndi != self.look {
-            self.look = app.cfg.ndi.clone();
+        if app.live_cfg().ndi != self.look {
+            self.look = app.live_cfg().ndi.clone();
             let _ = self.tx.send(Event::Options(Box::new(options(&self.look))));
         }
         if let Some(change) = self.tracker.changes(app) {
@@ -278,7 +320,10 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn page(&self) -> Page {
+    pub fn page(&self, app: &App) -> Page {
+        if let Some(staged) = app.staged_ndi() {
+            return staged.page(app);
+        }
         let snapshot = self.session.as_ref().and_then(|s| s.snapshot.as_ref());
         match (&self.phase, snapshot) {
             (Phase::Running, Some(s)) => overview::page::of(s, Instant::now()),
@@ -286,7 +331,14 @@ impl Host {
         }
     }
 
-    pub fn command(&mut self, command: Command) {
+    pub fn command(&mut self, command: Command, app: &mut App) {
+        app.dirty = true;
+        if app.staged_ndi().is_some()
+            && let Some(sandbox) = app.sandbox.as_mut()
+        {
+            sandbox.ndi = Some(Staged::after(command));
+            return;
+        }
         match command {
             Command::Start => self.wanted = true,
             Command::Stop => {
@@ -308,7 +360,7 @@ impl Host {
     }
 
     pub fn sync(&mut self, app: &mut App) {
-        let enabled = app.cfg.ndi.enabled;
+        let enabled = app.live_cfg().ndi.enabled;
         if enabled != self.enabled {
             self.enabled = enabled;
             self.wanted = enabled;
@@ -317,7 +369,7 @@ impl Host {
             }
             app.dirty = true;
         }
-        if self.session.as_ref().is_some_and(|s| s.setup != Setup::of(&app.cfg)) {
+        if self.session.as_ref().is_some_and(|s| s.setup != Setup::of(app.live_cfg())) {
             self.stop();
         }
         if self.ending.as_ref().is_some_and(JoinHandle::is_finished) {
@@ -329,7 +381,7 @@ impl Host {
         }
         let Some(session) = self.session.as_mut() else { return };
         session.follow(app);
-        let showing = app.showing_ndi();
+        let showing = app.showing_ndi() && app.staged_ndi().is_none();
         session.watch(showing);
         if let Some((seen, phase)) = session.report.newer_than(session.seen) {
             session.seen = seen;
@@ -380,6 +432,34 @@ mod tests {
         assert_eq!((o.ndi_size(), o.background, o.hide_when_idle), ((1920, 1080), Fill::None, true));
         assert_eq!((o.part(Part::Cover), o.part(Part::Lyrics), o.part(Part::Title)), (Show::Off, Show::On, Show::Auto));
         assert!(o.placement_error().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_test_scenario_never_touches_the_real_stream() {
+        let (player_tx, _player_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (msg_tx, _msg_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(Config::default(), Config::stamp(), crate::term::TermCaps::default(), player_tx, msg_tx);
+        app.state = crate::state::State { read_only: true, ..Default::default() };
+        let mut host = Host::default();
+        host.sync(&mut app);
+        app.enter_sandbox().unwrap();
+        app.tune(|c| c.ndi.enabled = true);
+        host.sync(&mut app);
+        assert!(host.session.is_none() && !host.wanted);
+        assert_eq!(host.page(&app).title, "Waiting for a receiver");
+        for (command, title) in [(Command::Stop, Phase::Stopped.page().title), (Command::Start, "Waiting for a receiver".into())] {
+            host.command(command, &mut app);
+            host.sync(&mut app);
+            assert_eq!(host.page(&app).title, title);
+        }
+        assert!(host.session.is_none() && !host.wanted);
+        for (staged, tone) in [(Staged::failed(Trouble::Missing), Tone::Failed), (Staged::running(2), Tone::Live)] {
+            app.sandbox.as_mut().unwrap().ndi = Some(staged);
+            assert_eq!(host.page(&app).tone, tone);
+        }
+        app.leave_sandbox();
+        host.sync(&mut app);
+        assert!(app.staged_ndi().is_none() && !app.cfg.ndi.enabled && host.session.is_none());
     }
 
     #[test]

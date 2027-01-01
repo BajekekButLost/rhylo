@@ -129,6 +129,7 @@ pub struct FrameInfo {
     pub total: f64,
     pub viewport: f64,
     pub animating: bool,
+    pub target: Option<usize>,
     pub cursor_item: Option<usize>,
     pub links: Vec<LinkSpan>,
     pub hits: Vec<Hit>,
