@@ -62,6 +62,7 @@ fn percent(v: f32) -> String {
 
 pub(super) fn speed(r: &Rendering) -> (String, Mood) {
     match r.pace {
+        Pace::Idle if r.fps < 0.05 => ("idle, nothing moves".into(), Mood::Good),
         Pace::Idle => (format!("{:.1} fps, idle", r.fps), Mood::Good),
         Pace::Still => (format!("{:.1} fps, nothing moves", r.fps), Mood::Good),
         Pace::Moving => {

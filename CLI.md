@@ -493,7 +493,7 @@ Started in a terminal, an NDI widget fills it with a live overview: the song wit
 | --- | --- |
 | Speed | The frame rate that really goes out, next to the one it aims for, or that the stream is idle or nothing moves |
 | Frame | How long a frame takes from the start of drawing until NDI has it: the average of the last two seconds and the longest so far |
-| Missed | Late frames took longer than one frame's time to reach NDI. Dropped frames never went out |
+| Missed | Late frames took longer than one frame's time to reach NDI. Dropped frames never went out. Frames left out on purpose, while the stream idles or nothing moves, don't count |
 | Size, GPU | The resolution sent and the graphics card that draws it |
 | Receivers | How many receivers are connected, and their addresses. NDI only tells a sender the number; the addresses come from Rhylo's own network connections, so only the number shows where those can't be read |
 | Tally | Whether a receiver, such as a video mixer, has the stream on program or preview |

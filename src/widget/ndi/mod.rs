@@ -137,6 +137,9 @@ impl Ndi {
         if let Some(at) = self.monitor.rest_at() {
             self.wake(at);
         }
+        if !self.core.wants() {
+            self.capture.meter.settle(false);
+        }
         if std::mem::take(&mut self.woken) {
             self.draw(now, true);
         } else if self.idle() {
@@ -167,7 +170,7 @@ impl Ndi {
     }
 
     fn moving(&self) -> bool {
-        self.monitor.mode() == Mode::Active && (self.core.animating || self.core.app.needs_animation())
+        !self.idle() && !self.core.hidden() && (self.core.animating || self.core.app.needs_animation())
     }
 
     fn publish(&mut self, now: Instant) {
@@ -252,9 +255,9 @@ impl Ndi {
     }
 
     fn draw(&mut self, now: Instant, settle: bool) {
-        let step = self.step();
+        let pace = self.step();
         let Self { core, capture, sender, monitor, .. } = self;
-        capture.meter.begin(now, step);
+        capture.meter.begin(now, pace);
         let scale = core.opts.ndi_scale;
         if settle {
             core.settle(&capture.gpu, &mut capture.renderer, scale, now);
