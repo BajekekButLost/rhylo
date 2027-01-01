@@ -97,6 +97,8 @@ The window's own settings live under `desktop`, such as `desktop.scenery`, `desk
 
 `appearance.preset` is a key of its own that applies a look preset (`rhylo` or `spicy-lyrics`). It reads `custom` when the look matches neither.
 
+`scroll.animation` is the old name for what `scroll.staggered` and `scroll.smooth` set now. Scripts can keep using it: `staggered` and `smooth` turn that one on and the other off, and it also takes `off` and `both`. In an existing config file, an old `"animation": "smooth"` turns Smooth scrolling on, while `"staggered"`, the old default, becomes the new default with both off.
+
 ## `rhylo paths`
 
 ```text
