@@ -9,6 +9,7 @@ use crate::anim::Rgb;
 use crate::config::{AppearanceConfig, LyricsConfig, ScrollAnimation, ScrollConfig, VisualStyle};
 use crate::lyrics::process::Prepared;
 use crate::theme::Theme;
+use scroll::{ScrollMotion, ScrollPhysics};
 
 #[derive(Debug, Clone, Default)]
 pub struct Follow {
@@ -90,7 +91,7 @@ impl FrameInput<'_> {
         unsynced_offset(self.t + self.follow.held, self.length, extent, total, viewport, margin)
     }
 
-    pub fn scroll_mode(&self) -> scroll::ScrollMode {
+    fn scroll_mode(&self) -> scroll::ScrollMode {
         if self.prepared.lyrics.kind == crate::lyrics::SyncKind::Static {
             return scroll::ScrollMode::Rigid;
         }
@@ -100,10 +101,23 @@ impl FrameInput<'_> {
         }
     }
 
-    pub fn scroll_target(&self, t: f64) -> (usize, f64) {
-        let target = self.prepared.scroll_target(t + self.follow.held + self.scroll.lead_ms as f64 / 1000.0);
+    pub fn scroll_motion(&self, physics: Option<ScrollPhysics>) -> ScrollMotion {
+        ScrollMotion {
+            mode: self.scroll_mode(),
+            speed: self.scroll.speed,
+            physics,
+        }
+    }
+
+    pub fn scroll_target(&self, t: f64, motion: &ScrollMotion) -> (usize, f64) {
+        let target = landing(self.prepared, t + self.follow.held + self.scroll.lead_ms as f64 / 1000.0, motion);
         (target, self.prepared.silence_before(target))
     }
+}
+
+fn landing(prepared: &Prepared, at: f64, motion: &ScrollMotion) -> usize {
+    let share = motion.arrival_share();
+    prepared.scroll_landing(at, |item| share * motion.duration(prepared.silence_before(item)))
 }
 
 fn unsynced_offset(t: f64, length: f64, extent: f64, total: f64, viewport: f64, margin: f64) -> f64 {
@@ -174,15 +188,15 @@ mod tests {
 
     use super::effects::bloom;
     use super::interlude::InterludeSpace;
-    use super::scroll::{ScrollInput, ScrollMode, ScrollPhysics, Scroller};
-    use super::{Follow, FrameInfo, FrameInput, TextLook, unsynced_offset};
+    use super::scroll::{ScrollInput, ScrollMode, ScrollMotion, ScrollPhysics, Scroller};
+    use super::{Follow, FrameInfo, FrameInput, TextLook, landing, unsynced_offset};
     use crate::config::{AppearanceConfig, LyricsConfig, ScrollConfig};
     use crate::lyrics::process::jumble::jumbled;
     use crate::lyrics::process::{ItemKind, PrepareOptions, prepare};
     use crate::lyrics::{LyricLine, Lyrics, SyncKind, VocalGroup};
     use crate::theme::Theme;
 
-    fn play(seed: u64, hold_background: bool, mode: ScrollMode, physics: Option<ScrollPhysics>, reserve: bool) {
+    fn play(seed: u64, hold_background: bool, motion: ScrollMotion, skips: bool, reserve: bool) {
         let prepared = prepare(
             &jumbled(seed),
             PrepareOptions {
@@ -210,7 +224,7 @@ mod tests {
         let mut previous: Vec<f64> = Vec::new();
         for frame in 0..5_400 {
             let now = frame as f64 / 60.0;
-            let target = prepared.scroll_target(now + 0.25);
+            let target = if skips { landing(&prepared, now + 0.25, &motion) } else { prepared.scroll_target(now + 0.25) };
             let mut spacing = space.settle(&prepared, &tops, end, now, target, now, reserve);
             scroller.update(ScrollInput {
                 now,
@@ -218,13 +232,11 @@ mod tests {
                 desired: spacing.tops[target] - anchor,
                 target,
                 tops: &spacing.tops,
-                mode,
+                motion,
                 silence: 0.5,
                 viewport,
                 manual: false,
                 direct: false,
-                speed: 1.0,
-                physics,
             });
             if scroller.jumped() {
                 space.snap();
@@ -232,7 +244,7 @@ mod tests {
             space.show(&mut spacing, now);
             let places: Vec<f64> = (0..=target).map(|i| tops[i] - spacing.shift(i) - scroller.base() + scroller.item_offset(i, now)).collect();
             for (i, (place, before)) in places.iter().zip(&previous).enumerate() {
-                assert!(*place <= before + 0.01, "seed {seed} {mode:?}: item {i} of {target} went {before} -> {place} at {now}");
+                assert!(*place <= before + 0.01, "seed {seed} {motion:?} skips {skips}: item {i} of {target} went {before} -> {place} at {now}");
             }
             previous = places;
         }
@@ -245,7 +257,12 @@ mod tests {
             for mode in [ScrollMode::Ripple, ScrollMode::Rigid] {
                 for physics in [None, flow] {
                     for hold_background in [false, true] {
-                        play(seed, hold_background, mode, physics, seed.is_multiple_of(5));
+                        let motion = |speed: f64| ScrollMotion { mode, speed, physics };
+                        play(seed, hold_background, motion(1.0), false, seed.is_multiple_of(5));
+                        if seed < 6 {
+                            play(seed, hold_background, motion(1.0), true, seed == 0);
+                            play(seed, hold_background, motion(0.3), true, seed == 0);
+                        }
                     }
                 }
             }

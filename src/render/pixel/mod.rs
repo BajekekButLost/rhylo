@@ -1044,7 +1044,11 @@ impl PixelRenderer {
         let prepared = input.prepared;
         let kind = prepared.lyrics.kind;
         let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
-        let (target, silence) = input.scroll_target(t);
+        let motion = input.scroll_motion((style == VisualStyle::Flow).then_some(ScrollPhysics {
+            spring: bloom::LINE_CHANGE_SPRING,
+            line_delay: bloom::LINE_DELAY,
+        }));
+        let (target, silence) = input.scroll_target(t, &motion);
         let anchor_in = |height: f32| match look.focus {
             Some(f) => {
                 let tall = |item: usize| self.layout.as_ref().and_then(|l| l.blocks.get(item)).map_or(size, |b| b.height);
@@ -1087,16 +1091,11 @@ impl PixelRenderer {
             desired,
             target,
             tops: &item_tops,
-            mode: input.scroll_mode(),
+            motion,
             silence,
             viewport: lh as f64,
             manual,
             direct: input.follow.direct,
-            speed: input.scroll.speed,
-            physics: (style == VisualStyle::Flow).then_some(ScrollPhysics {
-                spring: bloom::LINE_CHANGE_SPRING,
-                line_delay: bloom::LINE_DELAY,
-            }),
         });
         if self.scroller.jumped() {
             self.space.snap();

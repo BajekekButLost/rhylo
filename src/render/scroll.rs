@@ -1,10 +1,14 @@
 use std::collections::HashMap;
+use std::f64::consts::TAU;
 
-use super::effects::{SCROLL_CURVE, ripple_delay, spring_step};
+use super::effects::{SCROLL_CURVE, ripple_delay, scroll_duration, spring_step};
 use crate::anim::{Spring, physical};
 
 const MANUAL_FREQ: f64 = 5.0;
 const SPRING_REST: f64 = 0.0005;
+const RIGID_SPRING: (f64, f64, f64) = (1.0, TAU * TAU, 2.0 * TAU);
+const ARRIVED: f64 = 0.02;
+const ARRIVAL_STEPS: u32 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollPhysics {
@@ -12,12 +16,52 @@ pub struct ScrollPhysics {
     pub line_delay: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollMotion {
+    pub mode: ScrollMode,
+    pub speed: f64,
+    pub physics: Option<ScrollPhysics>,
+}
+
+impl ScrollMotion {
+    fn rate(&self) -> f64 {
+        self.speed.clamp(0.1, 5.0)
+    }
+
+    fn spring(&self) -> Option<(f64, f64, f64)> {
+        match (self.physics, self.mode) {
+            (Some(p), _) => Some(p.spring),
+            (None, ScrollMode::Rigid) => Some(RIGID_SPRING),
+            (None, ScrollMode::Ripple) => None,
+        }
+    }
+
+    pub fn duration(&self, silence: f64) -> f64 {
+        self.spring().map_or_else(|| scroll_duration(silence), settle_time) / self.rate()
+    }
+
+    fn progress(&self, share: f64) -> f64 {
+        match self.spring() {
+            Some(spring) => spring_step(share * settle_time(spring), spring).min(1.0),
+            None => SCROLL_CURVE.ease(share),
+        }
+    }
+
+    pub fn arrival_share(&self) -> f64 {
+        (0..ARRIVAL_STEPS)
+            .rev()
+            .map(|i| i as f64 / ARRIVAL_STEPS as f64)
+            .find(|&share| 1.0 - self.progress(share) > ARRIVED)
+            .map_or(0.0, |share| share + 1.0 / ARRIVAL_STEPS as f64)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Tween {
     from: f64,
     start: f64,
     duration: f64,
-    spring: Option<((f64, f64, f64), f64)>,
+    motion: ScrollMotion,
 }
 
 impl Tween {
@@ -25,10 +69,7 @@ impl Tween {
         if now <= self.start {
             return self.from;
         }
-        match self.spring {
-            Some((spring, rate)) => self.from * (1.0 - spring_step((now - self.start) * rate, spring).min(1.0)),
-            None => self.from * (1.0 - SCROLL_CURVE.ease((now - self.start) / self.duration)),
-        }
+        self.from * (1.0 - self.motion.progress((now - self.start) / self.duration))
     }
 
     fn done(&self, now: f64) -> bool {
@@ -71,13 +112,11 @@ pub struct ScrollInput<'a> {
     pub desired: f64,
     pub target: usize,
     pub tops: &'a [f64],
-    pub mode: ScrollMode,
+    pub motion: ScrollMotion,
     pub silence: f64,
     pub viewport: f64,
     pub manual: bool,
     pub direct: bool,
-    pub speed: f64,
-    pub physics: Option<ScrollPhysics>,
 }
 
 fn settle_time((mass, stiffness, damping): (f64, f64, f64)) -> f64 {
@@ -121,16 +160,14 @@ impl Scroller {
             desired,
             target,
             tops,
-            mode,
+            motion,
             silence,
             viewport,
             manual,
             direct,
-            speed,
-            physics,
         } = input;
-        let speed = speed.clamp(0.1, 5.0);
-        let (freq, damping) = physics.map_or((1.0, 1.0), |p| physical(p.spring));
+        let speed = motion.rate();
+        let (freq, damping) = physical(motion.spring().unwrap_or(RIGID_SPRING));
         (self.spring.frequency, self.spring.damping) = if manual { (MANUAL_FREQ, 1.0) } else { (freq * speed, damping) };
         self.tweens.retain(|_, t| !t.done(now));
         self.jumped = !self.initialized || (desired - self.base).abs() > viewport * 1.5;
@@ -142,7 +179,7 @@ impl Scroller {
             return;
         }
         let jump = self.jumped;
-        if manual || mode == ScrollMode::Rigid {
+        if manual || motion.mode == ScrollMode::Rigid {
             if jump || !manual {
                 self.tweens.clear();
             }
@@ -177,10 +214,7 @@ impl Scroller {
             return;
         }
         let old_base = self.base;
-        let duration = match physics {
-            Some(p) => settle_time(p.spring) / speed,
-            None => super::effects::scroll_duration(silence) / speed,
-        };
+        let duration = motion.duration(silence);
         let lo = tops.partition_point(|&y| y < old_base.min(desired) - viewport);
         let hi = tops.partition_point(|&y| y < old_base.max(desired) + viewport * 2.0);
         for (item, _) in tops.iter().enumerate().take(hi).skip(lo) {
@@ -190,7 +224,7 @@ impl Scroller {
                 self.tweens.remove(&item);
                 continue;
             }
-            let delay = match physics {
+            let delay = match motion.physics {
                 _ if !target_changed || item <= target => 0.0,
                 Some(p) => p.line_delay * (item - target) as f64 / speed,
                 None => ripple_delay(item - target) / speed,
@@ -201,7 +235,7 @@ impl Scroller {
                     from,
                     start: now + delay,
                     duration,
-                    spring: physics.map(|p| (p.spring, speed)),
+                    motion,
                 },
             );
         }
@@ -215,6 +249,56 @@ impl Scroller {
 mod tests {
     use super::*;
 
+    const PHYSICS: ScrollPhysics = ScrollPhysics { spring: (1.0, 100.0, 18.0), line_delay: 0.05 };
+
+    fn motion(mode: ScrollMode, speed: f64, physics: Option<ScrollPhysics>) -> ScrollMotion {
+        ScrollMotion { mode, speed, physics }
+    }
+
+    #[test]
+    fn arrival_matches_the_drawn_scroll() {
+        let tops = [0.0, 100.0];
+        let step = 1.0 / 240.0;
+        for mode in [ScrollMode::Rigid, ScrollMode::Ripple] {
+            for physics in [None, Some(PHYSICS)] {
+                for speed in [0.25, 1.0, 3.0] {
+                    for silence in [0.0, 1.0] {
+                        let motion = motion(mode, speed, physics);
+                        let arrival = motion.arrival_share() * motion.duration(silence);
+                        let mut s = Scroller::default();
+                        let mut now = 0.0;
+                        let mut arrived = None;
+                        let mut goal = 0.0;
+                        while now < 20.0 {
+                            s.update(ScrollInput {
+                                now,
+                                dt: step,
+                                desired: goal,
+                                target: (goal > 0.0) as usize,
+                                tops: &tops,
+                                motion,
+                                silence,
+                                viewport: 1000.0,
+                                manual: false,
+                                direct: false,
+                            });
+                            let left = 100.0 - s.base() + s.item_offset(1, now);
+                            if left.abs() > 2.0 {
+                                arrived = None;
+                            } else {
+                                arrived = arrived.or(Some(now));
+                            }
+                            goal = 100.0;
+                            now += step;
+                        }
+                        let drawn = arrived.unwrap() - step;
+                        assert!((drawn - arrival).abs() < 0.03 * motion.duration(silence), "{motion:?}: {drawn} {arrival}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn ripple_converges_to_target() {
         let tops = [0.0, 3.0, 6.0, 9.0, 12.0];
@@ -225,13 +309,11 @@ mod tests {
             desired,
             target,
             tops: &tops,
-            mode: ScrollMode::Ripple,
+            motion: motion(ScrollMode::Ripple, 1.0, None),
             silence: 0.5,
             viewport: 20.0,
             manual: false,
             direct: false,
-            speed: 1.0,
-            physics: None,
         };
         s.update(input(0.0, 0.0, 0));
         s.update(input(1.0, 3.0, 1));
@@ -243,7 +325,6 @@ mod tests {
     #[test]
     fn spring_ripple_cascades_by_line_delay() {
         let tops = [0.0, 3.0, 6.0, 9.0, 12.0];
-        let physics = ScrollPhysics { spring: (1.0, 100.0, 18.0), line_delay: 0.05 };
         let mut s = Scroller::default();
         let input = |now: f64, desired: f64, target: usize| ScrollInput {
             now,
@@ -251,13 +332,11 @@ mod tests {
             desired,
             target,
             tops: &tops,
-            mode: ScrollMode::Ripple,
+            motion: motion(ScrollMode::Ripple, 1.0, Some(PHYSICS)),
             silence: 0.5,
             viewport: 20.0,
             manual: false,
             direct: false,
-            speed: 1.0,
-            physics: Some(physics),
         };
         s.update(input(0.0, 0.0, 0));
         s.update(input(1.0, 3.0, 1));
@@ -274,13 +353,11 @@ mod tests {
             desired,
             target: 0,
             tops: &[0.0, 100.0],
-            mode: ScrollMode::Ripple,
+            motion: motion(ScrollMode::Ripple, 0.6, None),
             silence: 0.5,
             viewport: 1000.0,
             manual: true,
             direct,
-            speed: 0.6,
-            physics: None,
         }
     }
 
@@ -316,13 +393,11 @@ mod tests {
                     desired: tops[target],
                     target,
                     tops: &tops,
-                    mode,
+                    motion: motion(mode, 1.0, Some(ScrollPhysics { spring: (1.0, 100.0, 6.0), line_delay: 0.05 })),
                     silence: 0.5,
                     viewport: 800.0,
                     manual: false,
                     direct: false,
-                    speed: 1.0,
-                    physics: Some(ScrollPhysics { spring: (1.0, 100.0, 6.0), line_delay: 0.05 }),
                 });
                 let place = s.item_offset(3, frame as f64 / 60.0) - s.base();
                 assert!(mode == ScrollMode::Ripple || place <= last, "{last} -> {place} at frame {frame}");
@@ -342,13 +417,11 @@ mod tests {
             desired,
             target: 0,
             tops: &tops,
-            mode: ScrollMode::Rigid,
+            motion: motion(ScrollMode::Rigid, 1.0, None),
             silence: 0.5,
             viewport: 20.0,
             manual: false,
             direct: false,
-            speed: 1.0,
-            physics: None,
         };
         s.update(mk(0.0));
         s.update(mk(10.0));
