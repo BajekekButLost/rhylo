@@ -240,6 +240,7 @@ pub struct PixelRenderer {
     pub canvas: Canvas,
     layout: Option<PLayout>,
     scroller: Scroller,
+    height: Option<f32>,
     space: InterludeSpace,
     masks: HashMap<MaskKey, (Mask, f64)>,
     glows: HashMap<CacheKey, Mask>,
@@ -507,6 +508,7 @@ impl PixelRenderer {
             canvas: Canvas::new(1, 1),
             layout: None,
             scroller: Scroller::default(),
+            height: None,
             space: InterludeSpace::default(),
             masks: HashMap::new(),
             glows: HashMap::new(),
@@ -1043,13 +1045,25 @@ impl PixelRenderer {
         let kind = prepared.lyrics.kind;
         let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
         let (target, silence) = input.scroll_target(t);
-        let anchor = match look.focus {
+        let anchor_in = |height: f32| match look.focus {
             Some(f) => {
-                let bh = self.layout.as_ref().and_then(|l| l.blocks.iter().find(|b| b.item == target)).map_or(size, |b| b.height);
-                ((lh - bh).max(0.0) * f.clamp(0.0, 1.0)) as f64
+                let tall = |item: usize| self.layout.as_ref().and_then(|l| l.blocks.get(item)).map_or(size, |b| b.height);
+                let bh = match target.checked_sub(1).filter(|i| matches!(prepared.items[*i].kind, ItemKind::Interlude { .. })) {
+                    Some(opening) => tall(target).max(tall(opening)),
+                    None => tall(target),
+                };
+                ((height - bh).max(0.0) * f.clamp(0.0, 1.0)) as f64
             }
-            None => (lh * 0.4) as f64,
+            None => (height * 0.4) as f64,
         };
+        let anchor = anchor_in(lh);
+        let resized = self.height.replace(lh).filter(|old| *old != lh).map(|old| anchor_in(old) - anchor);
+        if let Some(by) = resized
+            && !input.follow.manual
+            && kind != SyncKind::Static
+        {
+            self.scroller.shift(by);
+        }
         let (total, credits_top) = {
             let l = self.layout.as_ref().unwrap();
             (l.total, l.credits_top)
@@ -1122,7 +1136,7 @@ impl PixelRenderer {
             let state = if kind == SyncKind::Static { State::Active } else { process::state(t, it.start, it.end) };
             let distance = item_idx.abs_diff(target);
             if let ItemKind::Interlude { start, end } = it.kind {
-                if state == State::Active {
+                if state == State::Active && spacing.has_room(item_idx) {
                     let dots = if style == VisualStyle::Flow { effects::bloom_dots(t, start, end) } else { effects::spring_dots(t, start, end) };
                     let spacing = size * 0.62;
                     let r0 = size * 0.17;
