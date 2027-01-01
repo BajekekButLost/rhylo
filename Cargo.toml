@@ -16,6 +16,7 @@ fancy-regex = "0.21.0"
 flate2 = "1.1.11"
 futures = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+log = { version = "0.4.35", features = ["std"] }
 quick-xml = "0.42.0"
 ratatui = "0.30.2"
 raw-window-handle = "0.6.2"
@@ -66,6 +67,7 @@ windows = { version = "0.62.2", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_Variant",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
