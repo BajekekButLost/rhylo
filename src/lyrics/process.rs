@@ -344,7 +344,7 @@ impl Prepared {
         self.stops.iter().rfind(|s| s.at <= t).map_or(0, |s| s.item)
     }
 
-    pub fn scroll_landing(&self, t: f64, arrival: impl Fn(usize) -> f64) -> usize {
+    pub fn scroll_landing(&self, t: f64, arrival: impl Fn(usize, usize) -> f64) -> usize {
         let mut item = 0;
         let mut next = 0;
         while let Some(stop) = self.stops.get(next)
@@ -353,7 +353,7 @@ impl Prepared {
             let mut land = next;
             while let Some(after) = self.stops.get(land + 1)
                 && stop.waited
-                && after.at - stop.at < arrival(self.stops[land].item)
+                && after.at - stop.at < arrival(item, self.stops[land].item)
             {
                 land += 1;
             }
@@ -567,7 +567,7 @@ mod tests {
     }
 
     fn landings(p: &Prepared, arrival: f64, times: &[f64]) -> Vec<usize> {
-        times.iter().map(|t| p.scroll_landing(*t, |_| arrival)).collect()
+        times.iter().map(|t| p.scroll_landing(*t, |_, _| arrival)).collect()
     }
 
     #[test]
@@ -612,7 +612,7 @@ mod tests {
             let mut changes: Vec<(f64, usize)> = vec![(f64::NEG_INFINITY, 0)];
             for i in 0..9000 {
                 let t = i as f64 / 1000.0;
-                let item = p.scroll_landing(t, |_| arrival);
+                let item = p.scroll_landing(t, |_, _| arrival);
                 let (at, last) = changes[changes.len() - 1];
                 if item != last {
                     assert!(item > last);
@@ -630,7 +630,7 @@ mod tests {
         assert!(p.stops.is_sorted_by(|a, b| a.at < b.at && a.item < b.item));
         for i in 0..160 {
             let t = i as f64 / 10.0;
-            assert_eq!(p.scroll_landing(t, |_| 0.0), p.scroll_target(t));
+            assert_eq!(p.scroll_landing(t, |_, _| 0.0), p.scroll_target(t));
         }
     }
 
@@ -735,7 +735,7 @@ mod tests {
                     let mut last = 0;
                     for i in 0..(length * 50.0) as usize {
                         let t = i as f64 * 0.02;
-                        let item = p.scroll_landing(t, |_| arrival);
+                        let item = p.scroll_landing(t, |_, _| arrival);
                         assert!(item >= last, "seed {seed}, {arrival}: {last} -> {item} at {t}");
                         assert!(item >= p.scroll_target(t), "seed {seed}, {arrival}: behind at {t}");
                         last = item;

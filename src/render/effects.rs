@@ -98,6 +98,8 @@ pub fn spring_step(tau: f64, (mass, stiffness, damping): (f64, f64, f64)) -> f64
 pub const SUNG_DIM_CURVE: CubicBezier = CubicBezier::new(0.39, 0.575, 0.565, 1.0);
 pub const LINE_TONE_CURVE: CubicBezier = CubicBezier::new(0.33, 0.0, 0.2, 1.0);
 pub const SCROLL_CURVE: CubicBezier = CubicBezier::new(0.4, 0.1, 0.0, 1.0);
+pub const QUICK_SCROLL_CURVE: CubicBezier = CubicBezier::new(0.4, 0.0, 0.0, 1.0);
+pub const QUICK_SCROLL_LIMIT: f64 = 1.5;
 pub const DOT_FILL_CURVE: CubicBezier = CubicBezier::new(0.0, 0.25, 1.0, 0.58);
 pub const BREATH_CURVE: CubicBezier = CubicBezier::new(0.5, 0.02, 0.42, 0.98);
 pub const DOT_EXIT_CURVE: CubicBezier = CubicBezier::new(0.25, 0.0, 1.0, 0.2);
@@ -318,6 +320,10 @@ pub fn bloom_dots(t: f64, start: f64, end: f64) -> [Dot; 3] {
 pub fn scroll_duration(silence: f64) -> f64 {
     let p = clamp01((silence - 0.2) / 0.55);
     lerp(0.48, 0.75, p)
+}
+
+pub fn quick_scroll_duration(distance_px: f64) -> f64 {
+    (distance_px.abs().sqrt() / 60.0).min(QUICK_SCROLL_LIMIT)
 }
 
 pub fn ripple_delay(rows_below: usize) -> f64 {
