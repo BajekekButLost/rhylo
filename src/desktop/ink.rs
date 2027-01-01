@@ -290,7 +290,7 @@ mod tests {
         let cells = Rect::new(0, 0, 88, 42);
         let cell = (12.0, 24.0);
         let lyrics = bench::song();
-        let mut gpu = gpu::Gpu::headless((64, 64), LYRICS_FORMAT).unwrap();
+        let mut gpu = gpu::Gpu::headless((64, 64), LYRICS_FORMAT, crate::config::GraphicsCard::Automatic).unwrap();
         println!("{}", gpu.adapter);
         for (style, highlight) in [(VisualStyle::Rise, None), (VisualStyle::Flow, None), (VisualStyle::Rise, Some(Rgb::new(1.0, 0.8, 0.3)))] {
             let appearance = AppearanceConfig { style, font_scale: 2.0, font_weight: 700, ..Default::default() };

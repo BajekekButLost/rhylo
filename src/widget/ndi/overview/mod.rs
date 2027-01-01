@@ -1,5 +1,6 @@
 mod gpu;
 mod look;
+pub(super) mod page;
 mod peers;
 mod screen;
 mod snapshot;

@@ -125,13 +125,16 @@ impl Gpu {
         })
     }
 
-    pub fn headless(size: (u32, u32), format: wgpu::TextureFormat) -> Result<Self> {
+    pub fn headless(size: (u32, u32), format: wgpu::TextureFormat, card: GraphicsCard) -> Result<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let adapter = futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            ..Default::default()
-        }))
-        .context("no graphics adapter is available")?;
+        let adapter = match chosen_card(&instance, card) {
+            Some(a) => a,
+            None => futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                ..Default::default()
+            }))
+            .context("no graphics adapter is available")?,
+        };
         let (device, queue) = open_device(&adapter)?;
         let info = adapter.get_info();
         log::info!("drawing off screen with {}", describe(&info));
@@ -249,6 +252,20 @@ fn describe_cards(adapters: &[wgpu::Adapter]) -> String {
     out
 }
 
+fn card_type(card: GraphicsCard) -> Option<wgpu::DeviceType> {
+    match card {
+        GraphicsCard::Automatic => None,
+        GraphicsCard::Integrated => Some(wgpu::DeviceType::IntegratedGpu),
+        GraphicsCard::Dedicated => Some(wgpu::DeviceType::DiscreteGpu),
+    }
+}
+
+fn chosen_card(instance: &wgpu::Instance, card: GraphicsCard) -> Option<wgpu::Adapter> {
+    let wanted = card_type(card)?;
+    let adapters = futures::executor::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    adapters.into_iter().filter(|a| a.get_info().device_type == wanted).min_by_key(|a| a.get_info().backend != NATIVE)
+}
+
 fn pick_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface, card: GraphicsCard) -> Option<wgpu::Adapter> {
     let adapters = futures::executor::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
     for a in &adapters {
@@ -256,11 +273,7 @@ fn pick_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface, card: Graphi
     }
     CARDS.get_or_init(|| describe_cards(&adapters));
     let screens = display_gpus();
-    let wanted = match card {
-        GraphicsCard::Automatic => None,
-        GraphicsCard::Integrated => Some(wgpu::DeviceType::IntegratedGpu),
-        GraphicsCard::Dedicated => Some(wgpu::DeviceType::DiscreteGpu),
-    };
+    let wanted = card_type(card);
     let rank = |a: &wgpu::Adapter| {
         let info = a.get_info();
         let backend = match info.backend {

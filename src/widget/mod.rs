@@ -1,5 +1,5 @@
 mod mouse;
-mod ndi;
+pub(crate) mod ndi;
 mod options;
 mod shared;
 mod socket;

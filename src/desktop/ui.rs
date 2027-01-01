@@ -82,6 +82,7 @@ pub enum Hit {
     CheckArea,
     CheckFrame,
     CheckDismiss,
+    Ndi(super::ndi_view::Command),
     Lab(super::lab::Press),
 }
 
@@ -416,6 +417,7 @@ pub struct Ui {
     pub nav_choice: Option<bool>,
     pub nav_narrow: Option<bool>,
     pub results: super::settings_view::Results,
+    pub ndi: super::ndi_view::Page,
     pub field_scroll: std::collections::HashMap<u64, f32>,
     pub placed_fields: Vec<super::field::Placed>,
     tips: Vec<(Rect, String)>,
@@ -491,6 +493,7 @@ impl Default for Ui {
             nav_choice: None,
             nav_narrow: None,
             results: Default::default(),
+            ndi: Default::default(),
             field_scroll: std::collections::HashMap::new(),
             placed_fields: Vec::new(),
             tips: Vec::new(),

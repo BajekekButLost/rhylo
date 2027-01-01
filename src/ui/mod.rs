@@ -2,6 +2,7 @@ pub mod covers;
 pub mod draw;
 pub mod keys;
 pub mod library;
+pub mod ndi_settings;
 pub mod onboarding;
 pub mod settings;
 pub mod settings_search;

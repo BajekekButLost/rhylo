@@ -8,7 +8,7 @@ mod dialogs;
 mod drops;
 mod field;
 pub(crate) mod gpu;
-mod icons;
+pub(crate) mod icons;
 mod ink;
 pub(crate) mod input;
 #[cfg(any(windows, test))]
@@ -20,6 +20,7 @@ pub(crate) mod logo;
 pub(crate) mod lyrics;
 mod menu;
 pub(crate) mod motion;
+pub(crate) mod ndi_view;
 mod notes_view;
 mod pacing;
 pub(crate) mod paint;
@@ -176,6 +177,8 @@ struct Shell {
     previews: previews::Previews,
     #[cfg(not(windows))]
     drops: Option<drops::Drops>,
+    #[cfg(not(windows))]
+    ndi: crate::widget::ndi::session::Host,
     icon: Option<logo::Variant>,
     intro: Option<intro::Intro>,
     cursor_hidden: bool,
@@ -237,6 +240,8 @@ impl Shell {
             previews,
             #[cfg(not(windows))]
             drops: None,
+            #[cfg(not(windows))]
+            ndi: Default::default(),
             icon: None,
             intro: None,
             cursor_hidden: false,
@@ -985,6 +990,12 @@ impl Shell {
                 Some(Hit::RowKey(row, code)) => self.app().overlay_key(row, code),
                 Some(Hit::Set(row, value)) => self.app().settings_direct(row, value),
                 Some(Hit::Link(url)) => input::open_url(&url),
+                #[cfg(not(windows))]
+                Some(Hit::Ndi(command)) => {
+                    if let Some(core) = self.core.as_mut() {
+                        self.ndi.command(command, &mut core.app);
+                    }
+                }
                 Some(Hit::Slider(row, track)) => {
                     self.ui.dragging = Some((row, track));
                     let f = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0) as f64;
@@ -1397,6 +1408,17 @@ impl ApplicationHandler<UserEvent> for Shell {
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
         app.tick(now);
+        #[cfg(not(windows))]
+        {
+            self.ndi.sync(app);
+            if app.showing_ndi() {
+                let page = self.ndi.page(app);
+                if page != self.ui.ndi {
+                    self.ui.ndi = page;
+                    app.dirty = true;
+                }
+            }
+        }
         if app.quit {
             if let Some(w) = self.window.as_ref() {
                 w.set_visible(false);
@@ -1472,6 +1494,7 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         #[cfg(not(windows))]
         {
+            self.ndi.close();
             self.drops = None;
         }
         self.lab = None;

@@ -1,4 +1,5 @@
 mod covers;
+pub mod mirror;
 pub mod sandbox;
 
 use std::sync::Arc;
@@ -47,6 +48,7 @@ const VOLUME_HOLD: Duration = Duration::from_millis(800);
 const VOLUME_SETTLE: Duration = Duration::from_millis(250);
 pub const VOLUME_STEP: f64 = 0.05;
 
+#[derive(Clone)]
 pub enum LyricsState {
     NoPlayer,
     NoTrack,
@@ -253,6 +255,8 @@ pub struct App {
     selection: u64,
     layers: (Vec<crate::overrides::Override>, Vec<crate::overrides::Override>),
     pub persist: bool,
+    mirrored: bool,
+    cfg_revision: u64,
     pub sandbox: Option<Box<sandbox::Sandbox>>,
     logged_cfg: Option<Box<Config>>,
     settings_log_due: Option<Instant>,
@@ -355,6 +359,8 @@ impl App {
             selection: 0,
             layers: (Vec::new(), Vec::new()),
             persist: true,
+            mirrored: false,
+            cfg_revision: 0,
             sandbox: None,
         };
         app.ensure_fonts();
@@ -386,6 +392,9 @@ impl App {
     }
 
     pub fn notify(&mut self, msg: impl Into<String>) {
+        if self.mirrored {
+            return;
+        }
         let msg = msg.into();
         log::debug!("showing “{msg}”");
         self.toast = Some((msg, Instant::now()));
@@ -393,7 +402,7 @@ impl App {
     }
 
     fn log_settings(&mut self, now: Instant) {
-        if self.settings_log_due.is_none_or(|at| now < at) {
+        if self.mirrored || self.settings_log_due.is_none_or(|at| now < at) {
             return;
         }
         self.settings_log_due = None;
@@ -632,6 +641,9 @@ impl App {
     }
 
     fn schedule_fetch(&mut self, delay: Duration) {
+        if self.mirrored {
+            return;
+        }
         self.generation += 1;
         self.lyrics = LyricsState::Waiting;
         self.fetch_due = Some(Instant::now() + delay);
@@ -639,6 +651,9 @@ impl App {
     }
 
     fn load_artwork(&mut self) {
+        if self.mirrored {
+            return;
+        }
         let wants = crate::front::desktop() || self.cfg.appearance.album_theming || (self.cfg.appearance.album_art && self.caps.kitty_graphics);
         let Some(url) = self.track.as_ref().and_then(|t| t.art_url.clone()) else {
             self.art_loading = None;
@@ -2025,7 +2040,7 @@ impl App {
     }
 
     fn watch_config(&mut self, now: Instant) {
-        if !self.cfg.general.live_reload || self.sandbox.is_some() || now < self.next_config_check {
+        if self.mirrored || !self.cfg.general.live_reload || self.sandbox.is_some() || now < self.next_config_check {
             return;
         }
         self.next_config_check = now + CONFIG_CHECK_EVERY;
@@ -2043,6 +2058,7 @@ impl App {
     }
 
     fn apply_changes(&mut self, old: &Config) {
+        self.cfg_revision += 1;
         let json = |v: &dyn erased::Json| v.json();
         crate::logs::hide(&self.cfg.providers.spicy_lyrics.api_key);
         if self.cfg.logs.level != old.logs.level {
@@ -2098,7 +2114,29 @@ impl App {
         } else if appearance_changed || lyrics_changed {
             self.cell.reset();
         }
+        if self.cfg.ndi.enabled != old.ndi.enabled || self.cfg.ndi.resolution != old.ndi.resolution {
+            self.resettle_settings(old);
+        }
         self.dirty = true;
+    }
+
+    pub fn showing_ndi(&self) -> bool {
+        let Overlay::Settings(state) = &self.overlay else { return false };
+        self.cfg.ndi.enabled
+            && state.page.is_none()
+            && state.sections(&self.cfg).get(state.section).is_some_and(|s| s.title == crate::ui::ndi_settings::SECTION)
+    }
+
+    fn resettle_settings(&mut self, old: &Config) {
+        let pixel = self.pixel_supported();
+        let (before, after) = (settings::sections(old, pixel), settings::sections(&self.cfg, pixel));
+        let open = match &mut self.overlay {
+            Overlay::Settings(s) => Some(s),
+            _ => None,
+        };
+        for state in open.into_iter().chain(self.settings_left.as_mut().map(|(s, _)| s)) {
+            state.resettle(&before, &after);
+        }
     }
 
     pub fn choose_player(&mut self, choice: usize) {

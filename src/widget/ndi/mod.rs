@@ -3,7 +3,9 @@ mod capture;
 mod meter;
 mod overview;
 mod sdk;
+pub mod session;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -14,9 +16,10 @@ use self::activity::{Activity, Change, IDLE_FPS, Mode, Monitor};
 use self::capture::{Capture, pack};
 use self::overview::{Feed, Lines, PUBLISH_EVERY, Pace, Rendering, Screen, Snapshot, Song, Stream, System};
 use self::sdk::Sender;
+use self::session::Report;
 use super::options::Options;
 use super::shared::{self, Core, Event, Outcome};
-use crate::desktop::frame_step;
+use crate::config::GraphicsCard;
 use crate::launch::Launch;
 use crate::player::PlayerEvent;
 
@@ -36,6 +39,7 @@ struct Ndi {
     feed: Option<Feed>,
     screen: Option<Screen>,
     next_publish: Instant,
+    report: Option<Arc<Report>>,
 }
 
 pub fn available() -> Result<()> {
@@ -45,13 +49,13 @@ pub fn available() -> Result<()> {
 pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
     let (core, events) = Core::start(opts, launch)?;
     shared::catch_signals();
-    serve(core, events, source, shared::stopped)
+    serve(core, events, source, GraphicsCard::Automatic, &shared::stopped, None)
 }
 
-fn serve(core: Core, events: channel::Channel<Event>, source: String, stopped: impl Fn() -> bool) -> Result<()> {
+fn serve(core: Core, events: channel::Channel<Event>, source: String, card: GraphicsCard, stop: &dyn Fn() -> bool, report: Option<Arc<Report>>) -> Result<()> {
     let (size, fps) = (core.opts.ndi_size(), core.opts.ndi_fps);
     let sender = Sender::new(&source, fps)?;
-    let capture = Capture::new(size)?;
+    let capture = Capture::new(size, card)?;
     let (counts, connections) = channel::channel::<u32>();
     let _watcher = sender.watch(move |count| {
         let _ = counts.send(count);
@@ -87,10 +91,14 @@ fn serve(core: Core, events: channel::Channel<Event>, source: String, stopped: i
         feed: None,
         screen: None,
         next_publish: now,
+        report,
     };
     n.apply();
+    if let Some(report) = n.report.as_ref() {
+        report.running();
+    }
     let result = loop {
-        if stopped() {
+        if stop() {
             break Ok(());
         }
         match event_loop.dispatch(n.core.timeout(), &mut n) {
@@ -122,6 +130,7 @@ impl Ndi {
         let now = Instant::now();
         if self.monitor.rest(now) {
             log::info!("NDI idle, no receiver left: {IDLE_FPS} fps");
+            self.capture.meter.settle(false);
         }
         self.core.resting = self.idle();
         self.core.tick(now);
@@ -158,8 +167,7 @@ impl Ndi {
     }
 
     fn step(&self) -> Duration {
-        let interval = self.core.interval;
-        frame_step(self.core.app.cfg.desktop.max_fps, interval).unwrap_or(Duration::from_secs_f64(interval))
+        self.core.step().unwrap_or(Duration::from_secs_f64(self.core.interval))
     }
 
     fn moving(&self) -> bool {
@@ -217,7 +225,17 @@ impl Ndi {
         }
     }
 
+    fn watch(&mut self, on: bool) {
+        let Some(report) = self.report.clone() else { return };
+        self.feed = on.then(|| Feed::start(self.capture.gpu.pci.clone()));
+        self.publish(Instant::now());
+        report.show(self.feed.clone());
+    }
+
     fn oversee(&mut self) {
+        if self.report.is_some() {
+            return;
+        }
         if !self.core.opts.ndi_overview {
             if self.screen.take().is_some() {
                 self.feed = None;
@@ -279,7 +297,14 @@ impl Ndi {
     }
 
     fn on_event(&mut self, ev: Event) {
-        let routine = matches!(ev, Event::Player(PlayerEvent::Position { seeked: false, .. } | PlayerEvent::Players(_)));
+        if let Event::Watch(on) = ev {
+            return self.watch(on);
+        }
+        let routine = match &ev {
+            Event::Player(e) => matches!(e, PlayerEvent::Position { seeked: false, .. } | PlayerEvent::Players(_)),
+            Event::Reflect(r) => r.routine(),
+            _ => false,
+        };
         let dirty = std::mem::take(&mut self.core.app.dirty);
         match self.core.on_event(ev) {
             Outcome::Done => {}
