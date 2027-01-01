@@ -479,7 +479,9 @@ The stream has a real alpha channel, so with `--background none` receivers that 
 
 It needs the NDI runtime, `libndi.so.6` (NDI 5 works too), which Rhylo loads when the widget starts. Install it from [ndi.video](https://ndi.video) or your distribution, e.g. `ndi-sdk` on the AUR. When it isn't on the library path, point `NDI_RUNTIME_DIR_V6` at its folder.
 
-`--size` needs a fixed width and height (1920x1080 with `--full`, unless you give one), and `--output`, `--layer`, `--anchor` and `--margin` are ignored. Nothing is drawn or sent while no receiver is connected. While a song plays, frames go out at `--ndi-fps`; while it's paused, a connected receiver still gets about 2 frames a second. A receiver that connects gets a frame right away. `ndi` can't change while the widget runs, but `size`, `ndi-fps`, `ndi-scale` and `ndi-overview` can, over the socket.
+`--size` needs a fixed width and height (1920x1080 with `--full`, unless you give one), and `--output`, `--layer`, `--anchor` and `--margin` are ignored. `ndi` can't change while the widget runs, but `size`, `ndi-fps`, `ndi-scale` and `ndi-overview` can, over the socket.
+
+While no receiver is connected, the source idles: it draws one frame a second while a song plays, plus one whenever something changes, and animated artwork stops playing, so it costs next to nothing. A receiver that connects gets a current picture right away, and the stream runs at `--ndi-fps` from then on. While the song is paused or nothing plays, a connected receiver gets at least one frame a second. The source goes back to idling 5 seconds after the last receiver left, so one that reconnects finds it still running.
 
 #### The overview in the terminal
 
@@ -584,7 +586,7 @@ Answers with the widget's state and what it is playing:
 {"ok": true, "name": "default", "socket": "/run/user/1000/rhylo/widget-default.sock", "mapped": true, "output": "DP-1", "size": [900, 200], "scale": 1.25, "visible": true, "shown": 1.0, "idle": false, "playing": true, "lyrics": "ready", "geometry": {"content": null, "clip": null, "radius": null, "opacity": 1.0}, "options": {"lines": "0", "font-size": "auto", …}, "track": {…}}
 ```
 
-With `--ndi`, `output` is `null`, `scale` is `--ndi-scale` and an `ndi` object adds the `source` name, the number of `connections`, the `resolution` sent, the `fps` and the graphics `adapter`. `lyrics` is `ready`, `loading`, `not-found`, `no-track`, `no-player` or `unsupported`; `idle` is true while paused or without lyrics; `shown` is how far the show/hide fade is; `track` has the same fields as [`now-playing --json`](#rhylo-now-playing).
+With `--ndi`, `output` is `null`, `scale` is `--ndi-scale` and an `ndi` object adds the `source` name, the `mode` (`idle` or `active`), the number of `connections`, the `resolution` sent, the `fps` set with `--ndi-fps`, the `target-fps` of the current mode, the `measured-fps` really sent and the graphics `adapter`. `lyrics` is `ready`, `loading`, `not-found`, `no-track`, `no-player` or `unsupported`; `idle` is true while paused or without lyrics; `shown` is how far the show/hide fade is; `track` has the same fields as [`now-playing --json`](#rhylo-now-playing).
 
 #### App commands
 

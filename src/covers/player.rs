@@ -84,9 +84,18 @@ struct Shared {
     child: Mutex<Option<Child>>,
     fetch: Mutex<Option<Child>>,
     ready: Mutex<Option<PathBuf>>,
+    decoder: Mutex<Option<thread::Thread>>,
 }
 
 impl Shared {
+    fn rouse(&self) {
+        if let Ok(slot) = self.decoder.lock()
+            && let Some(t) = slot.as_ref()
+        {
+            t.unpark();
+        }
+    }
+
     fn seats(&self) -> Vec<Arc<Seat>> {
         self.seats.lock().map(|s| s.clone()).unwrap_or_default()
     }
@@ -228,6 +237,7 @@ impl Player {
             if let Ok(mut seats) = shared.seats.lock() {
                 seats.push(seat.clone());
             }
+            shared.rouse();
             return Self { shared, seat };
         }
         let (source, file, meta) = (spec.source.clone(), spec.save.as_ref().map(|s| s.done.clone()), spec.meta);
@@ -253,7 +263,10 @@ impl Player {
             let _ = thread::Builder::new().name("rhylo-cover-fetch".into()).spawn(move || download(&inner, &url, &save, meta));
         }
         let inner = shared.clone();
-        let _ = thread::Builder::new().name("rhylo-cover".into()).spawn(move || run(&inner, spec));
+        let decoder = thread::Builder::new().name("rhylo-cover".into()).spawn(move || run(&inner, spec)).ok().map(|t| t.thread().clone());
+        if let Ok(mut slot) = shared.decoder.lock() {
+            *slot = decoder;
+        }
         Self { shared, seat }
     }
 
@@ -266,7 +279,9 @@ impl Player {
     }
 
     pub fn set_paused(&self, paused: bool) {
-        self.seat.paused.store(paused, Ordering::Relaxed);
+        if self.seat.paused.swap(paused, Ordering::Relaxed) && !paused {
+            self.shared.rouse();
+        }
     }
 
     pub fn started(&self) -> bool {
@@ -293,6 +308,7 @@ impl Drop for Player {
             return;
         }
         self.shared.stop.store(true, Ordering::Relaxed);
+        self.shared.rouse();
         kill(&self.shared.child);
         kill(&self.shared.fetch);
     }
@@ -463,7 +479,7 @@ fn pump(shared: &Shared, mut out: ChildStdout, meta: VideoMeta, streaming: bool)
         if shared.paused() {
             let since = Instant::now();
             while shared.paused() && !shared.stop.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(30));
+                thread::park();
             }
             if streaming && (since.elapsed() > STALE || shared.ready.lock().is_ok_and(|r| r.is_some())) {
                 return (count, true);
