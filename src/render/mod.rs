@@ -101,7 +101,7 @@ impl FrameInput<'_> {
 
     pub fn scroll_target(&self, t: f64) -> (usize, f64) {
         let prepared = self.prepared;
-        let target = prepared.scroll_target(t + self.scroll.lead_ms as f64 / 1000.0);
+        let target = prepared.scroll_target(t + self.scroll.lead_ms as f64 / 1000.0, self.scroll.hold_background);
         let silence = prepared
             .items
             .get(target)

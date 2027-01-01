@@ -37,6 +37,7 @@ pub struct Item {
     pub kind: ItemKind,
     pub start: f64,
     pub end: f64,
+    pub focus_end: f64,
     pub opposite: bool,
 }
 
@@ -196,6 +197,7 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
                 kind: ItemKind::Line(i),
                 start: 0.0,
                 end: 0.0,
+                focus_end: 0.0,
                 opposite: false,
             });
         }
@@ -230,6 +232,7 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
                     },
                     start: prev_end,
                     end: next_start,
+                    focus_end: next_start,
                     opposite: line.opposite,
                 });
             }
@@ -239,29 +242,40 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
             kind: ItemKind::Line(i),
             start: line.start,
             end: line.full_end(),
+            focus_end: line.full_end(),
             opposite: line.opposite,
         });
     }
+    release_background_focus(&lyrics, &mut items);
     Prepared { lyrics, items }
 }
 
-impl Prepared {
-    pub fn active_items(&self, t: f64) -> impl Iterator<Item = usize> + '_ {
-        self.items
-            .iter()
-            .enumerate()
-            .filter(move |(_, it)| t >= it.start && t < it.end)
-            .map(|(i, _)| i)
+fn release_background_focus(lyrics: &Lyrics, items: &mut [Item]) {
+    let mut next_start = f64::MAX;
+    for item in items.iter_mut().rev() {
+        if let ItemKind::Line(i) = item.kind {
+            let line = &lyrics.lines[i];
+            item.focus_end = item.end.min(line.primary_end().max(next_start));
+            if line.background_only {
+                continue;
+            }
+        }
+        next_start = next_start.min(item.start);
     }
+}
 
-    pub fn scroll_target(&self, t: f64) -> usize {
+impl Prepared {
+    pub fn scroll_target(&self, t: f64, hold_background: bool) -> usize {
         if self.items.is_empty() {
             return 0;
         }
         if self.lyrics.kind == SyncKind::Static {
             return 0;
         }
-        let active: Vec<usize> = self.active_items(t).collect();
+        let end = |it: &Item| if hold_background { it.end } else { it.focus_end };
+        let active: Vec<usize> = (0..self.items.len())
+            .filter(|i| t >= self.items[*i].start && t < end(&self.items[*i]))
+            .collect();
         match active.as_slice() {
             [] => self
                 .items
@@ -270,7 +284,7 @@ impl Prepared {
                 .unwrap_or(0),
             [one] => *one,
             [first, .., last] => {
-                let first_end = self.items[*first].end;
+                let first_end = end(&self.items[*first]);
                 let lookahead = self.items.get(first + 2).map(|it| it.start).unwrap_or(f64::MAX);
                 if first_end <= lookahead { *first } else { *last }
             }
@@ -322,8 +336,83 @@ mod tests {
         assert_eq!(p.items.len(), 5);
         assert!(matches!(p.items[0].kind, ItemKind::Interlude { .. }));
         assert!(matches!(p.items[3].kind, ItemKind::Interlude { .. }));
-        assert_eq!(p.scroll_target(7.2), 1);
-        assert_eq!(p.scroll_target(10.0), 3);
+        assert_eq!(p.scroll_target(7.2, false), 1);
+        assert_eq!(p.scroll_target(10.0, false), 3);
+    }
+
+    fn synced(lines: Vec<LyricLine>) -> Lyrics {
+        Lyrics {
+            kind: SyncKind::Syllable,
+            lines,
+            credits: Credits::default(),
+            language: None,
+            instrumental: false,
+        }
+    }
+
+    fn echoed(start: f64, end: f64, echo: (f64, f64)) -> LyricLine {
+        let mut l = line(start, end, "lead");
+        l.background.push(VocalGroup::single("(echo)".into(), echo.0, echo.1));
+        l.end = l.end.max(echo.1);
+        l
+    }
+
+    fn targets(p: &Prepared, hold: bool, times: &[f64]) -> Vec<usize> {
+        times.iter().map(|t| p.scroll_target(*t, hold)).collect()
+    }
+
+    #[test]
+    fn background_vocals_hold_the_scroll_only_when_asked() {
+        let l = synced(vec![echoed(0.0, 4.0, (4.0, 7.0)), line(5.0, 8.0, "b"), line(8.0, 9.0, "c")]);
+        let p = prepare(&l, opts());
+        let times = [3.0, 4.5, 5.0, 6.9, 7.5, 8.5];
+        assert_eq!(targets(&p, false, &times), [0, 0, 1, 1, 1, 2]);
+        assert_eq!(targets(&p, true, &times), [0, 0, 0, 0, 1, 2]);
+        assert_eq!(p.items[0].end, 7.0);
+    }
+
+    #[test]
+    fn primary_vocals_still_hold_the_scroll() {
+        let l = synced(vec![echoed(0.0, 6.0, (5.0, 9.0)), line(5.0, 8.0, "b"), line(8.0, 9.0, "c")]);
+        let p = prepare(&l, opts());
+        assert_eq!(targets(&p, false, &[5.5, 6.0, 7.0, 8.5]), [0, 1, 1, 2]);
+    }
+
+    #[test]
+    fn finished_lines_do_not_give_the_scroll_back_to_background_vocals() {
+        let l = synced(vec![echoed(0.0, 4.0, (4.0, 9.0)), line(5.0, 6.0, "b"), line(8.5, 10.0, "c")]);
+        let p = prepare(&l, opts());
+        assert_eq!(targets(&p, false, &[4.5, 5.5, 7.0, 8.7]), [0, 1, 1, 2]);
+    }
+
+    #[test]
+    fn background_only_lines_release_the_scroll_to_primary_lines() {
+        let mut only = line(4.0, 8.0, "(ooh)");
+        only.background_only = true;
+        let l = synced(vec![line(0.0, 4.0, "a"), only, line(6.0, 9.0, "b")]);
+        let p = prepare(&l, opts());
+        assert_eq!(targets(&p, false, &[3.0, 5.0, 6.0, 8.5]), [0, 1, 2, 2]);
+        assert_eq!(targets(&p, true, &[3.0, 5.0, 6.0, 8.5]), [0, 1, 1, 2]);
+    }
+
+    #[test]
+    fn background_only_lines_do_not_take_the_scroll_from_background_vocals() {
+        let mut only = line(5.0, 8.0, "(ooh)");
+        only.background_only = true;
+        let l = synced(vec![echoed(0.0, 4.0, (4.0, 7.0)), only, line(7.5, 9.0, "b")]);
+        let p = prepare(&l, opts());
+        assert_eq!(targets(&p, false, &[4.5, 6.0, 7.2, 7.6]), [0, 0, 1, 2]);
+    }
+
+    #[test]
+    fn interludes_over_background_vocals_take_the_scroll() {
+        let l = synced(vec![echoed(0.0, 4.0, (4.0, 6.5)), line(8.0, 9.0, "b")]);
+        let mut l = l;
+        l.lines[0].end = 4.0;
+        let p = prepare(&l, PrepareOptions { background_interludes: true, ..opts() });
+        assert!(matches!(p.items[1].kind, ItemKind::Interlude { .. }));
+        assert_eq!(targets(&p, false, &[3.0, 4.5, 7.0, 8.5]), [0, 1, 1, 2]);
+        assert_eq!(targets(&p, true, &[3.0, 4.5, 7.0, 8.5]), [0, 0, 1, 2]);
     }
 
     #[test]
@@ -379,7 +468,7 @@ mod tests {
         assert_eq!(p.items.len(), 2);
         assert!((p.items[0].end - 4.0).abs() < 1e-9);
         assert!((p.items[1].start - 4.0).abs() < 1e-9);
-        assert_eq!(p.scroll_target(4.5), 1);
+        assert_eq!(p.scroll_target(4.5, false), 1);
     }
 
     #[test]
