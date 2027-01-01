@@ -95,6 +95,8 @@ Values are checked the same way as in the settings screen:
 
 The window's own settings live under `desktop`, such as `desktop.scenery`, `desktop.textSize` or `desktop.windowOpacity`, and are listed in the `scenery`, `window`, `performance` and `animated-covers` tabs. They work from the shell even while you use `rhylo tui`.
 
+The app's [NDI output](README.md#ndi-output) lives under `ndi` (Linux only). `ndi.enabled` is listed in the `window` tab and turns it on or off in a running window right away; the rest is in the `ndi` tab. `ndi.width` and `ndi.height` only count while `ndi.resolution` is `custom`. `rhylo tui` doesn't stream.
+
 `appearance.preset` is a key of its own that applies a look preset (`rhylo` or `spicy-lyrics`). It reads `custom` when the look matches neither.
 
 `scroll.animation` is the old name for what `scroll.staggered` and `scroll.smooth` set now. Scripts can keep using it: `staggered` and `smooth` turn that one on and the other off, and it also takes `off` and `both`. In an existing config file, an old `"animation": "smooth"` turns Smooth scrolling on, while `"staggered"`, the old default, becomes the new default with both off.
@@ -472,6 +474,8 @@ These are for setups without a shell talking to the socket. To soften only where
 | `--ndi-fps <FPS>` | Frames per second sent while a song plays, 1 to 240. Default `60` |
 | `--ndi-scale <MULTIPLE>` | Stream at this multiple of `--size`, 0.25 to 4, like a display scale: `2` sends a 900x200 widget as 1800x400 with everything twice as big. Default `1` |
 | `--ndi-overview <on\|off>` | Show a [live overview](#the-overview-in-the-terminal) of the stream when the widget is started in a terminal. Default `on` |
+
+The app can stream by itself too, without a widget: turn on Settings → Window → NDI output, or run `rhylo settings set ndi.enabled on`. That stream follows the running app, and its options are the `ndi.*` [setting keys](#setting-keys). A widget and the app need different source names to run side by side.
 
 The stream has a real alpha channel, so with `--background none` receivers that keep alpha can lay the lyrics over their own picture. Rendering happens off screen on the GPU, so it runs without a Wayland session or a compositor, but it still needs the D-Bus session bus to see the players.
 

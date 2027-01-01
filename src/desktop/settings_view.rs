@@ -40,6 +40,7 @@ struct RowBox {
 pub struct Results {
     query: String,
     order: Vec<String>,
+    ndi: Option<crate::config::NdiResolution>,
     list: Vec<Found>,
     opens: u32,
 }
@@ -48,10 +49,12 @@ impl Results {
     fn refresh(&mut self, cfg: &crate::config::Config, state: &SettingsState) {
         let order = crate::providers::ordered_ids(cfg);
         let query = state.search.query();
-        if self.query != query || self.order != order {
+        let ndi = cfg.ndi.enabled.then_some(cfg.ndi.resolution);
+        if self.query != query || self.order != order || self.ndi != ndi {
             self.list = settings_search::search(cfg, state.pixel, query);
             self.query = query.to_string();
             self.order = order;
+            self.ndi = ndi;
         }
     }
 }
@@ -172,7 +175,12 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     }
     let total = y;
     let about = state.page.is_none() && secs[section].title == "About";
-    let lead = if about { HERO * s } else { 0.0 };
+    let ndi = (state.page.is_none() && secs[section].title == crate::ui::ndi_settings::SECTION).then(|| ui.ndi.clone());
+    let lead = match &ndi {
+        Some(page) => super::ndi_view::height(pen, page, list.w),
+        None if about => HERO * s,
+        None => 0.0,
+    };
     let updates = state.page.is_none() && secs[section].title == settings::UPDATES_SECTION;
     let notes_w = list.w - NOTES_PAD * 2.0 * s;
     let notes_h = match app.update_release().filter(|r| updates && !r.notes.is_empty()) {
@@ -206,6 +214,9 @@ pub fn draw(ui: &mut Ui, pen: &mut Pen, app: &mut App, full: Rect, ink: &Ink, op
     pen.edge = ui.scroll.edges(scroll_key, 28.0 * s);
     if about {
         hero(ui, pen, Rect::new(list.x, list.y - offset, list.w, lead), ink, fade);
+    }
+    if let Some(page) = &ndi {
+        super::ndi_view::draw(ui, pen, page, Rect::new(list.x, list.y - offset, list.w, lead), list, ink, fade);
     }
     pen.panel(card, &ink.pane(18.0 * s, s, 0.0).faded(fade));
     let sel_y = ui.motion.glide(motion::key("sel-y", section), sel_box.0, false);

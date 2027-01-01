@@ -18,6 +18,8 @@ use crate::providers::resolve::Resolution;
 use crate::render::Follow;
 use crate::state::State;
 use crate::update::{Release, Status as UpdateStatus};
+#[cfg(not(windows))]
+use crate::widget::ndi::session::Staged;
 
 const ABLE: Capabilities = Capabilities {
     can_control: true,
@@ -168,6 +170,8 @@ pub struct Sandbox {
     pub update: Release,
     pub update_error: Option<String>,
     pub offers: Result<Vec<Offer>, String>,
+    #[cfg(not(windows))]
+    pub ndi: Option<Staged>,
     updating: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -240,6 +244,8 @@ impl App {
             update: releases::own(),
             update_error: None,
             offers: Ok(Vec::new()),
+            #[cfg(not(windows))]
+            ndi: None,
             updating: None,
         }));
         self.sim_players();
@@ -343,12 +349,27 @@ impl App {
         if self.sandbox.is_some() {
             self.update = UpdateStatus::Idle;
         }
+        #[cfg(not(windows))]
+        if let Some(sandbox) = self.sandbox.as_mut() {
+            sandbox.ndi = None;
+        }
         self.update_dialog_due = false;
         self.overlay = Overlay::None;
         self.closing = None;
         self.toast = None;
         self.scrub = None;
         self.dirty = true;
+    }
+
+    #[cfg(not(windows))]
+    pub fn live_cfg(&self) -> &Config {
+        self.sandbox.as_ref().map_or(&self.cfg, |s| &s.live.cfg)
+    }
+
+    #[cfg(not(windows))]
+    pub fn staged_ndi(&self) -> Option<Staged> {
+        let staged = self.sandbox.as_ref()?.ndi.clone();
+        staged.or_else(|| (!self.live_cfg().ndi.enabled).then(|| Staged::running(0)))
     }
 
     pub(super) fn hold_player(&mut self, ev: PlayerEvent) -> Option<PlayerEvent> {

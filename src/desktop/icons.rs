@@ -61,7 +61,9 @@ impl Icon {
     pub const FILM: Icon = Icon('\u{e0d0}');
     pub const COPY: Icon = Icon('\u{e09e}');
     pub const SEARCH: Icon = Icon('\u{e151}');
-    pub const GAUGE:Icon = Icon('\u{e1bf}');
+    pub const GAUGE: Icon = Icon('\u{e1bf}');
+    pub const BROADCAST: Icon = Icon('\u{e142}');
+    pub const ACTIVITY: Icon = Icon('\u{e038}');
     pub const ROCKET: Icon = Icon('\u{e286}');
     pub const MESSAGE: Icon = Icon('\u{e117}');
     pub const SHIELD: Icon = Icon('\u{e1ff}');
@@ -86,6 +88,7 @@ impl Icon {
             "Appearance" => Icon::PALETTE,
             "Scenery" => Icon::SPARKLES,
             "Window" => Icon::WINDOW,
+            crate::ui::ndi_settings::SECTION => Icon::BROADCAST,
             "Performance" => Icon::GAUGE,
             "Animated covers" => Icon::FILM,
             "Scrolling" => Icon::SCROLL,

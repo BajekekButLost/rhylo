@@ -6,6 +6,7 @@ use std::time::Instant;
 use anyhow::Result;
 
 use super::meter::Meter;
+use crate::config::GraphicsCard;
 use crate::desktop::gpu::Gpu;
 use crate::desktop::renderer::{Frame, Renderer};
 use crate::desktop::text::Text;
@@ -100,8 +101,8 @@ pub fn pack(src: &[u8], width: u32, height: u32, dst: &mut [u8]) {
 }
 
 impl Capture {
-    pub fn new(size: (u32, u32)) -> Result<Self> {
-        let gpu = Gpu::headless(size, FORMAT)?;
+    pub fn new(size: (u32, u32), card: GraphicsCard) -> Result<Self> {
+        let gpu = Gpu::headless(size, FORMAT, card)?;
         let renderer = Renderer::new(&gpu);
         let (texture, view) = target(&gpu.device, gpu.size());
         Ok(Self {

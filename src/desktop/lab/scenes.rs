@@ -16,6 +16,8 @@ use crate::player::{MediaKind, PlayerEvent, Status};
 use crate::providers::{KNOWN_PROVIDERS, ProviderError, TrackQuery, lrclib, lrcmux, lrcred, local, spicy, spicy_sdk, unison};
 use crate::ui::keys::Action;
 use crate::update::Status as Update;
+#[cfg(not(windows))]
+use crate::widget::ndi::session::{Staged, Trouble};
 
 const FOREVER: Duration = Duration::from_secs(3600);
 const CLICKS_FROM: usize = 110;
@@ -35,6 +37,8 @@ pub enum Group {
     Providers,
     Spicy,
     #[cfg(not(windows))]
+    Ndi,
+    #[cfg(not(windows))]
     Widget,
 }
 
@@ -52,6 +56,8 @@ impl Group {
         Group::Providers,
         Group::Spicy,
         #[cfg(not(windows))]
+        Group::Ndi,
+        #[cfg(not(windows))]
         Group::Widget,
     ];
 
@@ -68,6 +74,8 @@ impl Group {
             Group::Covers => "Covers",
             Group::Providers => "Providers",
             Group::Spicy => "Spicy Lyrics check",
+            #[cfg(not(windows))]
+            Group::Ndi => "NDI output",
             #[cfg(not(windows))]
             Group::Widget => "Widget and NDI",
         }
@@ -87,6 +95,8 @@ impl Group {
             Group::Providers => "Which provider answers, how fast, and with which error.",
             Group::Spicy => "The check Spicy Lyrics sometimes asks for. This one is fake and contacts nobody.",
             #[cfg(not(windows))]
+            Group::Ndi => "What the NDI page in the settings can say. None of these starts or stops a real stream.",
+            #[cfg(not(windows))]
             Group::Widget => "Runs the widget next to this app. It follows your real player and only shows it.",
         }
     }
@@ -104,6 +114,8 @@ impl Group {
             Group::Covers => Icon::IMAGE,
             Group::Providers => Icon::LAYERS,
             Group::Spicy => Icon::SHIELD,
+            #[cfg(not(windows))]
+            Group::Ndi => Icon::BROADCAST,
             #[cfg(not(windows))]
             Group::Widget => Icon::MUSIC,
         }
@@ -399,6 +411,17 @@ pub const SCENES: &[Scene] = &[
     }),
 
     #[cfg(not(windows))]
+    scene(Group::Ndi, "Runtime missing", "Nothing to stream with", |s| ndi(s, Staged::failed(Trouble::Missing))),
+    #[cfg(not(windows))]
+    scene(Group::Ndi, "Name taken", "Another program uses the source name", |s| ndi(s, Staged::failed(Trouble::Taken(s.app.cfg.ndi.source_name())))),
+    #[cfg(not(windows))]
+    scene(Group::Ndi, "Stream failed", "It stopped on its own", |s| ndi(s, Staged::failed(Trouble::Crashed))),
+    #[cfg(not(windows))]
+    scene(Group::Ndi, "Waiting", "Running without a receiver", |s| ndi(s, Staged::running(0))),
+    #[cfg(not(windows))]
+    scene(Group::Ndi, "Live", "With one receiver", |s| ndi(s, Staged::running(1))),
+
+    #[cfg(not(windows))]
     scene(Group::Widget, "Widget", "Lyrics at the bottom of the screen", |s| s.order(Order::Spawn(&["--name", "test"]))),
     #[cfg(not(windows))]
     scene(Group::Widget, "Full widget", "Covers the screen, clicks go through", |s| s.order(Order::Spawn(&["--name", "test", "--full"]))),
@@ -443,6 +466,13 @@ fn settings(s: &mut Stage, title: &str) {
         state.item = 0;
         state.page = None;
     }
+}
+
+#[cfg(not(windows))]
+fn ndi(s: &mut Stage, staged: Staged) {
+    s.sandbox(|b| b.ndi = Some(staged));
+    s.tune(|c| c.ndi.enabled = true);
+    settings(s, crate::ui::ndi_settings::SECTION);
 }
 
 fn syncs(s: &mut Stage, answer: Answer) {

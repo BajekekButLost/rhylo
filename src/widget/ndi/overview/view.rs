@@ -26,7 +26,7 @@ fn bold(style: Style) -> Style {
     style.add_modifier(Modifier::BOLD)
 }
 
-fn uptime(d: Duration) -> String {
+pub(super) fn uptime(d: Duration) -> String {
     let s = d.as_secs();
     if s >= 86_400 {
         format!("{}d {:02}:{:02}:{:02}", s / 86_400, s / 3600 % 24, s / 60 % 60, s % 60)
@@ -35,7 +35,7 @@ fn uptime(d: Duration) -> String {
     }
 }
 
-fn grouped(n: u64) -> String {
+pub(super) fn grouped(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -47,11 +47,11 @@ fn grouped(n: u64) -> String {
     out
 }
 
-fn millis(d: Duration) -> String {
+pub(super) fn millis(d: Duration) -> String {
     format!("{:.1} ms", d.as_secs_f64() * 1000.0)
 }
 
-fn bytes(n: u64) -> String {
+pub(super) fn bytes(n: u64) -> String {
     let mb = n as f64 / 1_048_576.0;
     if mb >= 1024.0 { format!("{:.1} GB", mb / 1024.0) } else { format!("{mb:.0} MB") }
 }
@@ -60,7 +60,7 @@ fn percent(v: f32) -> String {
     if v < 9.95 && v.fract() != 0.0 { format!("{v:.1}%") } else { format!("{v:.0}%") }
 }
 
-fn speed(r: &Rendering) -> (String, Mood) {
+pub(super) fn speed(r: &Rendering) -> (String, Mood) {
     match r.pace {
         Pace::Idle if r.fps < 0.05 => ("idle, nothing moves".into(), Mood::Good),
         Pace::Idle => (format!("{:.1} fps, idle", r.fps), Mood::Good),
@@ -78,11 +78,11 @@ fn speed(r: &Rendering) -> (String, Mood) {
     }
 }
 
-fn missed(r: &Rendering) -> String {
+pub(super) fn missed(r: &Rendering) -> String {
     format!("{} late, {} dropped", grouped(r.late), grouped(r.dropped))
 }
 
-fn tally(s: &Stream) -> &'static str {
+pub(super) fn tally(s: &Stream) -> &'static str {
     match (s.program, s.preview) {
         (true, true) => "on program and preview",
         (true, false) => "on program",
@@ -99,7 +99,7 @@ fn receivers(s: &Stream) -> String {
     }
 }
 
-fn usage(own: Option<f32>, all: Option<f32>) -> String {
+pub(super) fn usage(own: Option<f32>, all: Option<f32>) -> String {
     match (own, all) {
         (Some(own), Some(all)) => format!("Rhylo {}, all {}", percent(own), percent(all)),
         (Some(own), None) => format!("Rhylo {}", percent(own)),
