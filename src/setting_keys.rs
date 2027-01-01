@@ -299,6 +299,14 @@ mod tests {
     }
 
     #[test]
+    fn lists_the_scroll_toggles_when_the_old_key_sets_them() {
+        let old = Config::default();
+        let mut new = old.clone();
+        apply(&mut new, &find(OLD_SCROLL_KEY).unwrap().item, "both").unwrap();
+        assert_eq!(changes(&old, &new), ["scroll.staggered = on", "scroll.smooth = on"]);
+    }
+
+    #[test]
     fn sets_values_like_the_app() {
         let mut cfg = Config::default();
         let set = |cfg: &mut Config, key: &str, v: &str| apply(cfg, &find(key).unwrap().item, v);
