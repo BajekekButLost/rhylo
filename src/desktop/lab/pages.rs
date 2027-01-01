@@ -369,7 +369,7 @@ fn header(kit: &mut Kit, page: Page, feed: &Feed, r: Rect) {
     };
     let max = (r.w * 0.4).max(80.0 * s);
     let state = kit.pen.fit(&state, 12.5, 600, max);
-    let w = kit.pen.measure(&state, 12.5, 600) + 34.0 * s;
+    let w = kit.pen.measure(&state, 12.5, 600) + 42.0 * s;
     let pill = Rect::new(live.x - GAP * s - w, r.y, w, h);
     kit.pen.panel(pill, &ink.well(h / 2.0, s));
     let dot = Rect::new(pill.x + 13.0 * s, pill.y + h / 2.0 - 4.0 * s, 8.0 * s, 8.0 * s);

@@ -229,6 +229,7 @@ pub const SCENES: &[Scene] = &[
     scene(Group::Messages, "Controls not allowed", "The player refuses them", |s| {
         s.app.sim(|p| p.caps.can_control = false);
         s.act(Action::PlayPause);
+        s.app.sim(|p| p.caps.can_control = true);
     }),
 
     scene(Group::Player, "Playing", "Everything works", |s| {

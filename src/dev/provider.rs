@@ -51,8 +51,8 @@ impl Plans {
         self.lock().lyrics = lyrics;
     }
 
-    pub fn reset(&self) {
-        self.lock().answers.clear();
+    pub fn reset(&self) -> bool {
+        !std::mem::take(&mut self.lock().answers).is_empty()
     }
 
     pub fn answer(&self, id: &'static str, answer: Answer) {

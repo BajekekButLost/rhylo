@@ -183,10 +183,14 @@ impl Shell {
                 return;
             }
             self.app().clear_stage();
+            let mut replay = None;
             if let Some(s) = self.app().sandbox.as_mut() {
-                s.plans.reset();
+                replay = s.plans.reset().then_some(s.player.at);
                 s.update_error = None;
                 s.player.pace = pace;
+            }
+            if let Some(at) = replay {
+                self.app().sim_song(at);
             }
             if let Some(lab) = self.lab.as_mut() {
                 lab.scene = Some(index);
