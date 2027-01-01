@@ -160,10 +160,8 @@ impl LyricLine {
     pub fn primary_end(&self) -> f64 {
         if self.background_only {
             self.start
-        } else if self.background.is_empty() {
-            self.full_end()
         } else {
-            self.lead.end
+            self.lead.syllables.last().map_or(self.lead.end, |s| s.end).max(self.start)
         }
     }
 
@@ -277,6 +275,19 @@ mod tests {
             background: vec![],
             background_only: false,
         }
+    }
+
+    #[test]
+    fn primary_vocals_end_with_the_last_lead_syllable() {
+        let mut l = line(31.0, 33.55, "lead");
+        l.background.push(VocalGroup::single("(echo)".into(), 31.9, 35.35));
+        (l.end, l.lead.end) = (35.35, 35.35);
+        l.normalize(true);
+        assert_eq!((l.primary_end(), l.full_end()), (33.55, 35.35));
+        l.background.clear();
+        assert_eq!((l.primary_end(), l.full_end()), (33.55, 35.35));
+        l.background_only = true;
+        assert_eq!(l.primary_end(), 31.0);
     }
 
     #[test]

@@ -776,6 +776,22 @@ mod tests {
     }
 
     #[test]
+    fn a_lead_end_that_covers_the_background_is_not_the_end_of_the_primary_vocals() {
+        let json = serde_json::json!({
+            "Type": "Syllable",
+            "Content": [{
+                "Type": "Vocal",
+                "Lead": {"Syllables": [{"Text": "go", "StartTime": 31.0, "EndTime": 33.5}], "StartTime": 31.0, "EndTime": 35.3},
+                "Background": [{"Syllables": [{"Text": "(hey)", "StartTime": 31.9, "EndTime": 35.3}], "StartTime": 31.9, "EndTime": 35.3}]
+            }],
+            "id": "x", "ids": {"spotify": "x"}, "source": "spicy_lyrics"
+        });
+        let body: Body = serde_json::from_value(json).unwrap();
+        let l = convert(body).unwrap();
+        assert_eq!((l.lines[0].primary_end(), l.lines[0].full_end()), (33.5, 35.3));
+    }
+
+    #[test]
     fn omits_attribution_for_commercial_sources() {
         let json = serde_json::json!({
             "Type": "Static", "Lines": [{"Text": "a"}], "id": "x", "ids": {"spotify": "x"},
