@@ -157,6 +157,11 @@ impl Ndi {
         let step = if self.idle() { idle_step() } else { Duration::from_secs_f64(self.core.interval) };
         let next = self.next_frame + step;
         self.next_frame = if next > now && !settle { next } else { now + step };
+        if self.idle()
+            && let Some(at) = self.core.next_scroll(now)
+        {
+            self.next_frame = self.next_frame.min(at.max(now + REFRESH_GAP));
+        }
         self.core.paced(now);
     }
 

@@ -606,6 +606,35 @@ mod tests {
     }
 
     #[test]
+    fn a_few_long_steps_finish_every_scroll() {
+        for mode in combos().into_iter().chain([ScrollMode::flow()]) {
+            for speed in [0.1, 1.0, 5.0] {
+                let mut s = Scroller::default();
+                let mut step = |now: f64, target: usize| {
+                    s.update(ScrollInput {
+                        now,
+                        dt: 20.0,
+                        desired: TOPS[target],
+                        target,
+                        tops: &TOPS,
+                        motion: ScrollMotion { mode, speed },
+                        silence: 0.5,
+                        viewport: 600.0,
+                        unit_px: 1.0,
+                        manual: false,
+                        direct: false,
+                    });
+                    (s.base() - s.item_offset(7, now), s.is_animating())
+                };
+                step(0.0, 1);
+                step(20.0, 3);
+                step(40.0, 3);
+                assert_eq!(step(60.0, 3), (300.0, false), "{mode:?} at speed {speed}");
+            }
+        }
+    }
+
+    #[test]
     fn flow_cascades_by_its_line_delay() {
         let mut rig = Rig::new(ScrollMode::flow(), 1.0);
         rig.run(1, 0.09);

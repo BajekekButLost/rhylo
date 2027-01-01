@@ -26,8 +26,9 @@ use crate::state::State;
 pub const IDLE_TICK: Duration = Duration::from_millis(250);
 pub const DEFAULT_INTERVAL: f64 = 1.0 / 60.0;
 const STATE_CHECK: Duration = Duration::from_secs(1);
+const SCROLL_MARGIN: Duration = Duration::from_millis(40);
 const SETTLE_STEPS: u32 = 3;
-const SETTLE_SECS: f64 = 2.0;
+const SETTLE_SECS: f64 = 20.0;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -170,6 +171,17 @@ impl Core {
         let dt = self.app.begin_frame(now);
         let dt = if self.animating { dt } else { dt.min(self.interval) };
         self.compose(gpu, renderer, scale, (dt, false), now);
+    }
+
+    pub fn next_scroll(&mut self, now: Instant) -> Option<Instant> {
+        if !self.app.clock.is_playing() {
+            return None;
+        }
+        let (prepared, _) = self.app.prepared()?;
+        let t = self.app.song_time(now) + self.app.follow.held + self.app.cfg.scroll.lead_ms as f64 / 1000.0;
+        let rate = self.app.snapshot.as_ref().map_or(1.0, |s| s.rate);
+        let wait = Duration::try_from_secs_f64((prepared.next_stop(t)? - t) / rate).ok()?;
+        now.checked_add(wait + SCROLL_MARGIN)
     }
 
     pub fn settle(&mut self, gpu: &Gpu, renderer: &mut Renderer, scale: f32, now: Instant) {

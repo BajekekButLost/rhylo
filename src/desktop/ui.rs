@@ -1836,10 +1836,9 @@ impl Ui {
         use std::f32::consts::{PI, TAU};
         let thick = size * 0.1;
         let ring = size / 2.0 - thick / 2.0;
-        let t = wall as f32;
-        let breathe = 0.5 - 0.5 * (t * 2.4).cos();
+        let breathe = 0.5 - 0.5 * (wall * 2.4).cos() as f32;
         let span = 0.16 * PI + 0.58 * PI * breathe;
-        let turn = (t * 1.25 * TAU + breathe * 0.9).rem_euclid(TAU);
+        let turn = ((wall * 1.25).fract() as f32 * TAU + breathe * 0.9).rem_euclid(TAU);
         pen.arc(cx, cy, ring, thick, 0.0, PI, ink.t(0.12));
         pen.arc(cx, cy, ring, thick, turn, span, ink.t(0.85));
     }
