@@ -3203,6 +3203,7 @@ dependencies = [
  "futures",
  "image",
  "libc",
+ "log",
  "quick-xml 0.42.0",
  "ratatui",
  "raw-window-handle",
