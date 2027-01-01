@@ -494,10 +494,6 @@ impl Shell {
         };
         let light = self.ui.scenery_light.clamp(0.0, 1.0);
         self.frame.scenery.look[1] = 1.0 - (1.0 - self.frame.scenery.look[1]) * light;
-        if let Some(intro) = self.intro.as_ref() {
-            let k = intro.revealed(now);
-            self.frame.overlay.fade((0, 0), k * k * (3.0 - 2.0 * k));
-        }
         self.animating = built.animating || moving || tinting || app.needs_animation() || self.intro.is_some();
         app.dirty = false;
         let Some(surface) = gpu.acquire() else {
