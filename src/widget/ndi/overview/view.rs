@@ -13,6 +13,7 @@ use crate::ui::draw::{fmt_time, truncate};
 
 const MARGIN: u16 = 2;
 const LABEL: usize = 11;
+const SYSTEM_LABEL: usize = 8;
 const PAIR_WIDTH: u16 = 70;
 const ROW_WIDTH: u16 = 124;
 const STATS_HEIGHT: u16 = 7;
@@ -56,7 +57,7 @@ pub(super) fn bytes(n: u64) -> String {
 }
 
 fn percent(v: f32) -> String {
-    if v < 9.95 { format!("{v:.1}%") } else { format!("{v:.0}%") }
+    if v < 9.95 && v.fract() != 0.0 { format!("{v:.1}%") } else { format!("{v:.0}%") }
 }
 
 pub(super) fn speed(r: &Rendering) -> (String, Mood) {
@@ -99,15 +100,16 @@ fn receivers(s: &Stream) -> String {
 
 pub(super) fn usage(own: Option<f32>, all: Option<f32>) -> String {
     match (own, all) {
-        (Some(own), Some(all)) => format!("Rhylo {}, system {}", percent(own), percent(all)),
+        (Some(own), Some(all)) => format!("Rhylo {}, all {}", percent(own), percent(all)),
         (Some(own), None) => format!("Rhylo {}", percent(own)),
-        (None, Some(all)) => format!("system {}", percent(all)),
+        (None, Some(all)) => format!("all {}", percent(all)),
         (None, None) => "not reported".into(),
     }
 }
 
 fn memory(s: &System) -> String {
-    let all = s.memory_all.map(|(used, total)| format!("system {} of {}", bytes(used), bytes(total)));
+    let gb = |n: u64| n as f64 / 1_073_741_824.0;
+    let all = s.memory_all.map(|(used, total)| format!("all {:.1}/{:.0} GB", gb(used), gb(total)));
     let parts: Vec<String> = s.memory.map(|m| format!("Rhylo {}", bytes(m))).into_iter().chain(all).collect();
     if parts.is_empty() { "not reported".into() } else { parts.join(", ") }
 }
@@ -116,7 +118,7 @@ fn rendering_rows(r: &Rendering, look: &Look) -> Vec<(&'static str, Value)> {
     let plain = look.ink(0.9);
     let (speed, mood) = speed(r);
     let frame = match r.frame {
-        Some(average) => format!("{}, {} at most", millis(average), millis(r.worst)),
+        Some(average) => format!("{}, max {}", millis(average), millis(r.worst)),
         None => "none yet".into(),
     };
     let missed_style = if r.late + r.dropped > 0 { look.mood(Mood::Warn) } else { plain };
@@ -150,12 +152,12 @@ fn system_rows(s: &System, look: &Look) -> Vec<(&'static str, Value)> {
     ]
 }
 
-fn write_rows(f: &mut Frame, look: &Look, area: Rect, rows: Vec<(&'static str, Value)>) {
-    let room = (area.width as usize).saturating_sub(LABEL);
+fn write_rows(f: &mut Frame, look: &Look, area: Rect, column: usize, rows: Vec<(&'static str, Value)>) {
+    let room = (area.width as usize).saturating_sub(column);
     let lines: Vec<Line> = rows
         .into_iter()
         .map(|(label, value)| {
-            let mut spans = vec![Span::styled(format!("{label:<LABEL$}"), look.ink(0.5))];
+            let mut spans = vec![Span::styled(format!("{label:<column$}"), look.ink(0.5))];
             spans.extend(value.into_iter().map(|(text, style)| Span::styled(truncate(&text, room), style)));
             Line::from(spans)
         })
@@ -197,7 +199,7 @@ impl Boxes {
         } else {
             Boxes::None
         };
-        if height >= wanted.height() + TOP_LEAST + 1 { wanted } else { Boxes::None }
+        if height > wanted.height() + TOP_LEAST { wanted } else { Boxes::None }
     }
 
     fn height(self) -> u16 {
@@ -228,18 +230,18 @@ fn draw_boxes(f: &mut Frame, s: &Snapshot, look: &Look, area: Rect, boxes: Boxes
         }
     };
     let inner = boxed(f, look, rendering, "Rendering");
-    write_rows(f, look, inner, rendering_rows(&s.rendering, look));
+    write_rows(f, look, inner, LABEL, rendering_rows(&s.rendering, look));
     let inner = boxed(f, look, stream, "NDI");
-    write_rows(f, look, inner, stream_rows(&s.stream, look));
+    write_rows(f, look, inner, LABEL, stream_rows(&s.stream, look));
     let inner = boxed(f, look, system, "System");
     let mut rows = system_rows(&s.system, look);
     if boxes == Boxes::Pair {
         let [left, right] = Layout::horizontal([Constraint::Ratio(1, 2); 2]).areas(inner);
         let memory = rows.split_off(2);
-        write_rows(f, look, left, rows);
-        write_rows(f, look, right, memory);
+        write_rows(f, look, left, SYSTEM_LABEL, rows);
+        write_rows(f, look, right, SYSTEM_LABEL, memory);
     } else {
-        write_rows(f, look, inner, rows);
+        write_rows(f, look, inner, LABEL, rows);
     }
 }
 
@@ -453,8 +455,8 @@ mod tests {
         let out = screen(&snapshot(), 80, 24);
         for text in [
             "HOST (Stream lyrics)", "● sending  1:02:14", "The Title", "The Artist", "The Album", "Local library · Word sync · Player", "The line being sung", "The line after it", "1:12", "4:03",
-            "59.9 of 60 fps", "2.1 ms, 4.0 ms at most", "1 late, 0 dropped", "1280×240", "Some Card", "2 · 192.168.1.20", "on program", "6.4.0.2", "BGRA with alpha", "214 302 frames", "Rhylo 3.1%, system 18%",
-            "system 11%", "Rhylo 212 MB", "q stop", "r reset counters",
+            "59.9 of 60 fps", "2.1 ms, max 4.0 ms", "1 late, 0 dropped", "1280×240", "Some Card", "2 · 192.168.1.20", "on program", "6.4.0.2", "BGRA with alpha", "214 302 frames", "Rhylo 3.1%, all 18%",
+            "all 11%", "Rhylo 212 MB, all 9.0/32 GB", "q stop", "r reset counters",
         ] {
             assert!(out.contains(text), "{text} is missing in\n{out}");
         }
@@ -497,6 +499,6 @@ mod tests {
         assert_eq!(uptime(Duration::from_secs(90_061)), "1d 01:01:01");
         assert_eq!(bytes(212 << 20), "212 MB");
         assert_eq!(bytes(3 << 29), "1.5 GB");
-        assert_eq!((percent(3.14), percent(9.96), percent(100.0)), ("3.1%".into(), "10%".into(), "100%".into()));
+        assert_eq!([0.0, 4.26, 9.96, 100.0].map(percent), ["0%", "4.3%", "10%", "100%"]);
     }
 }

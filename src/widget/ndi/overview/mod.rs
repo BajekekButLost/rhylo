@@ -58,7 +58,7 @@ impl Feed {
 
     pub fn publish(&self, snapshot: Snapshot, app: &App) {
         let mut state = self.shared.lock();
-        state.theme = Some(Theme::build(&app.cfg.appearance, app.artwork.as_ref().map(|a| a.palette), state.terminal));
+        state.theme = Some(app.terminal_theme(state.terminal));
         state.snapshot = Some(snapshot);
     }
 
