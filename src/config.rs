@@ -511,6 +511,7 @@ pub struct ScrollConfig {
     pub animation: ScrollAnimation,
     pub speed: f64,
     pub lead_ms: u32,
+    pub hold_background: bool,
     pub click_seek: ClickSeek,
 }
 
@@ -520,6 +521,7 @@ impl Default for ScrollConfig {
             animation: ScrollAnimation::Staggered,
             speed: 1.0,
             lead_ms: 250,
+            hold_background: false,
             click_seek: ClickSeek::Lines,
         }
     }
@@ -1316,6 +1318,13 @@ mod tests {
         assert_eq!(checked(20), 20);
         assert_eq!(checked(500), 20);
         assert_eq!(Config::parse("{}").unwrap().providers.spicy_lyrics.checked_results, 5);
+    }
+
+    #[test]
+    fn background_vocals_do_not_hold_the_scroll_in_older_configs() {
+        let hold = |json: &str| Config::parse(json).unwrap().scroll.hold_background;
+        assert!(!hold(r#"{"scroll":{"animation":"smooth","speed":1.5,"leadMs":100,"clickSeek":"words"}}"#));
+        assert!(hold(r#"{"scroll":{"holdBackground":true}}"#));
     }
 
     #[test]

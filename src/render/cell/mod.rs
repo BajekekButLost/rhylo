@@ -24,6 +24,7 @@ const BLOOM_FADE_COLS: f64 = 2.0;
 pub struct CellRenderer {
     layout: Option<(usize, LayoutOptions, Arc<Layout>)>,
     scroller: Scroller,
+    height: Option<u16>,
     anims: LineAnims,
     space: InterludeSpace,
     prepared_id: usize,
@@ -144,6 +145,7 @@ impl CellRenderer {
         {
             return l.clone();
         }
+        self.scroller.reset();
         let l = Arc::new(build(prepared, opts.clone()));
         self.layout = Some((prepared_id, opts, l.clone()));
         l
@@ -172,7 +174,15 @@ impl CellRenderer {
         let kind = prepared.lyrics.kind;
         let style = input.style();
         let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
-        let anchor = (area.height as f64 * 0.4).floor();
+        let anchor_in = |height: u16| (height as f64 * 0.4).floor();
+        let anchor = anchor_in(area.height);
+        let resized = self.height.replace(area.height).map(|old| anchor_in(old) - anchor);
+        if let Some(by) = resized
+            && !input.follow.manual
+            && kind != SyncKind::Static
+        {
+            self.scroller.shift(by);
+        }
         let (target, silence) = input.scroll_target(t);
         let mut spacing = self.space.settle(
             prepared,
@@ -307,8 +317,9 @@ impl CellRenderer {
                 let rx = x0 + row_x(row, content_w);
 
                 if row.kind == RowKind::Interlude {
-                    if let Some((_, it)) = item
+                    if let Some((i, it)) = item
                         && item_state == State::Active
+                        && spacing.has_room(i)
                         && let ItemKind::Interlude { start, end } = it.kind
                     {
                         let dots = if style == VisualStyle::Flow {
@@ -681,13 +692,50 @@ mod tests {
     use crate::theme::Theme;
 
     #[test]
+    fn resizing_keeps_the_followed_line_in_place() {
+        let lyrics = crate::lyrics::process::jumble::jumbled(3);
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true, hold_background: false });
+        let appearance = AppearanceConfig::default();
+        let theme = Theme::build(&appearance, None, None);
+        let lyrics_cfg = LyricsConfig::default();
+        let scroll_cfg = ScrollConfig::default();
+        let follow = Follow::default();
+        let mut renderer = CellRenderer::default();
+        for (i, (width, height)) in [(60, 20), (60, 40), (60, 24), (20, 24), (80, 30)].into_iter().enumerate() {
+            let area = Rect::new(0, 0, width, height);
+            let mut buf = Buffer::empty(area);
+            let input = FrameInput {
+                look: &crate::render::TextLook::APP,
+                prepared: &prepared,
+                t: 40.0,
+                length: 100.0,
+                wall: i as f64 / 60.0,
+                dt: 1.0 / 60.0,
+                theme: &theme,
+                appearance: &appearance,
+                lyrics: &lyrics_cfg,
+                scroll: &scroll_cfg,
+                follow: &follow,
+                screen_height: height,
+                show_cursor: false,
+                hover: &[],
+                press: None,
+                credit_source: None,
+            };
+            let info = renderer.render(&input, 1, area, &mut buf);
+            assert!(!renderer.scroller.is_animating(), "{width}x{height}");
+            assert!((renderer.scroller.base() - info.base).abs() < 1e-9, "{width}x{height}");
+        }
+    }
+
+    #[test]
     fn a_single_unsynced_line_keeps_its_top_margin() {
         let credits = Credits {
             provider: crate::providers::lrcmux::NAME.into(),
             ..Default::default()
         };
         let lyrics = crate::lyrics::formats::plain("only line", credits).unwrap();
-        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true });
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true, hold_background: false });
         let appearance = AppearanceConfig::default();
         let theme = Theme::build(&appearance, None, None);
         let lyrics_cfg = LyricsConfig::default();

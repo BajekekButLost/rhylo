@@ -294,7 +294,7 @@ mod tests {
         println!("{}", gpu.adapter);
         for (style, highlight) in [(VisualStyle::Rise, None), (VisualStyle::Flow, None), (VisualStyle::Rise, Some(Rgb::new(1.0, 0.8, 0.3)))] {
             let appearance = AppearanceConfig { style, font_scale: 2.0, font_weight: 700, ..Default::default() };
-            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true });
+            let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true, hold_background: false });
             let mut theme = Theme::build(&appearance, None, None);
             theme.paint = Background::None;
             let look = TextLook { highlight, ..TextLook::APP };

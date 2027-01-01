@@ -4,6 +4,7 @@ const SLACK: f64 = 0.02;
 const SEEK_GUARD: Duration = Duration::from_millis(3000);
 const STALE_JUMP: f64 = 1.2;
 const RECENT: usize = 4;
+const HELD_CORRECTION: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy)]
 struct Observation {
@@ -26,6 +27,7 @@ pub struct PlaybackClock {
     recent_values: Vec<f64>,
     display: f64,
     display_at: Instant,
+    reached: f64,
     pub smoothing: bool,
     pub snap_threshold: f64,
     pub duration: Option<f64>,
@@ -47,6 +49,7 @@ impl Default for PlaybackClock {
             recent_values: Vec::new(),
             display: 0.0,
             display_at: now,
+            reached: 0.0,
             smoothing: true,
             snap_threshold: 0.5,
             duration: None,
@@ -71,10 +74,18 @@ impl PlaybackClock {
         self.exact(position, at);
         self.display = self.raw(Instant::now());
         self.display_at = Instant::now();
+        self.reached = self.display;
+    }
+
+    pub fn switch_player(&mut self, position: f64, at: Instant, playing: bool, rate: f64) {
+        let reached = self.reached;
+        self.reset(position, at, playing, rate);
+        self.reached = reached;
     }
 
     pub fn jump(&mut self, position: f64, at: Instant) {
         self.sample(position, at, true);
+        self.reached = self.display;
     }
 
     fn arm_guard(&mut self, position: f64, at: Instant) {
@@ -243,6 +254,16 @@ impl PlaybackClock {
         self.display_at = now;
         self.display
     }
+
+    pub fn held_back(&mut self, now: Instant) -> f64 {
+        let shown = self.now(now);
+        let behind = self.reached - shown;
+        if behind > 0.0 && behind <= HELD_CORRECTION {
+            return behind;
+        }
+        self.reached = shown;
+        0.0
+    }
 }
 
 #[cfg(test)]
@@ -399,6 +420,64 @@ mod tests {
         assert!((c.raw(t0 + ms(400)) - 50.0).abs() < 1e-9);
         c.sample(50.0, t0 + ms(500), false);
         assert!((c.raw(t0 + ms(500)) - 50.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn small_corrections_do_not_take_the_scroll_back() {
+        let t0 = Instant::now();
+        let mut c = PlaybackClock::default();
+        c.reset(20.0, t0, true, 1.0);
+        let at = t0 + ms(5000);
+        assert_eq!(c.held_back(at), 0.0);
+        c.set_playing(false, 1.0, at);
+        c.sample(24.78, at, true);
+        assert!((c.held_back(at) - 0.22).abs() < 1e-9);
+        c.set_playing(true, 1.0, at);
+        let mut last = 0.0;
+        for step in 0..60u64 {
+            let now = at + ms(step * 16);
+            let held = c.held_back(now);
+            let follow = c.now(now) + held;
+            assert!(follow >= last - 1e-9, "{last} -> {follow}");
+            last = follow;
+        }
+        assert_eq!(c.held_back(at + ms(1000)), 0.0);
+    }
+
+    #[test]
+    fn a_correction_larger_than_the_hold_is_followed() {
+        let t0 = Instant::now();
+        let mut c = PlaybackClock::default();
+        c.reset(20.0, t0, false, 1.0);
+        assert_eq!(c.held_back(t0), 0.0);
+        c.sample(18.5, t0 + ms(100), false);
+        assert_eq!(c.held_back(t0 + ms(100)), 0.0);
+        c.sample(18.0, t0 + ms(200), false);
+        assert!((c.held_back(t0 + ms(200)) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_seek_in_the_app_is_never_held() {
+        let t0 = Instant::now();
+        let mut c = PlaybackClock::default();
+        c.reset(20.0, t0, false, 1.0);
+        c.held_back(t0);
+        c.jump(19.6, t0 + ms(100));
+        assert_eq!(c.held_back(t0 + ms(100)), 0.0);
+        c.sample(19.5, t0 + ms(150), true);
+        assert!((c.held_back(t0 + ms(150)) - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn switching_players_mid_song_keeps_the_hold() {
+        let t0 = Instant::now();
+        let mut c = PlaybackClock::default();
+        c.reset(20.0, t0, false, 1.0);
+        c.held_back(t0);
+        c.switch_player(19.7, t0 + ms(100), false, 1.0);
+        assert!((c.held_back(t0 + ms(100)) - 0.3).abs() < 1e-9);
+        c.reset(19.7, t0 + ms(200), false, 1.0);
+        assert_eq!(c.held_back(t0 + ms(200)), 0.0);
     }
 
     #[test]
