@@ -390,8 +390,16 @@ impl Shell {
                 r.start_intro(gpu);
             }
         }
-        let loaded = self.loaded();
         let scale = self.scale();
+        if self.core.as_mut().is_some_and(|c| std::mem::take(&mut c.app.replay_intro)) {
+            let mut intro = intro::Intro::new(scale, 1.0, true);
+            intro.saw_player();
+            self.intro = Some(intro);
+            if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
+                r.start_intro(gpu);
+            }
+        }
+        let loaded = self.loaded();
         let welcome = self.core.as_ref().and_then(|c| c.app.guide.as_ref()).is_some_and(|g| g.step == crate::ui::onboarding::Step::Welcome);
         self.ui.intro_hiding = self.intro.as_ref().is_some_and(|i| i.hides_content(now));
         let Some(intro) = self.intro.as_mut() else {
@@ -429,6 +437,7 @@ impl Shell {
         self.sync_logo();
         self.sync_intro(now);
         self.ui.intro_on = self.intro.is_some();
+        self.app().revealing = self.ui.intro_on && !self.ui.intro_hiding;
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
@@ -486,10 +495,6 @@ impl Shell {
         };
         let light = self.ui.scenery_light.clamp(0.0, 1.0);
         self.frame.scenery.look[1] = 1.0 - (1.0 - self.frame.scenery.look[1]) * light;
-        if let Some(intro) = self.intro.as_ref() {
-            let k = intro.revealed(now);
-            self.frame.overlay.fade((0, 0), k * k * (3.0 - 2.0 * k));
-        }
         self.animating = built.animating || moving || tinting || app.needs_animation() || self.intro.is_some();
         app.dirty = false;
         let Some(surface) = gpu.acquire() else {
