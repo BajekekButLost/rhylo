@@ -390,8 +390,16 @@ impl Shell {
                 r.start_intro(gpu);
             }
         }
-        let loaded = self.loaded();
         let scale = self.scale();
+        if self.core.as_mut().is_some_and(|c| std::mem::take(&mut c.app.replay_intro)) {
+            let mut intro = intro::Intro::new(scale, 1.0, true);
+            intro.saw_player();
+            self.intro = Some(intro);
+            if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
+                r.start_intro(gpu);
+            }
+        }
+        let loaded = self.loaded();
         let welcome = self.core.as_ref().and_then(|c| c.app.guide.as_ref()).is_some_and(|g| g.step == crate::ui::onboarding::Step::Welcome);
         self.ui.intro_hiding = self.intro.as_ref().is_some_and(|i| i.hides_content(now));
         let Some(intro) = self.intro.as_mut() else {

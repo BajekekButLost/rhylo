@@ -237,6 +237,7 @@ pub struct App {
     pub restart_into: Option<std::path::PathBuf>,
     pub fullscreen_toggle: bool,
     pub handoff: bool,
+    pub replay_intro: bool,
     config_stamp: Option<(std::time::SystemTime, u64)>,
     next_config_check: Instant,
     base: Config,
@@ -331,6 +332,7 @@ impl App {
             restart_into: None,
             fullscreen_toggle: false,
             handoff: false,
+            replay_intro: false,
             config_stamp,
             next_config_check: now + CONFIG_CHECK_EVERY,
             base,
@@ -1628,6 +1630,21 @@ impl App {
         if self.open_update_dialog() {
             self.dirty = true;
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn replay_update_intro(&mut self) -> bool {
+        if self.update.busy() || self.guide.is_some() {
+            return false;
+        }
+        self.update = UpdateStatus::Available(Release::sample());
+        self.overlay = Overlay::None;
+        self.closing = None;
+        self.toast = None;
+        self.update_dialog_due = true;
+        self.replay_intro = true;
+        self.dirty = true;
+        true
     }
 
     pub fn update_release(&self) -> Option<&Release> {
