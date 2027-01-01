@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod clips;
 pub mod provider;
 pub mod releases;
 pub mod songs;

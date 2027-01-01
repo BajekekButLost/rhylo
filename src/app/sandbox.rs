@@ -85,14 +85,23 @@ pub struct Simulated {
     pub pace: f64,
 }
 
+fn playlist() -> Vec<Song> {
+    vec![
+        Song::new("Test Song", Cover::Sunset, Some(songs::plain(SyncKind::Syllable))),
+        Song::new("Second Test Song", Cover::Ocean, Some(songs::duet())),
+        Song::new("Third Test Song", Cover::Colourful, Some(songs::background())),
+    ]
+}
+
 impl Simulated {
+    pub fn refill(&mut self) {
+        self.songs = playlist();
+        self.at = 0;
+    }
+
     fn new() -> Self {
         Self {
-            songs: vec![
-                Song::new("Test Song", Cover::Sunset, Some(songs::plain(SyncKind::Syllable))),
-                Song::new("Second Test Song", Cover::Ocean, Some(songs::duet())),
-                Song::new("Third Test Song", Cover::Colourful, Some(songs::background())),
-            ],
+            songs: playlist(),
             at: 0,
             info: player("Test player", "rhylo-test"),
             caps: Capabilities {
@@ -312,6 +321,10 @@ impl App {
         self.unmuted = None;
     }
 
+    pub fn forget_syncs(&mut self) {
+        self.sync_cache = None;
+    }
+
     pub fn clear_stage(&mut self) {
         crate::providers::spicy_sdk::pretend(None);
         if self.guide.take().is_some() || self.demo.is_some() {
@@ -482,6 +495,29 @@ impl App {
         }
         let status = self.snapshot.as_ref().map_or(Status::Playing, |s| s.status);
         self.sim_status(status);
+    }
+
+    pub fn sim_pace(&mut self, pace: f64) {
+        self.dirty = true;
+        let Some(s) = self.sandbox.as_mut() else { return };
+        s.player.pace = pace;
+        if self.demo.is_some() {
+            self.clock.set_playing(self.clock.is_playing(), pace, Instant::now());
+        } else if let Some(status) = self.snapshot.as_ref().map(|s| s.status) {
+            self.sim_status(status);
+        }
+    }
+
+    pub fn sim_nudge(&mut self, position: f64) {
+        self.clock.jump(position, Instant::now());
+        self.dirty = true;
+    }
+
+    pub fn live_lookup(&self) -> (Registry, Option<crate::player::TrackMeta>) {
+        match self.sandbox.as_ref() {
+            Some(s) => (s.live.registry.clone(), s.live.snapshot.as_ref().and_then(|s| s.track.clone())),
+            None => (self.registry.clone(), self.playing_track().cloned().filter(|_| self.demo.is_none())),
+        }
     }
 
     pub fn sim_players(&mut self) {

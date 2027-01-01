@@ -133,6 +133,11 @@ impl Intro {
         }
     }
 
+    pub fn starting(mut self, now: Instant) -> Self {
+        self.created = now;
+        self
+    }
+
     fn scaled(&self, d: Duration) -> Duration {
         d.mul_f32(self.stretch)
     }

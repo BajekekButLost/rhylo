@@ -26,6 +26,10 @@ struct Ndi {
     next_frame: Instant,
 }
 
+pub fn available() -> Result<()> {
+    sdk::available()
+}
+
 pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
     let size = opts.ndi_size();
     let fps = opts.ndi_fps;

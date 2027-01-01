@@ -82,6 +82,7 @@ pub enum Hit {
     CheckArea,
     CheckFrame,
     CheckDismiss,
+    Lab(super::lab::Press),
 }
 
 pub struct Ctx {
@@ -561,6 +562,42 @@ impl Ui {
             Some(Hit::Lyric(_) | Hit::Drag | Hit::Modal | Hit::GuideArea | Hit::MenuArea | Hit::PlayerArea | Hit::CheckArea | Hit::CheckFrame) | None => CursorIcon::Default,
             Some(_) => CursorIcon::Pointer,
         }
+    }
+
+    pub fn start(&mut self, dt: f64, cursor: Option<(f32, f32)>) {
+        self.hits.clear();
+        self.tips.clear();
+        self.fields.clear();
+        self.placed_fields.clear();
+        self.cursor = cursor;
+        self.motion.begin(dt, 1.0);
+        self.scroll.begin(dt);
+    }
+
+    pub fn lyric_rects(&self) -> impl Iterator<Item = Rect> + '_ {
+        self.lyric_marks.iter().map(|(r, _)| *r)
+    }
+
+    pub fn part_rects(&self) -> Vec<(&'static str, Rect)> {
+        let lyrics = self.lyric_slot.map(|(_, r, _)| r);
+        let canvas = self.lyrics.placed.filter(|_| lyrics.is_some()).map(|(r, _)| r);
+        let dock = Some(self.dock).filter(|_| self.docked && self.modal_rect.is_some());
+        let mut out: Vec<(&'static str, Rect)> = [
+            ("lyrics canvas", canvas),
+            ("lyrics", lyrics),
+            ("immersive cover", self.immersive),
+            ("progress", self.bar),
+            ("volume", self.volume_bar),
+            ("tour", self.guide_rect),
+            ("dialog", self.modal_rect),
+            ("dock", dock),
+            ("corner button", self.corner),
+        ]
+        .into_iter()
+        .filter_map(|(name, r)| Some((name, r?)))
+        .collect();
+        out.extend(self.avoid.iter().map(|r| ("kept clear", *r)));
+        out
     }
 
     fn hovered(&self, r: Rect, ctx: &Ctx) -> bool {

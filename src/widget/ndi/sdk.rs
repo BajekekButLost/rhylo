@@ -85,6 +85,10 @@ impl Api {
     }
 }
 
+pub fn available() -> Result<()> {
+    Api::load().map(drop)
+}
+
 pub struct Sender {
     api: Api,
     instance: Instance,

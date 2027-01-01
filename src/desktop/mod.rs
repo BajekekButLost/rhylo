@@ -14,6 +14,7 @@ pub(crate) mod input;
 #[cfg(any(windows, test))]
 pub(crate) mod installer;
 mod intro;
+mod lab;
 mod library_view;
 pub(crate) mod logo;
 pub(crate) mod lyrics;
@@ -86,6 +87,7 @@ pub enum UserEvent {
     Dropped(Vec<String>),
     Check,
     Avatar,
+    Lab(lab::Act),
 }
 
 pub fn run(launch: Launch, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -186,6 +188,7 @@ struct Shell {
     title: String,
     interval: f64,
     refresh_check: Instant,
+    lab: Option<Box<lab::Lab>>,
     error: Option<anyhow::Error>,
 }
 
@@ -200,6 +203,7 @@ impl Shell {
         let previews = previews::Previews::new(proxy.clone(), core.app.client.clone());
         let mut ui = Ui::default();
         ui.posters.wake_with(proxy.clone());
+        let lab = crate::dev::enabled().then(|| Box::new(lab::Lab::new()));
         Self {
             core: Some(core),
             display,
@@ -245,6 +249,7 @@ impl Shell {
             title: "Rhylo".to_string(),
             interval: DEFAULT_INTERVAL,
             refresh_check: now,
+            lab,
             error: None,
         }
     }
@@ -371,6 +376,9 @@ impl Shell {
     }
 
     fn loaded(&self) -> bool {
+        if self.lab.as_ref().is_some_and(|l| l.holds_intro(Instant::now())) {
+            return false;
+        }
         let Some(core) = self.core.as_ref() else { return true };
         let app = &core.app;
         if app.guide.as_ref().is_some_and(|g| g.step == crate::ui::onboarding::Step::Welcome) {
@@ -385,7 +393,7 @@ impl Shell {
     fn sync_intro(&mut self, now: Instant) {
         if self.core.as_ref().is_some_and(|c| c.app.handoff) {
             self.app().handoff = false;
-            self.intro = Some(intro::Intro::handoff());
+            self.intro = Some(intro::Intro::handoff().starting(now));
             if let (Some(gpu), Some(r)) = (self.gpu.as_ref(), self.renderer.as_mut()) {
                 r.start_intro(gpu);
             }
@@ -414,8 +422,14 @@ impl Shell {
         let size = self.gpu.as_ref().map(|g| g.size()).unwrap_or((1, 1));
         self.frame.intro = Some(intro.draw(now, (size.0 as f32, size.1 as f32), scale));    }
 
+    fn staged(&self, now: Instant) -> Instant {
+        self.lab.as_ref().map_or(now, |l| l.time.at(now))
+    }
+
     fn redraw(&mut self) {
         let now = Instant::now();
+        let staged = self.staged(now);
+        let expected = self.animating;
         if std::mem::take(&mut self.ui.tour.drop) {
             self.app().end_demo();
         }
@@ -427,7 +441,7 @@ impl Shell {
         self.ui.cover_expected = self.artwork.animated.expecting();
         self.ui.covers = self.artwork.animated.availability();
         self.sync_logo();
-        self.sync_intro(now);
+        self.sync_intro(staged);
         self.ui.intro_on = self.intro.is_some();
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
@@ -435,6 +449,7 @@ impl Shell {
         self.next_frame = self.pace.after(now, self.next_frame);
         let dt = app.begin_frame(now);
         let dt = if self.animating { dt } else { dt.min(self.interval) };
+        let dt = self.lab.as_mut().map_or(dt, |l| l.time.stretch(dt));
         let (Some(gpu), Some(renderer), Some(text)) = (self.gpu.as_mut(), self.renderer.as_mut(), self.text.as_mut()) else { return };
         let (w, h) = gpu.size();
         let playing = app.clock.is_playing();
@@ -444,7 +459,7 @@ impl Shell {
             scale,
             now,
             dt,
-            wall: now.saturating_duration_since(self.start).as_secs_f64(),
+            wall: staged.saturating_duration_since(self.start).as_secs_f64(),
             fullscreen: self.fullscreen,
             cursor: self.cursor,
             cursor_hidden: self.cursor_hidden,
@@ -477,6 +492,9 @@ impl Shell {
             };
             self.perf.draw(&mut pen, w as f32, self.ui.song_right, 16.0 * scale, &gpu.adapter, &stats);
         }
+        if let Some(lab) = self.lab.as_ref() {
+            lab.outline(text, &mut self.frame, &self.ui, scale);
+        }
         let opacity = if gpu.translucent { app.cfg.desktop.window_opacity.clamp(0.2, 1.0) } else { 1.0 };
         self.frame.scenery = self.scenery.uniform((w, h), &app.cfg.desktop, opacity);
         self.frame.scenery_step = app.cfg.desktop.scenery_quality.step();
@@ -487,11 +505,14 @@ impl Shell {
         let light = self.ui.scenery_light.clamp(0.0, 1.0);
         self.frame.scenery.look[1] = 1.0 - (1.0 - self.frame.scenery.look[1]) * light;
         if let Some(intro) = self.intro.as_ref() {
-            let k = intro.revealed(now);
+            let k = intro.revealed(staged);
             self.frame.overlay.fade((0, 0), k * k * (3.0 - 2.0 * k));
         }
         self.animating = built.animating || moving || tinting || app.needs_animation() || self.intro.is_some();
         app.dirty = false;
+        let limit = app.cfg.desktop.max_fps;
+        let resting = !self.focused && !self.fullscreen && app.cfg.desktop.unfocused_fps > 0;
+        let acquire_start = Instant::now();
         let Some(surface) = gpu.acquire() else {
             self.animating = true;
             return;
@@ -499,6 +520,7 @@ impl Shell {
         let view = surface.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let render_start = Instant::now();
         renderer.render(gpu, &mut self.frame, text, &view);
+        let present_start = Instant::now();
         let free = self.pace.is_free();
         let signal = self.window.as_ref().filter(|_| !free || !self.beacon.waiting());
         if let Some(window) = signal {
@@ -510,6 +532,13 @@ impl Shell {
             self.beacon.ask(now);
         }
         self.perf.record(now, now.saturating_duration_since(self.last_frame), build_time, render_start.elapsed());
+        if let Some(lab) = self.lab.as_mut() {
+            let marks = [now, build_start, acquire_start, render_start, present_start, Instant::now()];
+            let (pace, refresh) = (self.pace, self.interval);
+            lab.record(now.saturating_duration_since(self.last_frame), marks, expected, pace.fps(refresh), || {
+                lab::Drawing::of(gpu, &self.frame, scale, perf::pacing(pace, refresh, limit, resting))
+            });
+        }
         self.last_frame = now;
     }
 
@@ -1104,6 +1133,10 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+        let event = match event {
+            UserEvent::Lab(act) => return self.lab_act(act),
+            event => event,
+        };
         if let (UserEvent::Player(PlayerEvent::Active(_) | PlayerEvent::Error(_)), Some(intro)) = (&event, self.intro.as_mut()) {
             intro.saw_player();
         }
@@ -1132,11 +1165,17 @@ impl ApplicationHandler<UserEvent> for Shell {
                     d.finish();
                 }
             }
-            UserEvent::Check | UserEvent::Avatar => app.dirty = true,
+            UserEvent::Check | UserEvent::Avatar | UserEvent::Lab(_) => app.dirty = true,
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.window.as_ref().is_some_and(|w| w.id() != id) {
+            if self.lab.as_ref().is_some_and(|l| l.owns(id)) {
+                self.lab_event(event);
+            }
+            return;
+        }
         if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::MouseWheel { .. })
             && self.intro.as_ref().is_some_and(|i| i.hides_content(Instant::now()))
         {
@@ -1190,6 +1229,9 @@ impl ApplicationHandler<UserEvent> for Shell {
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state != ElementState::Pressed {
+                    return;
+                }
+                if self.lab_key(&event.logical_key, event.repeat, event_loop) {
                     return;
                 }
                 self.last_motion = Instant::now();
@@ -1333,6 +1375,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.measure_refresh();
             self.focused = self.window.as_ref().is_none_or(|w| w.has_focus());
         }
+        let lab_wake = self.lab_tick(now);
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;
         app.tick(now);
@@ -1340,6 +1383,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             if let Some(w) = self.window.as_ref() {
                 w.set_visible(false);
             }
+            app.drop_sandbox();
             app.state.save();
             event_loop.exit();
             return;
@@ -1387,7 +1431,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.present_freely(free, tearing);
         }
-        let mut wake = now + IDLE_TICK;
+        let mut wake = lab_wake.map_or(now + IDLE_TICK, |at| at.min(now + IDLE_TICK));
         if wants && !hidden {
             match self.pace.wait(now, self.next_frame, self.interval) {
                 Some(at) => wake = wake.min(at),
@@ -1412,7 +1456,9 @@ impl ApplicationHandler<UserEvent> for Shell {
         {
             self.drops = None;
         }
+        self.lab = None;
         if let Some(core) = self.core.as_mut() {
+            core.app.drop_sandbox();
             core.app.state.save();
         }
     }
