@@ -156,7 +156,8 @@ impl Ndi {
         self.core.paced(now);
     }
 
-    fn on_connections(&mut self, count: u32) {        match self.monitor.connected(count, Instant::now()) {
+    fn on_connections(&mut self, count: u32) {
+        match self.monitor.connected(count, Instant::now()) {
             Change::Woke => self.woken = true,
             Change::Joined => self.core.app.dirty = true,
             Change::None => {}
@@ -173,7 +174,9 @@ impl Ndi {
             }
             Outcome::Changed(_) => self.apply(),
         }
-        if self.core.app.dirty && !routine && self.idle() {
+        if self.idle() && routine {
+            self.core.app.dirty &= self.core.app.clock.is_playing();
+        } else if self.idle() && self.core.app.dirty {
             self.next_frame = self.next_frame.min(self.drawn + REFRESH_GAP);
         }
         self.core.app.dirty |= dirty;
