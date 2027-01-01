@@ -36,6 +36,24 @@ pub fn all() -> Vec<Setting> {
         .collect()
 }
 
+pub const OLD_SCROLL_KEY: &str = "scroll.animation";
+
+fn old_scroll_animation() -> Setting {
+    Setting {
+        group: "Scrolling".into(),
+        item: Item {
+            key: OLD_SCROLL_KEY,
+            label: "Animation".into(),
+            desc: "The old name for scroll.staggered and scroll.smooth, which can now be combined.".into(),
+            kind: Kind::Choice {
+                options: &["Off", "Staggered", "Smooth", "Both"],
+                get: |c| c.scroll.staggered as usize + 2 * c.scroll.smooth as usize,
+                set: |c, i| (c.scroll.staggered, c.scroll.smooth) = (i % 2 == 1, i >= 2),
+            },
+        },
+    }
+}
+
 pub fn find(key: &str) -> Result<Setting, String> {
     let want = normalize(key);
     let all = all();
@@ -45,7 +63,7 @@ pub fn find(key: &str) -> Result<Setting, String> {
         .filter(|s| !last.is_empty() && normalize(s.key()).rsplit('.').next().is_some_and(|k| k.contains(&last) || last.contains(k)))
         .map(Setting::key)
         .collect();
-    if let Some(s) = all.into_iter().find(|s| normalize(s.key()) == want) {
+    if let Some(s) = all.into_iter().chain([old_scroll_animation()]).find(|s| normalize(s.key()) == want) {
         return Ok(s);
     }
     similar.truncate(3);
@@ -227,6 +245,22 @@ pub fn is_default(cfg: &Config, item: &Item) -> bool {
     value(cfg, item, true) == value(&Config::default(), item, true)
 }
 
+pub fn changes(from: &Config, to: &Config) -> Vec<String> {
+    let order = |cfg: &Config| crate::providers::ordered_ids(cfg).join(",");
+    let mut out: Vec<String> = all()
+        .iter()
+        .filter(|s| s.key() != settings::PRESET_KEY && value(from, &s.item, true) != value(to, &s.item, true))
+        .map(|s| {
+            let shown = value(to, &s.item, false);
+            format!("{} = {}", s.key(), if shown.is_empty() { "nothing" } else { &shown })
+        })
+        .collect();
+    if order(from) != order(to) {
+        out.push(format!("{} = {}", crate::overrides::ORDER_KEY, order(to)));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +283,27 @@ mod tests {
         }
         assert!(all.iter().any(|s| s.key() == "appearance.fontScale"));
         assert!(all.iter().any(|s| s.key() == "providers.spicyLyrics.apiKey"));
+    }
+
+    #[test]
+    fn lists_changes_without_secrets() {
+        let old = Config::default();
+        assert!(changes(&old, &old).is_empty());
+        let mut new = old.clone();
+        new.desktop.text_size = 50.0;
+        new.providers.spicy_lyrics.api_key = "sl_sk_verysecret1234".into();
+        let listed = changes(&old, &new);
+        assert_eq!(listed.len(), 2);
+        assert!(listed.contains(&"desktop.textSize = 50".to_string()), "{listed:?}");
+        assert!(!listed.join(" ").contains("verysecret"));
+    }
+
+    #[test]
+    fn lists_the_scroll_toggles_when_the_old_key_sets_them() {
+        let old = Config::default();
+        let mut new = old.clone();
+        apply(&mut new, &find(OLD_SCROLL_KEY).unwrap().item, "both").unwrap();
+        assert_eq!(changes(&old, &new), ["scroll.staggered = on", "scroll.smooth = on"]);
     }
 
     #[test]

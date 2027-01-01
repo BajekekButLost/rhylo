@@ -20,7 +20,10 @@ pub fn prepare(temp: bool, legacy: Option<crate::migrate::Found>) -> Launch {
     let fresh = !Config::path().exists();
     let stamp = Config::stamp();
     let cfg = match Config::load() {
-        Ok(c) => c,
+        Ok(c) => {
+            log::info!("{}", if fresh { "there is no config file yet, starting with the defaults" } else { "config loaded" });
+            c
+        }
         Err(e) => crate::cli::fail(format!("{e:#}\nFix or delete the file to start with defaults.")),
     };
     Launch {
@@ -73,6 +76,8 @@ pub fn start(launch: Launch, caps: TermCaps) -> (Core, Channels) {
 impl Core {
     pub fn finish(mut self, front: &[&str]) {
         drop(self.server.take());
+        log::info!("quitting");
+        crate::logs::flush();
         if self.temp
             && let Some(dir) = config::base_dir()
         {
@@ -80,8 +85,7 @@ impl Core {
         }
         if let Some(path) = self.app.restart_into.take() {
             let e = crate::update::restart(&path, front);
-            eprintln!("rhylo: could not start {}: {e}", path.display());
-            std::process::exit(1);
+            crate::cli::fail(format!("could not start {}: {e}", path.display()));
         }
     }
 }

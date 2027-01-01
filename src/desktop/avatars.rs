@@ -50,7 +50,10 @@ pub fn get(url: &str) -> Option<Arc<RgbaImage>> {
     handle.spawn(async move {
         let slot = match fetch(&url).await {
             Some(img) => Slot::Ready(Arc::new(img)),
-            None => Slot::Failed,
+            None => {
+                log::debug!("could not load the avatar {url}");
+                Slot::Failed
+            }
         };
         if let Ok(mut slots) = SLOTS.lock() {
             slots.insert(url, slot);

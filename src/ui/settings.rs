@@ -3,17 +3,17 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, FPS_LIMITS, GraphicsCard, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
-    SCENERY_LIMITS, SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, SceneryQuality, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, UNFOCUSED_LIMITS, VisualStyle, WindowLayout,
+    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, FPS_LIMITS, GraphicsCard, HoverHighlight, ImmersiveCover, KEEP_LOG_DAYS, LogLevel, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
+    SCENERY_LIMITS, SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, SceneryQuality, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, UNFOCUSED_LIMITS, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
 use crate::ui::settings_search::{self, Search};
 use crate::ui::textedit::{Edit, TextEdit};
 
-pub const PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: real fonts with depth blur in the pixel renderer, an album-coloured gradient, syllables that grow on their own and a page that glides as one. Rhylo is the default look.";
-pub const CELL_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics brings the Spicy Lyrics look to text: an album-coloured gradient, glowing words and a page that glides as one. Rhylo is the default look.";
-pub const DESKTOP_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: glowing words, syllables that grow on their own and a page that glides as one. Rhylo is the default look.";
+pub const PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: real fonts with depth blur in the pixel renderer, an album-coloured gradient, glowing words and syllables that grow on their own. Rhylo is the default look.";
+pub const CELL_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics brings the Spicy Lyrics look to text: an album-coloured gradient and glowing words. Rhylo is the default look.";
+pub const DESKTOP_PRESET_DESC: &str = "Changes the look in one go. Spicy Lyrics matches the Spicy Lyrics extension: glowing words and syllables that grow on their own. Rhylo is the default look.";
 
 pub fn desktop_preset_item() -> Item {
     setting(PRESET_KEY, "Preset", DESKTOP_PRESET_DESC, Kind::Preset { pixel: false })
@@ -38,6 +38,9 @@ pub enum SettingsAction {
     Onboarding,
     Update,
     ClearSpicyCheck,
+    CopyLog,
+    CopyPreviousLog,
+    ClearLogs,
 }
 
 pub const UPDATES_SECTION: &str = "Updates";
@@ -1315,15 +1318,21 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
             title: "Scrolling",
             items: vec![
                 setting(
-                    "scroll.animation",
-                    "Animation",
-                    "Staggered: each line follows the one above it with a short delay, rippling down the screen. Smooth: the whole page glides as one.",
-                    Kind::Choice {
-                        options: &["Staggered", "Smooth"],
-                        get: |c| (c.scroll.animation == ScrollAnimation::Smooth) as usize,
-                        set: |c, i| {
-                            c.scroll.animation = if i == 1 { ScrollAnimation::Smooth } else { ScrollAnimation::Staggered }
-                        },
+                    "scroll.staggered",
+                    "Staggered scrolling",
+                    "Each line follows the one above it with a short delay, rippling down the screen, or up it when you go back. Flow always ripples in its own way.",
+                    Kind::Toggle {
+                        get: |c| c.scroll.staggered,
+                        set: |c, v| c.scroll.staggered = v,
+                    },
+                ),
+                setting(
+                    "scroll.smooth",
+                    "Smooth scrolling",
+                    "Lyrics glide to the next line and settle softly instead of moving there quickly. Works together with Staggered scrolling. Flow always uses its own motion.",
+                    Kind::Toggle {
+                        get: |c| c.scroll.smooth,
+                        set: |c, v| c.scroll.smooth = v,
                     },
                 ),
                 setting(
@@ -1352,6 +1361,15 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                         unit: "ms",
                         get: |c| c.scroll.lead_ms as f64,
                         set: |c, v| c.scroll.lead_ms = v as u32,
+                    },
+                ),
+                setting(
+                    "scroll.holdBackground",
+                    "Wait for background vocals",
+                    "Keep a line in focus until its background vocals end, even when the next line is already being sung. When off, the lyrics move on as soon as the next line starts.",
+                    Kind::Toggle {
+                        get: |c| c.scroll.hold_background,
+                        set: |c, v| c.scroll.hold_background = v,
                     },
                 ),
                 setting(
@@ -1723,6 +1741,41 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                         get: |c| c.general.live_reload,
                         set: |c, v| c.general.live_reload = v,
                     },
+                ),
+                setting(
+                    "logs.level",
+                    "Log level",
+                    "How much Rhylo writes to its log. Info covers starting up, players, songs, lyrics and every problem. Debug and Trace add details that help with tracking down a bug.",
+                    Kind::Choice {
+                        options: &["Off", "Errors only", "Warnings", "Info", "Debug", "Trace"],
+                        get: |c| LogLevel::ALL.iter().position(|l| *l == c.logs.level).unwrap_or(3),
+                        set: |c, i| c.logs.level = LogLevel::ALL[i.min(5)],
+                    },
+                ),
+                setting(
+                    "logs.keepDays",
+                    "Keep logs for",
+                    "Every launch writes a log of its own. Older ones are deleted when Rhylo starts.",
+                    Kind::Choice {
+                        options: &["1 day", "3 days", "1 week", "2 weeks", "1 month", "3 months", "Forever"],
+                        get: |c| if c.logs.keep_days == 0 { 6 } else { nearest(&KEEP_LOG_DAYS[..6], c.logs.keep_days) },
+                        set: |c, i| c.logs.keep_days = KEEP_LOG_DAYS[i.min(6)],
+                    },
+                ),
+                item(
+                    "Current log",
+                    "Copy everything Rhylo logged since it started, for example to paste into a bug report. API keys are left out; song titles and player names are not.",
+                    Kind::Action(SettingsAction::CopyLog),
+                ),
+                item(
+                    "Previous log",
+                    "Copy the log of the launch before this one, for example after Rhylo crashed.",
+                    Kind::Action(SettingsAction::CopyPreviousLog),
+                ),
+                item(
+                    "Clear logs",
+                    "Delete the logs of earlier launches. The current log and those of other running Rhylo windows and widgets stay.",
+                    Kind::Action(SettingsAction::ClearLogs),
                 ),
                 item(
                     "Welcome tour",
@@ -2153,7 +2206,7 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
                 }
             }
             Kind::Action(a) => match a {
-                SettingsAction::PickPlayer | SettingsAction::Onboarding | SettingsAction::Update => return SettingsOutcome::Action(*a),
+                SettingsAction::PickPlayer | SettingsAction::Onboarding | SettingsAction::Update | SettingsAction::CopyLog | SettingsAction::CopyPreviousLog => return SettingsOutcome::Action(*a),
                 _ => state.confirm = Some(*a),
             },
             Kind::Number { .. } | Kind::Info => {}

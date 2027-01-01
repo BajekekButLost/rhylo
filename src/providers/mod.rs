@@ -257,6 +257,7 @@ pub fn rate_limit_notice(limits: &[RateLimit], spicy_built_in_key: bool) -> Opti
 
 impl From<reqwest::Error> for ProviderError {
     fn from(e: reqwest::Error) -> Self {
+        log::warn!("request failed: {}", crate::logs::chain(&e));
         if e.is_decode() {
             ProviderError::Parse(e.to_string())
         } else {

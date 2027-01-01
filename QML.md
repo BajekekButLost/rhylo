@@ -163,7 +163,7 @@ RhyloLyrics {
 | `track` | What is playing, the same fields as `rhylo now-playing --json` (`title`, `cleanedTitle`, `artist`, `text`, `line`, `progress`, …), or `null`. `cleanedTitle` is the title without featured artists such as "(feat. …)" |
 | `hostWindow` | The window the component is in |
 
-The `failed(message)` signal fires when the widget refuses something, such as a value out of range. The message is also logged, like everything the widget prints, as `rhylo widget NAME: …` in `qs log`.
+The `failed(message)` signal fires when the widget refuses something, such as a value out of range. The message is also logged, like every error the widget prints, as `rhylo widget NAME: …` in `qs log`.
 
 ## The bar and popup example
 
@@ -345,7 +345,7 @@ If your window isn't a `PanelWindow` (a `PopupWindow` is placed by the composito
 
 **Nothing shows on GNOME.** GNOME has no `wlr-layer-shell`, so neither Quickshell's panels nor the widget can show; the widget says so and exits. Hyprland, Sway, KDE Plasma, niri, river and other wlroots-based compositors work.
 
-**Nothing shows at all.** Run `qs log` and look for `rhylo widget NAME:` lines. `rhylo` may not be on Quickshell's `PATH` (set `command`), or another widget with the same name is running. `rhylo widget --name test` in a terminal shows the errors directly.
+**Nothing shows at all.** Run `qs log` and look for `rhylo widget NAME:` lines. `rhylo` may not be on Quickshell's `PATH` (set `command`), or another widget with the same name is running. `rhylo widget --name test` in a terminal shows the errors directly. Each widget also writes a log file; `rhylo logs show widget-NAME` prints the newest one (see [CLI.md](CLI.md#rhylo-logs)).
 
 **The lyrics are a bit off from the item.** The canvas sits exactly where the window is when the window ignores other panels' reserved space. Bars that reserve their own space line up by themselves; other `PanelWindow`s around a reserved bar need `exclusionMode: ExclusionMode.Ignore`, as in the examples.
 

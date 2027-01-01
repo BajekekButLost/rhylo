@@ -72,7 +72,7 @@ fn lyric_frame_times() {
     let cells = Rect::new(0, 0, (COLUMN.0 / ROW * 2.0) as u16, (COLUMN.1 / ROW) as u16);
     for (style, manual) in [(VisualStyle::Rise, false), (VisualStyle::Rise, true), (VisualStyle::Flow, false), (VisualStyle::Flow, true)] {
         let appearance = AppearanceConfig { style, font_scale: 2.0, font_weight: 700, ..Default::default() };
-        let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: (style == VisualStyle::Flow).then_some(bloom::MAX_END_OFFSET), join_split_words: false, fix_background: false, background_interludes: true });
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: (style == VisualStyle::Flow).then_some(bloom::MAX_END_OFFSET), join_split_words: false, fix_background: false, background_interludes: true, hold_background: false });
         let mut theme = Theme::build(&appearance, None, None);
         theme.paint = Background::None;
         let mut renderer = PixelRenderer::new(load_fonts());
@@ -90,7 +90,7 @@ fn lyric_frame_times() {
                 appearance: &appearance,
                 lyrics: &LyricsConfig::default(),
                 scroll: &ScrollConfig::default(),
-                follow: &Follow { manual, direct: false, offset: (t - 3.0) * 20.0 },
+                follow: &Follow { manual, direct: false, offset: (t - 3.0) * 20.0, held: 0.0 },
                 screen_height: cells.height,
                 show_cursor: true,
                 hover: &[],

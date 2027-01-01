@@ -320,7 +320,8 @@ struct IntroGpu {
     uniform: wgpu::Buffer,
     frames: IntroFrames,
     fresh: bool,
-    group: Option<(u32, u32, wgpu::BindGroup)>,
+    stage: Option<((u32, u32), wgpu::TextureView)>,
+    group: Option<((u32, u32), bool, wgpu::BindGroup)>,
 }
 
 impl IntroGpu {
@@ -381,6 +382,7 @@ impl IntroGpu {
             uniform,
             frames,
             fresh: false,
+            stage: None,
             group: None,
         }
     }
@@ -407,10 +409,15 @@ impl IntroGpu {
         }
     }
 
-    fn bind(&mut self, device: &wgpu::Device, sampler: &wgpu::Sampler, t: &Targets) {
-        if self.group.as_ref().is_some_and(|g| (g.0, g.1) == t.size) {
+    fn bind(&mut self, device: &wgpu::Device, sampler: &wgpu::Sampler, t: &Targets, staged: bool) {
+        if staged && self.stage.as_ref().is_none_or(|s| s.0 != t.size) {
+            self.stage = Some((t.size, gpu::target(device, "intro-stage", t.size.0, t.size.1, SCENE_FORMAT)));
+            self.group = None;
+        }
+        if self.group.as_ref().is_some_and(|g| (g.0, g.1) == (t.size, staged)) {
             return;
         }
+        let front = self.stage.as_ref().filter(|_| staged).map_or(&t.scene, |s| &s.1);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("intro"),
             layout: &self.layout,
@@ -425,7 +432,7 @@ impl IntroGpu {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&t.scene),
+                    resource: wgpu::BindingResource::TextureView(front),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -441,7 +448,7 @@ impl IntroGpu {
                 },
             ],
         });
-        self.group = Some((t.size.0, t.size.1, group));
+        self.group = Some((t.size, staged, group));
     }
 }
 
@@ -1159,16 +1166,27 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
         }
+        let staged = frame.dim < 1.0 || !frame.overlay.quads.is_empty() || !frame.overlay.glyphs.is_empty();
         if let (Some(draw), Some(g)) = (frame.intro, self.intro.as_mut()) {
             g.prepare(&mut encoder);
-            g.bind(device, &self.sampler, t);
-            queue.write_buffer(&g.uniform, 0, bytemuck::bytes_of(&intro_uniform(&draw, size, frame.dim)));
+            g.bind(device, &self.sampler, t, staged);
+            queue.write_buffer(&g.uniform, 0, bytemuck::bytes_of(&intro_uniform(&draw, size)));
         }
         let intro = frame.intro.zip(self.intro.as_ref());
+        let backdrop = if blurred { &t.quad_blur } else { &t.quad_plain };
+        let overlay_at = (frame.scene.quads.len(), frame.scene.glyphs.len());
+        if staged && let Some((_, stage)) = intro.as_ref().and_then(|(_, g)| g.stage.as_ref()) {
+            let mut pass = begin(&mut encoder, stage, "intro-stage");
+            pass.set_pipeline(&self.pipes.copy_scene);
+            pass.set_bind_group(0, &t.scene_copy.1, &[]);
+            pass.draw(0..3, 0..1);
+            self.draw_layer(&mut pass, &frame.overlay, overlay_at.0, overlay_at.1, backdrop, false);
+        }
         {
             let mut pass = begin(&mut encoder, view, "final");
-            match intro.as_ref().and_then(|(d, g)| Some((d, g, &g.group.as_ref()?.2))) {
-                Some((_, g, group)) => {
+            let reveal = intro.as_ref().and_then(|(_, g)| Some((g, &g.group.as_ref()?.2)));
+            match reveal {
+                Some((g, group)) => {
                     pass.set_pipeline(&g.reveal);
                     pass.set_bind_group(0, group, &[]);
                 }
@@ -1188,8 +1206,9 @@ impl Renderer {
                     pass.draw(0..4, 0..1);
                 }
             }
-            let backdrop = if blurred { &t.quad_blur } else { &t.quad_plain };
-            self.draw_layer(&mut pass, &frame.overlay, frame.scene.quads.len(), frame.scene.glyphs.len(), backdrop, true);
+            if reveal.is_none() {
+                self.draw_layer(&mut pass, &frame.overlay, overlay_at.0, overlay_at.1, backdrop, true);
+            }
             if let Some((draw, g)) = intro.as_ref()
                 && draw.logo.is_some()
                 && let Some((_, _, group)) = g.group.as_ref()
@@ -1278,13 +1297,13 @@ impl Renderer {
     }
 }
 
-fn intro_uniform(d: &IntroDraw, size: (u32, u32), dim: f32) -> IntroUniform {
+fn intro_uniform(d: &IntroDraw, size: (u32, u32)) -> IntroUniform {
     let (logo, look) = match d.logo {
         Some(l) => (l.rect, [l.opacity.clamp(0.0, 1.0), l.blur.max(0.0), 0.0, 0.0]),
         None => ([0.0; 4], [0.0; 4]),
     };
     IntroUniform {
-        screen: [size.0 as f32, size.1 as f32, dim, if d.dark { 1.0 } else { 0.0 }],
+        screen: [size.0 as f32, size.1 as f32, if d.dark { 1.0 } else { 0.0 }, 0.0],
         reveal: [d.center[0], d.center[1], d.radius, d.edge],
         wave: [d.wave, d.glow, 0.0, 0.0],
         logo,

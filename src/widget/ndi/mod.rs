@@ -37,12 +37,14 @@ pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
 }
 
 fn serve(core: Core, events: channel::Channel<Event>, source: String, stopped: impl Fn() -> bool) -> Result<()> {
-    let sender = Sender::new(&source, core.opts.ndi_fps)?;
-    let capture = Capture::new(core.opts.ndi_size())?;
+    let (size, fps) = (core.opts.ndi_size(), core.opts.ndi_fps);
+    let sender = Sender::new(&source, fps)?;
+    let capture = Capture::new(size)?;
     let (counts, connections) = channel::channel::<u32>();
     let _watcher = sender.watch(move |count| {
         let _ = counts.send(count);
     })?;
+    log::info!("streaming “{source}” over NDI at {}x{} and {fps} fps, idle until a receiver connects", size.0, size.1);
     let mut event_loop: EventLoop<Ndi> = EventLoop::try_new().context("starting the event loop")?;
     let handle = event_loop.handle();
     handle
@@ -101,7 +103,9 @@ impl Ndi {
 
     fn after(&mut self) {
         let now = Instant::now();
-        self.monitor.rest(now);
+        if self.monitor.rest(now) {
+            log::info!("NDI idle, no receiver left: {IDLE_FPS} fps");
+        }
         self.core.resting = self.idle();
         self.core.tick(now);
         self.collect(now);
@@ -157,8 +161,12 @@ impl Ndi {
     }
 
     fn on_connections(&mut self, count: u32) {
+        log::info!("NDI receivers connected: {count}");
         match self.monitor.connected(count, Instant::now()) {
-            Change::Woke => self.woken = true,
+            Change::Woke => {
+                log::info!("NDI active: {} fps", self.core.opts.ndi_fps);
+                self.woken = true;
+            }
             Change::Joined => self.core.app.dirty = true,
             Change::None => {}
         }

@@ -117,7 +117,7 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 - **For the window**: a Wayland or X11 desktop and a graphics driver with Vulkan or OpenGL ES 3 (Mesa, or the NVIDIA driver). With more than one GPU, Rhylo draws on the one your screens are plugged into, unless you pick another in Settings → Performance. A sans-serif font such as Inter, Adwaita Sans, Noto Sans or DejaVu Sans; any other font can be chosen in Settings → Window.
 - **For `rhylo tui`**: a truecolor terminal. For the pixel renderer and cover art, the terminal also needs the kitty graphics protocol, such as kitty, Ghostty or WezTerm. It doesn't work inside tmux or screen. Without it, Rhylo uses the cell renderer and hides the settings that only work with images.
 - **A music player that speaks MPRIS**: Spotifast, Spotify, most browsers, mpv with an MPRIS plugin, and so on.
-- **Optional, for importing from the clipboard**: `wl-paste` (Wayland), `xclip` or `xsel`.
+- **Optional, for copying and for importing from the clipboard**: `wl-clipboard` (Wayland), `xclip` or `xsel`.
 - **Optional, for animated covers**: `ffmpeg`. Without it the window shows the still cover. The Choose file button for your own artwork also needs a desktop portal (`xdg-desktop-portal` with a file chooser such as `xdg-desktop-portal-gtk`); dropping a file or typing its path works without one.
 - **For Spicy Lyrics** (once it requires its human check): WebKitGTK 4.1 (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-0` on Debian and Ubuntu). A systemd user session with zram or swap keeps its memory use low while idle. Without WebKitGTK, Spicy Lyrics is skipped and the other providers keep working. See [Spicy Lyrics' human check](#spicy-lyrics-human-check).
 
@@ -317,9 +317,10 @@ Commands:
 - `library`: add, list, change, remove and use the syncs in your local library.
 - `now-playing`: print what's playing and the line being sung, once or continuously for status bars.
 - `update`: install the latest release, or build it from source.
+- `logs`: list, print and delete the log files.
 - `paths`: show where Rhylo keeps its files.
 
-Options choose other locations for the config file, the state file, the cache and the library (`--config`, `--state-file`, `--cache-dir`, `--library-dir`, `--base-directory`). Others start the app with temporary settings that are locked in the app and never saved (`--set`, `--renderer`, `--style`, `--preset`, `--player`, `--offset`, `--no-controls`).
+Options choose other locations for the config file, the state file, the cache and the library (`--config`, `--state-file`, `--cache-dir`, `--library-dir`, `--base-directory`). Others start the app with temporary settings that are locked in the app and never saved (`--set`, `--renderer`, `--style`, `--preset`, `--player`, `--offset`, `--no-controls`). `--log-level`, `--log-stdout` and `--log-file` control the log of one session.
 
 Every command, option and output format is described in **[CLI.md](CLI.md)**. `rhylo --help` and `rhylo <command> --help` list them too.
 
@@ -547,8 +548,8 @@ Press `m` to switch between them. If the terminal doesn't support kitty graphics
 
 #### Presets
 
-- **Rhylo**: the default look: pixel renderer, font size 2 rows, joined syllables, staggered scrolling that starts 250 ms ahead.
-- **Spicy Lyrics**: matches the Spicy Lyrics extension: real fonts and depth blur in the pixel renderer, an album-coloured gradient, a slightly larger font (2.2 rows), glowing words, syllables that grow on their own and a page that glides as one, with no scroll ahead. On terminals without kitty graphics, it brings the colours, glow and gliding page to the cell renderer.
+- **Rhylo**: the default look: pixel renderer, font size 2 rows, joined syllables, a quick scroll that starts 250 ms ahead.
+- **Spicy Lyrics**: matches the Spicy Lyrics extension: real fonts and depth blur in the pixel renderer, an album-coloured gradient, a slightly larger font (2.2 rows), glowing words, syllables that grow on their own and the extension's quick default scroll, with no scroll ahead. On terminals without kitty graphics, it brings the colours, glow and scroll to the cell renderer.
 
 When your look settings no longer match either preset, the Preset setting shows "custom".
 
@@ -588,10 +589,16 @@ In Settings → Appearance:
 
 In Settings → Scrolling:
 
-- **Animation**: `staggered` (each line follows the one above it, rippling down the screen) or `smooth` (the page glides as one).
-- **Speed**: how fast the lyrics move to the next line. Scrolling by hand always responds at the same speed.
+- **Staggered scrolling**: each line follows the one above it with a short delay, rippling down the screen. When you jump back to an earlier line, the ripple runs from the bottom up instead. Off by default.
+- **Smooth scrolling**: the lyrics glide to the next line and settle softly. Off by default. Turn on both for lines that glide one after another; with both off, the whole page moves over quickly, like Spicy Lyrics does by default. The Flow style always uses its own scroll, whatever these two are set to.
+- **Speed**: how fast the lyrics move to the next line, for every kind of scroll. Scrolling by hand always responds at the same speed.
 - **Scroll ahead**: start moving to a line slightly before it's sung.
+- **Wait for background vocals**: off by default, so the lyrics move on when the next line starts, even if the previous line's background vocals are still being sung; on keeps that line in focus until they end.
 - **Resume following after**: how long after you stop scrolling before the lyrics follow the song again (5 s by default).
+
+When two lines are sung at the same time and the second one would end while the lyrics are still moving to it, they go straight to the line after it instead of scrolling twice in a row. How long that takes follows the animation and its speed, so a faster scroll skips fewer lines.
+
+While a song plays, the lyrics only ever move forward, even when lines overlap or the sync lists them out of order. They go back when the song does, when you change the sync offset or Scroll ahead, or when they return from scrolling by hand. If your player corrects its position by a second or less, the lyrics wait for the song to catch up instead of jumping back.
 
 ### Lyrics options
 
@@ -637,6 +644,7 @@ Press `p` to pick from the players that are running right now.
 | `~/.local/share/rhylo/library/` | Your saved syncs: an `index.json` plus a copy of each file in its original format |
 | `~/.local/share/rhylo/artwork/` | The animated artwork you added yourself, one folder for each |
 | `~/.local/share/rhylo/spicy-webview/` | The Spicy Lyrics helper's web data (cookies, storage). Settings → Providers → Spicy Lyrics → Clear check deletes it |
+| `~/.local/state/rhylo/logs/` | A log file for every launch, kept for a week by default |
 | `$XDG_RUNTIME_DIR/rhylo.sock` | The socket the running app answers `rhylo` commands on |
 
 On Windows, the installed and the portable version share these:
@@ -649,6 +657,7 @@ On Windows, the installed and the portable version share these:
 | `%LOCALAPPDATA%\rhylo\state.json` | Per-track offsets, chosen syncs and the rest of the state |
 | `%LOCALAPPDATA%\rhylo\spicy-webview\` | The Spicy Lyrics helper's web data |
 | `%LOCALAPPDATA%\rhylo\cache\` | Cached lyrics, lookups and animated covers |
+| `%LOCALAPPDATA%\rhylo\logs\` | A log file for every launch, kept for a week by default |
 
 On the first start with these default paths, when `~/.config/rhylo/config.json` doesn't exist yet, Rhylo copies the settings, state and library of Lyrminal (its old name) from the matching `lyrminal` folders. Lyrminal's files are left as they are.
 
@@ -658,7 +667,15 @@ Settings are best changed in the app or with `rhylo settings`, but the file is p
 
 **Cache:** fetched lyrics are kept for 7 days by default (Settings → Cache, at most 30 because of Spicy Lyrics' terms). You can turn the cache off or clear it there.
 
+**Logs:** every launch writes its own log file, which starts with the version and your system details. Settings → About sets how much is logged and how long logs are kept (a week by default), and has buttons to copy the current or the previous log and to clear old ones. Rhylo started from a terminal prints its log there too. [CLI.md](CLI.md#rhylo-logs) has the commands and flags.
+
 ## Troubleshooting
+
+**Something doesn't work and you want to report it**
+
+- Click Copy next to Settings → About → Current log, or Previous log after a crash, and paste it into the [issue](https://github.com/BajekekButLost/rhylo/issues). `rhylo logs show` prints it if Rhylo doesn't start.
+- For more detail, set Settings → About → Log level to Debug first and make the problem happen again.
+- API keys are left out of the log, but it does name the songs you played and your music players.
 
 **"No player" or the wrong player is followed**
 
@@ -710,6 +727,8 @@ Settings are best changed in the app or with `rhylo settings`, but the file is p
 ## Privacy
 
 Rhylo has no account, no telemetry and no server of its own. It asks the lyrics providers for lyrics directly from your computer and checks GitHub for new releases unless you turn that off, so those services see your IP address like any website would.
+
+Rhylo's [log files](#files) name the songs you played. They stay on your computer, and nothing sends them anywhere.
 
 **Spicy Lyrics SDK:** Rhylo uses the Spicy Lyrics SDK. Its frame receives your IP address and technical details of your browser and connection, and passes them to Cloudflare Turnstile to check that a person is using Rhylo. Spicy Lyrics' [SDK Privacy Notice](https://developers.spicylyrics.org/privacy/sdk) explains what is collected and how to exercise your rights. Rhylo only gives the SDK the song it needs lyrics for. The SDK only runs once Spicy Lyrics requires it, and never while Spicy Lyrics is turned off.
 

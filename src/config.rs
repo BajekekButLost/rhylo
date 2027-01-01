@@ -23,6 +23,7 @@ pub struct Config {
     pub cache: CacheConfig,
     pub updates: UpdatesConfig,
     pub general: GeneralConfig,
+    pub logs: LogsConfig,
     pub desktop: DesktopConfig,
 }
 
@@ -292,6 +293,68 @@ impl Default for GeneralConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogLevel {
+    Off,
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl LogLevel {
+    pub const ALL: [LogLevel; 6] = [Self::Off, Self::Error, Self::Warn, Self::Info, Self::Debug, Self::Trace];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Error => "error",
+            Self::Warn => "warn",
+            Self::Info => "info",
+            Self::Debug => "debug",
+            Self::Trace => "trace",
+        }
+    }
+
+    pub fn filter(self) -> crate::logs::Filter {
+        use crate::logs::Filter;
+        match self {
+            Self::Off => Filter::Off,
+            Self::Error => Filter::Error,
+            Self::Warn => Filter::Warn,
+            Self::Info => Filter::Info,
+            Self::Debug => Filter::Debug,
+            Self::Trace => Filter::Trace,
+        }
+    }
+}
+
+pub const KEEP_LOG_DAYS: [u32; 7] = [1, 3, 7, 14, 30, 90, 0];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LogsConfig {
+    pub level: LogLevel,
+    pub keep_days: u32,
+}
+
+impl Default for LogsConfig {
+    fn default() -> Self {
+        Self {
+            level: LogLevel::Info,
+            keep_days: 7,
+        }
+    }
+}
+
+impl LogsConfig {
+    pub fn keep(&self) -> Option<std::time::Duration> {
+        (self.keep_days > 0).then(|| std::time::Duration::from_secs(u64::from(self.keep_days) * 86_400))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UpdatesConfig {
@@ -310,13 +373,6 @@ impl Default for UpdatesConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ScrollAnimation {
-    Staggered,
-    Smooth,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum ClickSeek {
     Off,
     Lines,
@@ -326,18 +382,22 @@ pub enum ClickSeek {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ScrollConfig {
-    pub animation: ScrollAnimation,
+    pub staggered: bool,
+    pub smooth: bool,
     pub speed: f64,
     pub lead_ms: u32,
+    pub hold_background: bool,
     pub click_seek: ClickSeek,
 }
 
 impl Default for ScrollConfig {
     fn default() -> Self {
         Self {
-            animation: ScrollAnimation::Staggered,
+            staggered: false,
+            smooth: false,
             speed: 1.0,
             lead_ms: 250,
+            hold_background: false,
             click_seek: ClickSeek::Lines,
         }
     }
@@ -748,7 +808,6 @@ impl Preset {
             d.appearance.font_scale = 2.2;
             d.appearance.glow = true;
             d.appearance.syllable_spacing = SyllableSpacing::Separate;
-            d.scroll.animation = ScrollAnimation::Smooth;
             d.scroll.lead_ms = 0;
         }
         let a = &mut cfg.appearance;
@@ -769,7 +828,8 @@ impl Preset {
         a.glow = da.glow;
         a.emphasis = da.emphasis;
         a.syllable_spacing = da.syllable_spacing;
-        cfg.scroll.animation = d.scroll.animation;
+        cfg.scroll.staggered = d.scroll.staggered;
+        cfg.scroll.smooth = d.scroll.smooth;
         cfg.scroll.speed = d.scroll.speed;
         cfg.scroll.lead_ms = d.scroll.lead_ms;
         cfg.lyrics.background_vocals = d.lyrics.background_vocals;
@@ -799,6 +859,8 @@ static STATE_FILE: OnceLock<PathBuf> = OnceLock::new();
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static LIBRARY_DIR: OnceLock<PathBuf> = OnceLock::new();
 static SOCKET: OnceLock<PathBuf> = OnceLock::new();
+static LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
+static LOG_STDOUT: OnceLock<bool> = OnceLock::new();
 
 pub fn set_base_dir(dir: PathBuf) {
     let _ = BASE_DIR.set(dir);
@@ -836,6 +898,26 @@ pub fn set_socket(path: PathBuf) {
     let _ = SOCKET.set(path);
 }
 
+pub fn set_log_file(path: PathBuf) {
+    let _ = LOG_FILE.set(path);
+}
+
+pub fn log_file() -> Option<PathBuf> {
+    LOG_FILE.get().cloned()
+}
+
+pub fn set_log_stdout(on: bool) {
+    let _ = LOG_STDOUT.set(on);
+}
+
+pub fn log_stdout() -> Option<bool> {
+    LOG_STDOUT.get().copied()
+}
+
+pub fn logs_dir() -> PathBuf {
+    state_dir().join("logs")
+}
+
 #[cfg(windows)]
 pub fn socket_path() -> PathBuf {
     let path = SOCKET.get().cloned().unwrap_or_else(|| state_dir().join("rhylo.sock"));
@@ -867,6 +949,10 @@ pub fn relaunch_args() -> Vec<std::ffi::OsString> {
     add("--cache-dir", CACHE_DIR.get());
     add("--library-dir", LIBRARY_DIR.get());
     add("--socket", SOCKET.get());
+    add("--log-file", LOG_FILE.get());
+    if let Some(on) = log_stdout() {
+        args.extend(["--log-stdout".into(), if on { "on" } else { "off" }.into()]);
+    }
     args
 }
 
@@ -967,6 +1053,9 @@ impl Config {
         if raw["providers"]["spicyLyrics"].get("useOwnKey").is_none() {
             cfg.providers.spicy_lyrics.use_own_key = !cfg.providers.spicy_lyrics.api_key.trim().is_empty();
         }
+        if raw["scroll"].get("smooth").is_none() {
+            cfg.scroll.smooth = raw["scroll"]["animation"] == "smooth";
+        }
         let checked = &mut cfg.providers.spicy_lyrics.checked_results;
         *checked = (*checked).clamp(*SPICY_CHECKED_RESULTS.start(), *SPICY_CHECKED_RESULTS.end());
         let keep = &mut cfg.providers.spicy_lyrics.keep_check_hours;
@@ -1043,6 +1132,33 @@ mod tests {
     }
 
     #[test]
+    fn logs_default_to_info_for_a_week() {
+        let logs = Config::parse("{}").unwrap().logs;
+        assert_eq!(logs.level, LogLevel::Info);
+        assert_eq!(logs.keep(), Some(std::time::Duration::from_secs(7 * 86_400)));
+        let set = Config::parse(r#"{"logs": {"level": "trace", "keepDays": 0}}"#).unwrap();
+        assert_eq!(set.logs.level, LogLevel::Trace);
+        assert_eq!(set.logs.keep(), None);
+        assert_eq!(Preset::detect(&set, true), Some(Preset::Rhylo));
+    }
+
+    #[test]
+    fn scroll_toggles_start_off_and_read_the_old_animation() {
+        let read = |scroll: &str| {
+            let s = Config::parse(&format!(r#"{{"scroll": {scroll}}}"#)).unwrap().scroll;
+            (s.staggered, s.smooth, s.speed)
+        };
+        assert_eq!(read("{}"), (false, false, 1.0));
+        assert_eq!(read(r#"{"animation": "staggered", "speed": 0.6}"#), (false, false, 0.6));
+        assert_eq!(read(r#"{"animation": "smooth", "speed": 0.6}"#), (false, true, 0.6));
+        assert_eq!(read(r#"{"animation": "smooth", "smooth": false, "staggered": true}"#), (true, false, 1.0));
+        assert_eq!(read(r#"{"staggered": true, "smooth": true}"#), (true, true, 1.0));
+        let saved = serde_json::to_value(Config::default()).unwrap();
+        assert!(saved["scroll"].get("animation").is_none());
+        assert_eq!(Config::parse("{}").unwrap().scroll.smooth, Config::default().scroll.smooth);
+    }
+
+    #[test]
     fn source_in_header_defaults_on_and_reads_off() {
         assert!(Config::parse("{}").unwrap().appearance.source_in_header);
         let off = Config::parse(r#"{"appearance": {"sourceInHeader": false}}"#).unwrap();
@@ -1100,6 +1216,13 @@ mod tests {
     }
 
     #[test]
+    fn background_vocals_do_not_hold_the_scroll_in_older_configs() {
+        let hold = |json: &str| Config::parse(json).unwrap().scroll.hold_background;
+        assert!(!hold(r#"{"scroll":{"animation":"smooth","speed":1.5,"leadMs":100,"clickSeek":"words"}}"#));
+        assert!(hold(r#"{"scroll":{"holdBackground":true}}"#));
+    }
+
+    #[test]
     fn presets_apply_and_are_detected() {
         let mut cfg = Config::default();
         cfg.providers.spicy_lyrics.api_key = "sl_sk_kept".into();
@@ -1108,7 +1231,7 @@ mod tests {
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::SpicyLyrics));
         assert_eq!(cfg.appearance.renderer, Renderer::Pixel);
         assert_eq!(cfg.appearance.syllable_spacing, SyllableSpacing::Separate);
-        assert_eq!(cfg.scroll.animation, ScrollAnimation::Smooth);
+        assert!(!cfg.scroll.staggered && !cfg.scroll.smooth);
         assert_eq!(cfg.scroll.lead_ms, 0);
         assert_eq!(cfg.appearance.font_scale, 2.2);
         assert!(cfg.appearance.glow);

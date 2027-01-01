@@ -86,7 +86,15 @@ async fn wait<T, F>(operation: Result<F>) -> Option<T>
 where
     F: IntoFuture<Output = Result<T>>,
 {
-    tokio::time::timeout(CALL_TIMEOUT, operation.ok()?.into_future()).await.ok()?.ok()
+    let failed = |e: windows::core::Error| log::debug!("the media controls gave an error: {e}");
+    let operation = operation.map_err(failed).ok()?;
+    match tokio::time::timeout(CALL_TIMEOUT, operation.into_future()).await {
+        Ok(result) => result.map_err(failed).ok(),
+        Err(_) => {
+            log::debug!("the media controls didn't answer in time");
+            None
+        }
+    }
 }
 
 fn subscribe(session: &Session, bus: &str, tx: &Events) -> [Option<i64>; 3] {
@@ -347,7 +355,13 @@ impl Names {
 }
 
 fn list(manager: &Manager) -> Vec<(String, Session)> {
-    let Ok(sessions) = manager.GetSessions() else { return Vec::new() };
+    let sessions = match manager.GetSessions() {
+        Ok(sessions) => sessions,
+        Err(e) => {
+            log::warn!("the media controls didn't list their players: {e}");
+            return Vec::new();
+        }
+    };
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<(String, Session)> = sessions
         .into_iter()
@@ -407,6 +421,7 @@ pub async fn run(mut cfg: PlayerConfig, mut commands: mpsc::UnboundedReceiver<Pl
     loop {
         match wait(Manager::RequestAsync()).await {
             Some(manager) => {
+                log::info!("connected to the Windows media controls");
                 if follow(&manager, &mut cfg, &mut commands, &out).await.is_none() {
                     return;
                 }

@@ -72,7 +72,11 @@ impl Api {
         let lib = candidates()
             .into_iter()
             .filter_map(|p| CString::new(p.into_os_string().into_encoded_bytes()).ok())
-            .map(|p| unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) })
+            .map(|p| {
+                let lib = unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+                log::info!("NDI runtime {}: {}", p.to_string_lossy(), if lib.is_null() { "not there" } else { "loaded" });
+                lib
+            })
             .find(|h| !h.is_null())
             .ok_or_else(|| {
                 anyhow!("--ndi needs the NDI runtime (libndi.so.6), which isn't installed or isn't on the library path; get it from ndi.video or your distribution (e.g. ndi-sdk on the AUR), or point NDI_RUNTIME_DIR_V6 at its folder")

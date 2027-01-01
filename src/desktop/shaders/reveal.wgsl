@@ -47,10 +47,10 @@ fn fs(o: Out) -> @location(0) vec4<f32> {
     var front = vec4<f32>(fg_r.r, fg.g, fg_b.b, fg.a);
     front = vec4<f32>(front.rgb + vec3<f32>(crest * u.wave.y * front.a), front.a);
     var back = textureSample(backdrop, samp, o.uv + push * 0.5);
-    back = vec4<f32>(back.rgb * (1.0 - u.screen.w), back.a);
+    back = vec4<f32>(back.rgb * (1.0 - u.screen.z), back.a);
     back = vec4<f32>(back.rgb + vec3<f32>(crest * u.wave.y * 0.5 * back.a), back.a);
     let c = mix(back, front, inside);
     let n = gradient_noise(o.pos.xy) + gradient_noise(o.pos.xy + vec2<f32>(37.0, 17.0)) - 1.0;
-    let rgb = clamp(c.rgb * u.screen.z + vec3<f32>(n * c.a / 255.0), vec3<f32>(0.0), vec3<f32>(c.a));
+    let rgb = clamp(c.rgb + vec3<f32>(n * c.a / 255.0), vec3<f32>(0.0), vec3<f32>(c.a));
     return vec4<f32>(rgb, c.a);
 }
