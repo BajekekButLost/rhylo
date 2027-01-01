@@ -23,7 +23,8 @@ pub const PRESET_KEYS: &[&str] = &[
     "appearance.glow",
     "appearance.emphasis",
     "appearance.syllableSpacing",
-    "scroll.animation",
+    "scroll.staggered",
+    "scroll.smooth",
     "scroll.speed",
     "scroll.leadMs",
     "lyrics.backgroundVocals",
@@ -99,6 +100,7 @@ fn footprint(key: &str) -> Vec<&str> {
     match key {
         PRESET_KEY => PRESET_KEYS.to_vec(),
         API_KEY => vec![API_KEY, USE_OWN_KEY],
+        setting_keys::OLD_SCROLL_KEY => vec!["scroll.staggered", "scroll.smooth"],
         k => vec![k],
     }
 }
@@ -207,6 +209,23 @@ mod tests {
         assert_eq!(saved.appearance.glow, base.appearance.glow);
         assert_eq!(saved.providers.order, base.providers.order);
         assert_eq!(saved.sync.offset_ms, 90);
+    }
+
+    #[test]
+    fn the_old_scroll_key_sets_and_locks_both_toggles() {
+        for (value, want) in [("staggered", (true, false)), ("smooth", (false, true)), ("both", (true, true)), ("off", (false, false))] {
+            let list = vec![parse(&format!("scroll.animation={value}"), "--set").unwrap()];
+            let mut base = Config::default();
+            (base.scroll.staggered, base.scroll.smooth) = (!want.0, !want.1);
+            let mut cfg = base.clone();
+            apply_list(&list, &mut cfg);
+            assert_eq!((cfg.scroll.staggered, cfg.scroll.smooth), want);
+            assert!(lock_in(&list, "scroll.staggered").is_some() && lock_in(&list, "scroll.smooth").is_some());
+            assert!(lock_in(&list, "scroll.speed").is_none());
+            let saved = persisted_with(&list, &cfg, &base);
+            assert_eq!((saved.scroll.staggered, saved.scroll.smooth), (!want.0, !want.1));
+        }
+        assert!(parse("scroll.animation=sideways", "--set").is_err());
     }
 
     #[test]

@@ -175,6 +175,8 @@ pub fn extract_palette(img: &RgbaImage) -> Palette {
 pub async fn load_artwork(client: &reqwest::Client, url: &str) -> Result<Artwork> {
     let bytes: Vec<u8> = if url == crate::demo::ART_URL {
         crate::demo::cover().to_vec()
+    } else if let Some(cover) = crate::dev::songs::cover(url) {
+        cover.map_err(anyhow::Error::msg)?
     } else if let Some(path) = url.strip_prefix("file://") {
         let path = percent_decode(path);
         #[cfg(windows)]

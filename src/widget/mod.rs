@@ -8,6 +8,7 @@ mod wayland;
 
 use anyhow::Result;
 
+pub use self::ndi::available as ndi_available;
 pub use self::options::Options;
 use crate::launch::Launch;
 

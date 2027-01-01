@@ -123,6 +123,10 @@ impl Api {
     }
 }
 
+pub fn available() -> Result<()> {
+    Api::load().map(drop)
+}
+
 struct Link {
     api: Api,
     instance: Instance,

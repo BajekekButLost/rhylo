@@ -1,4 +1,5 @@
 mod covers;
+pub mod sandbox;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -173,6 +174,7 @@ pub enum AppMsg {
     UpdateChecked { manual: bool, result: Result<Option<Release>, String> },
     UpdateProgress { done: u64, total: u64 },
     UpdateInstalled(Result<std::path::PathBuf, String>),
+    Pretend(u64, Box<AppMsg>),
 }
 
 pub struct App {
@@ -243,12 +245,15 @@ pub struct App {
     pub restart_into: Option<std::path::PathBuf>,
     pub fullscreen_toggle: bool,
     pub handoff: bool,
+    pub replay_intro: bool,
+    pub revealing: bool,
     config_stamp: Option<(std::time::SystemTime, u64)>,
     next_config_check: Instant,
     base: Config,
     selection: u64,
     layers: (Vec<crate::overrides::Override>, Vec<crate::overrides::Override>),
     pub persist: bool,
+    pub sandbox: Option<Box<sandbox::Sandbox>>,
     logged_cfg: Option<Box<Config>>,
     settings_log_due: Option<Instant>,
 }
@@ -342,12 +347,15 @@ impl App {
             restart_into: None,
             fullscreen_toggle: false,
             handoff: false,
+            replay_intro: false,
+            revealing: false,
             config_stamp,
             next_config_check: now + CONFIG_CHECK_EVERY,
             base,
             selection: 0,
             layers: (Vec::new(), Vec::new()),
             persist: true,
+            sandbox: None,
         };
         app.ensure_fonts();
         app
@@ -461,6 +469,7 @@ impl App {
 
     pub fn song_time(&mut self, now: Instant) -> f64 {
         let offset = (self.cfg.sync.offset_ms + self.track_offset_ms()) as f64 / 1000.0;
+        self.follow.held = self.clock.held_back(now);
         self.clock.now(now) + offset
     }
 
@@ -498,6 +507,7 @@ impl App {
             join_split_words: self.cfg.lyrics.join_split_words,
             fix_background: self.cfg.lyrics.fix_background_lines,
             background_interludes: self.cfg.lyrics.interludes_over_background || !self.cfg.lyrics.background_vocals,
+            hold_background: self.cfg.scroll.hold_background,
         }
     }
 
@@ -560,6 +570,7 @@ impl App {
         self.update_dialog_tick();
         self.covers_tick(now);
         self.demo_tick(now);
+        self.sandbox_tick(now);
         self.watch_config(now);
         self.log_settings(now);
     }
@@ -700,6 +711,12 @@ impl App {
     }
 
     pub fn on_player(&mut self, ev: PlayerEvent) {
+        if let Some(ev) = self.hold_player(ev) {
+            self.take_player(ev);
+        }
+    }
+
+    fn take_player(&mut self, ev: PlayerEvent) {
         self.dirty = true;
         let ev = match (self.demo.as_mut(), ev) {
             (Some(d), PlayerEvent::Active(s)) => {
@@ -785,7 +802,7 @@ impl App {
                     let status_changed = self.snapshot.as_ref().map(|o| o.status) != Some(s.status);
                     self.clock.duration = s.track.as_ref().and_then(|t| t.length);
                     if same_song {
-                        self.clock.reset(s.position, s.sampled_at, playing, s.rate);
+                        self.clock.switch_player(s.position, s.sampled_at, playing, s.rate);
                     } else {
                         self.clock.set_playing(playing, s.rate, s.sampled_at);
                         self.clock.sample(s.position, s.sampled_at, status_changed);
@@ -840,8 +857,10 @@ impl App {
     }
 
     pub fn on_msg(&mut self, msg: AppMsg) {
+        let Some(msg) = self.admit(msg) else { return };
         self.dirty = true;
         match msg {
+            AppMsg::Pretend(..) => {}
             AppMsg::Library { seq, result } => self.on_library(seq, result),
             AppMsg::Resolved { generation, outcome } => {
                 if generation != self.generation {
@@ -1000,6 +1019,10 @@ impl App {
         match msg.request {
             crate::ipc::Request::NowPlaying => log::trace!("socket: now-playing"),
             ref other => log::debug!("socket: {}", other.name()),
+        }
+        if let Some(answer) = self.hold_ipc(&msg.request) {
+            let _ = msg.reply.send(answer);
+            return;
         }
         let answer = match msg.request {
             crate::ipc::Request::UseEntry { id } => return self.use_entry(&id, msg.reply),
@@ -1659,6 +1682,8 @@ impl App {
                     let _ = tx.send(AppMsg::CacheCleared(r));
                 });
             }
+            SettingsAction::ClearCovers if self.sandbox.is_some() => self.on_msg(AppMsg::CoversCleared(Ok(()))),
+            SettingsAction::ClearSpicyCheck if self.sandbox.is_some() => self.on_msg(AppMsg::SpicyCheckCleared(Ok(()))),
             SettingsAction::ClearCovers => {
                 self.covers_cleared += 1;
                 let tx = self.msg_tx.clone();
@@ -1686,6 +1711,7 @@ impl App {
             }
             SettingsAction::CopyLog => self.copy_log(false),
             SettingsAction::CopyPreviousLog => self.copy_log(true),
+            SettingsAction::ClearLogs if self.sandbox.is_some() => self.notify("Logs are kept while a test scenario runs"),
             SettingsAction::ClearLogs => {
                 let tx = self.msg_tx.clone();
                 tokio::task::spawn_blocking(move || {
@@ -1742,6 +1768,7 @@ impl App {
 
     fn update_tick(&mut self, now: Instant) {
         if !self.update_checks
+            || self.sandbox.is_some()
             || !self.cfg.updates.check
             || !matches!(self.update, UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Failed(_))
             || self.next_update_check.is_some_and(|at| now < at)
@@ -1755,13 +1782,27 @@ impl App {
     }
 
     fn update_dialog_tick(&mut self) {
-        if !self.update_dialog_due || self.guide.is_some() || !matches!(self.overlay, Overlay::None) {
+        if !self.update_dialog_due || self.revealing || self.guide.is_some() || !matches!(self.overlay, Overlay::None) {
             return;
         }
         self.update_dialog_due = false;
         if self.open_update_dialog() {
             self.dirty = true;
         }
+    }
+
+    pub fn replay_update_intro(&mut self) -> bool {
+        if self.update.busy() || self.guide.is_some() {
+            return false;
+        }
+        self.update = UpdateStatus::Available(Release::sample());
+        self.overlay = Overlay::None;
+        self.closing = None;
+        self.toast = None;
+        self.update_dialog_due = true;
+        self.replay_intro = true;
+        self.dirty = true;
+        true
     }
 
     pub fn update_release(&self) -> Option<&Release> {
@@ -1825,6 +1866,9 @@ impl App {
         }
         self.update = UpdateStatus::Checking;
         self.dirty = true;
+        if self.pretend_check(manual) {
+            return;
+        }
         let client = self.client.clone();
         let tx = self.msg_tx.clone();
         tokio::spawn(async move {
@@ -1889,6 +1933,9 @@ impl App {
             total: release.asset.as_ref().map(|a| a.size).unwrap_or(0),
         };
         self.dirty = true;
+        if self.pretend_install(&release) {
+            return;
+        }
         let client = self.client.clone();
         let tx = self.msg_tx.clone();
         tokio::spawn(async move {
@@ -1911,6 +1958,7 @@ impl App {
             UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Failed(_) => self.check_updates(true),
             UpdateStatus::Available(_) => self.install_update(),
             UpdateStatus::Checking | UpdateStatus::Downloading { .. } => {}
+            UpdateStatus::Installed { .. } if self.sandbox.is_some() => self.notify("Rhylo would restart into the new version now"),
             UpdateStatus::Installed { path, .. } => {
                 self.restart_into = Some(path.clone());
                 self.quit = true;
@@ -1977,7 +2025,7 @@ impl App {
     }
 
     fn watch_config(&mut self, now: Instant) {
-        if !self.cfg.general.live_reload || now < self.next_config_check {
+        if !self.cfg.general.live_reload || self.sandbox.is_some() || now < self.next_config_check {
             return;
         }
         self.next_config_check = now + CONFIG_CHECK_EVERY;
@@ -2003,7 +2051,7 @@ impl App {
         self.settings_log_due = Some(Instant::now() + SETTINGS_LOG_WAIT);
         let providers_changed = json(&self.cfg.providers) != json(&old.providers);
         if providers_changed {
-            self.registry = Registry::from_config(&self.cfg, &self.client);
+            self.registry = self.make_registry();
             if matches!(self.lyrics, LyricsState::NotFound | LyricsState::Ready { .. }) && self.track.is_some() {
                 let manual = matches!(&self.lyrics, LyricsState::Ready { resolution, .. } if resolution.manual);
                 let order_changed = ordered_ids(&self.cfg) != ordered_ids(old) || self.cfg.providers.disabled != old.providers.disabled;
@@ -2013,7 +2061,7 @@ impl App {
                 }
             }
         }
-        if json(&self.cfg.player) != json(&old.player) {
+        if json(&self.cfg.player) != json(&old.player) && self.sandbox.is_none() {
             let _ = self.player_tx.send(PlayerCommand::Reconfigure(self.cfg.player.clone()));
         }
         if self.cfg.updates.check && !old.updates.check {
@@ -2023,7 +2071,7 @@ impl App {
             self.install_update();
         }
         if json(&self.cfg.cache) != json(&old.cache) {
-            self.cache = Cache::new(crate::config::cache_dir(), self.cfg.cache.ttl_days, self.cfg.cache.enabled);
+            self.cache = self.make_cache();
         }
         if json(&self.cfg.sync) != json(&old.sync) {
             self.clock.smoothing = self.cfg.sync.smoothing;
@@ -2043,7 +2091,8 @@ impl App {
             || self.cfg.lyrics.interludes_over_background != old.lyrics.interludes_over_background
             || self.cfg.lyrics.background_vocals != old.lyrics.background_vocals
             || self.cfg.lyrics.join_split_words != old.lyrics.join_split_words
-            || self.cfg.lyrics.fix_background_lines != old.lyrics.fix_background_lines;
+            || self.cfg.lyrics.fix_background_lines != old.lyrics.fix_background_lines
+            || self.cfg.scroll.hold_background != old.scroll.hold_background;
         if prep_changed {
             self.reprepare();
         } else if appearance_changed || lyrics_changed {
@@ -2169,10 +2218,10 @@ impl App {
         F: std::future::Future<Output = Result<LibraryDone, String>> + Send + 'static,
     {
         let Some(seq) = self.library_busy(what) else { return };
-        let tx = self.msg_tx.clone();
+        let (tag, tx) = (self.tagger(), self.msg_tx.clone());
         tokio::spawn(async move {
             let result = task.await;
-            let _ = tx.send(AppMsg::Library { seq, result });
+            let _ = tx.send(tag(AppMsg::Library { seq, result }));
         });
     }
 
@@ -2459,7 +2508,11 @@ impl App {
 
     fn command(&mut self, cmd: PlayerCommand) {
         if self.demo.is_none() {
-            let _ = self.player_tx.send(cmd);
+            if self.sandbox.is_some() {
+                self.sim_command(cmd);
+            } else {
+                let _ = self.player_tx.send(cmd);
+            }
             return;
         }
         match cmd {
@@ -2784,7 +2837,7 @@ impl App {
         self.begin_onboarding(false, false);
     }
 
-    fn begin_onboarding(&mut self, welcome: bool, again: bool) {
+    pub fn begin_onboarding(&mut self, welcome: bool, again: bool) {
         self.set_overlay(Overlay::None);
         if !again && self.state.onboarding != OnboardingStatus::Started {
             self.state.onboarding = OnboardingStatus::Started;
@@ -2849,7 +2902,7 @@ impl App {
         self.clock.reset(0.0, Instant::now(), false, 1.0);
         self.clock.duration = None;
         self.on_track_change(None);
-        self.on_player(PlayerEvent::Active(d.held));
+        self.take_player(PlayerEvent::Active(d.held));
         if matches!(self.lyrics, LyricsState::Waiting) {
             self.fetch_due = Some(Instant::now());
         }
@@ -2862,6 +2915,9 @@ impl App {
     }
 
     fn import_lyrminal(&mut self, found: &crate::migrate::Found, wanted: crate::migrate::Parts) {
+        if self.sandbox.is_some() {
+            return;
+        }
         let done = crate::migrate::import_now(found, wanted);
         if done.state {
             self.state = State::load();
@@ -3658,6 +3714,10 @@ mod tests {
         app.update_dialog_tick();
         assert!(matches!(app.overlay, Overlay::None));
         app.guide = None;
+        app.revealing = true;
+        app.update_dialog_tick();
+        assert!(matches!(app.overlay, Overlay::None));
+        app.revealing = false;
         app.update_dialog_tick();
         assert!(matches!(&app.overlay, Overlay::Update(r) if r.version == "8.8.8"));
         assert!(!app.update_dialog_due);
@@ -3672,6 +3732,25 @@ mod tests {
         app.on_msg(AppMsg::UpdateChecked { manual: false, result: Ok(Some(release)) });
         assert!(!app.update_dialog_due);
         assert!(matches!(app.overlay, Overlay::None));
+    }
+
+    #[tokio::test]
+    async fn replaying_the_update_intro_offers_a_sample_that_cannot_install() {
+        let mut app = app();
+        assert!(!app.replay_update_intro());
+        app.guide = None;
+        assert!(app.replay_update_intro());
+        assert!(app.replay_intro);
+        app.update_dialog_tick();
+        let Overlay::Update(release) = &app.overlay else { panic!("the dialog should be open") };
+        assert!(!release.installable());
+        assert!(!release.notes[0].blocks.is_empty());
+
+        app.update_go();
+        assert!(matches!(app.update, UpdateStatus::Available(_)));
+        assert_eq!(app.open_link.as_deref(), Some(Release::sample().url.as_str()));
+        app.update = UpdateStatus::Checking;
+        assert!(!app.replay_update_intro());
     }
 
     #[tokio::test]

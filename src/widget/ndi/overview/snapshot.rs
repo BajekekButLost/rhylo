@@ -1,7 +1,8 @@
 use std::time::{Duration, Instant};
 
 use crate::app::{App, LyricsState};
-use crate::now_playing::locate;
+use crate::lyrics::SyncKind;
+use crate::lyrics::process::{ItemKind, Prepared};
 use crate::player::Status;
 use crate::ui::draw::{album_line, source_line};
 
@@ -98,8 +99,22 @@ impl Song {
     }
 }
 
+fn shown(prepared: &Prepared, t: f64) -> (String, String) {
+    if prepared.lyrics.kind == SyncKind::Static {
+        return Default::default();
+    }
+    let line = |item: usize| match prepared.items.get(item)?.kind {
+        ItemKind::Line(i) => Some(prepared.lyrics.lines[i].lead.text()),
+        ItemKind::Interlude { .. } => None,
+    };
+    let reached = prepared.stops.partition_point(|s| s.at <= t);
+    let current = reached.checked_sub(1).and_then(|i| line(prepared.stops[i].item));
+    let next = prepared.stops[reached..].iter().find_map(|s| line(s.item));
+    (current.unwrap_or_default(), next.unwrap_or_default())
+}
+
 impl Lines {
-    pub fn of(app: &App, now: Instant) -> Self {
+    pub fn of(app: &App, scrolled: f64) -> Self {
         let source = match &app.lyrics {
             LyricsState::NoPlayer => "no player is running".into(),
             LyricsState::NoTrack => "nothing is playing".into(),
@@ -109,19 +124,15 @@ impl Lines {
         let LyricsState::Ready { prepared, .. } = &app.lyrics else {
             return Self { source, ..Self::default() };
         };
-        let offset = (app.cfg.sync.offset_ms + app.track_offset_ms()) as f64 / 1000.0;
-        let at = locate(&prepared.lyrics, app.position(now).max(0.0) + offset, app.cfg.lyrics.interlude_threshold_secs);
-        Self {
-            source,
-            current: at.text,
-            next: at.next,
-        }
+        let (current, next) = shown(prepared, scrolled);
+        Self { source, current, next }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lyrics::process::{PrepareOptions, prepare};
 
     fn song(status: Status) -> Song {
         Song {
@@ -132,6 +143,40 @@ mod tests {
             status,
             position: 10.0,
             length: Some(12.0),
+        }
+    }
+
+    #[test]
+    fn the_lines_follow_the_scroll() {
+        let text = "[00:01.00]<00:01.00>a long line<00:09.00>\n[00:03.00]<00:03.00>inside<00:04.00>\n[00:10.00]<00:10.00>after it<00:12.00>\n[00:30.00]<00:30.00>last<00:31.00>\n";
+        let (mut lyrics, _) = crate::library::parse(text, &crate::library::Source::Clipboard, None, Some(40.0)).unwrap();
+        for (line, end) in lyrics.lines.iter_mut().zip([9.0, 4.0, 12.0, 31.0]) {
+            line.end = end;
+            line.lead.syllables.last_mut().unwrap().end = end;
+        }
+        let opts = PrepareOptions {
+            interludes: true,
+            interlude_threshold: 5.0,
+            extend_lines: None,
+            join_split_words: false,
+            fix_background: false,
+            background_interludes: false,
+            hold_background: false,
+        };
+        let prepared = prepare(&lyrics, opts);
+        let at = |t: f64| shown(&prepared, t);
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(at(0.5), pair("", "a long line"));
+        assert_eq!(at(2.0), pair("a long line", "after it"));
+        assert_eq!(at(6.0), pair("a long line", "after it"));
+        assert_eq!(at(11.0), pair("after it", "last"));
+        assert_eq!(at(20.0), pair("", "last"));
+        assert_eq!(at(35.0), pair("last", ""));
+        for t in (0..400).map(|i| i as f64 / 10.0) {
+            let item = prepared.items[prepared.scroll_target(t)];
+            if let (ItemKind::Line(i), true) = (item.kind, t >= 1.0) {
+                assert_eq!(at(t).0, prepared.lyrics.lines[i].lead.text(), "{t}");
+            }
         }
     }
 
