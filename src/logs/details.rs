@@ -36,7 +36,7 @@ pub fn header(name: &str, file: &Path, level: Filter) -> String {
 }
 
 fn arguments() -> String {
-    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    let args: Vec<String> = crate::dev::without_flag(std::env::args_os()).into_iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if args.is_empty() { "no options".into() } else { args.join(" ") }
 }
 
@@ -53,7 +53,7 @@ fn cores() -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn system() -> Vec<(&'static str, String)> {
+pub fn system() -> Vec<(&'static str, String)> {
     let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
     let field = |text: &str, key: &str, split: char| {
         text.lines()
@@ -84,7 +84,7 @@ fn displays() -> String {
 }
 
 #[cfg(windows)]
-fn system() -> Vec<(&'static str, String)> {
+pub fn system() -> Vec<(&'static str, String)> {
     let version = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").ok();
     let value = |name: &str| version.as_ref().and_then(|k| k.get_string(name).ok()).unwrap_or_default();
     vec![
@@ -94,7 +94,7 @@ fn system() -> Vec<(&'static str, String)> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn system() -> Vec<(&'static str, String)> {
+pub fn system() -> Vec<(&'static str, String)> {
     vec![("Processor", cores()), ("Terminal", joined(&["TERM", "TERM_PROGRAM"]))]
 }
 

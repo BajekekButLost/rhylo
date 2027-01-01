@@ -46,15 +46,19 @@ impl Stats {
     }
 
     fn pacing(&self) -> String {
-        let hz = (1.0 / self.refresh).round();
-        if self.pace != Pace::Screen {
-            let why = if self.resting { "unfocused" } else { "limit" };
-            format!("{:.0} fps {why} · {hz} Hz screen", self.target())
-        } else if self.wanted as f64 > hz + 0.5 && !self.resting {
-            format!("{hz} Hz screen, can't go faster here")
-        } else {
-            format!("vsync · {hz} Hz screen")
-        }
+        pacing(self.pace, self.refresh, self.wanted, self.resting)
+    }
+}
+
+pub fn pacing(pace: Pace, refresh: f64, wanted: u32, resting: bool) -> String {
+    let hz = (1.0 / refresh).round();
+    if pace != Pace::Screen {
+        let why = if resting { "unfocused" } else { "limit" };
+        format!("{:.0} fps {why} · {hz} Hz screen", pace.fps(refresh))
+    } else if wanted as f64 > hz + 0.5 && !resting {
+        format!("{hz} Hz screen, can't go faster here")
+    } else {
+        format!("vsync · {hz} Hz screen")
     }
 }
 
@@ -237,6 +241,43 @@ impl Perf {
         pen.label_mid(&gpu, left, y, 11.0, 600, MAGENTA);
         pen.chunk();
     }
+}
+
+#[derive(Default)]
+pub struct Probe {
+    perf: Perf,
+    last: Option<(f64, Instant)>,
+    pub own: f32,
+    pub memory: f32,
+    pub threads: u32,
+}
+
+impl Probe {
+    pub fn take(&mut self, now: Instant) {
+        self.perf.sample(now);
+        self.memory = self.perf.system.rss_mb;
+        self.threads = self.perf.system.threads;
+        let Some(used) = thread_seconds() else { return };
+        if let Some((before, at)) = self.last {
+            let secs = now.saturating_duration_since(at).as_secs_f64().max(0.001);
+            self.own = ((used - before) / secs * 100.0) as f32;
+        }
+        self.last = Some((used, now));
+    }
+
+    pub fn app(&self) -> f32 {
+        (self.perf.system.process - self.own).max(0.0)
+    }
+}
+
+#[cfg(windows)]
+use crate::win::stats::thread_seconds;
+
+#[cfg(not(windows))]
+fn thread_seconds() -> Option<f64> {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let ok = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } == 0;
+    ok.then_some(time.tv_sec as f64 + time.tv_nsec as f64 / 1e9)
 }
 
 #[cfg(windows)]

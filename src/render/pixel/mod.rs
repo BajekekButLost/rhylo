@@ -1106,6 +1106,7 @@ impl PixelRenderer {
         info.base = if manual { input.follow.offset } else { auto_desired / ch as f64 };
         info.total = (total as f64 - spacing.hidden_total()) / ch as f64;
         info.viewport = lh as f64 / ch as f64;
+        info.target = (kind != SyncKind::Static).then_some(target);
         if input.follow.manual {
             let probe = base + anchor;
             info.cursor_item = item_tops

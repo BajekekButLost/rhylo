@@ -52,6 +52,10 @@ impl App {
         let term = picker.term.clone();
         self.set_overlay(Overlay::Covers(Box::new(picker)));
         tokio::task::spawn_blocking(move || shelf.sweep());
+        if self.sandbox.is_some() {
+            self.spawn_covers(async { CoverMsg::Auto(None) });
+            return self.search_covers(term, terms);
+        }
         let client = self.client.clone();
         let days = self.cfg.desktop.animated_covers.lookup_days;
         self.spawn_covers(async move {
@@ -72,15 +76,22 @@ impl App {
     where
         F: std::future::Future<Output = CoverMsg> + Send + 'static,
     {
-        let tx = self.msg_tx.clone();
+        let (tag, tx) = (self.tagger(), self.msg_tx.clone());
         let seq = self.covers_seq;
         tokio::spawn(async move {
             let msg = task.await;
-            let _ = tx.send(AppMsg::Covers { seq, msg });
+            let _ = tx.send(tag(AppMsg::Covers { seq, msg }));
         });
     }
 
     fn search_covers(&self, term: String, terms: Vec<String>) {
+        if let Some(result) = self.sandbox.as_ref().map(|s| s.offers.clone()) {
+            self.spawn_covers(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                CoverMsg::Offers { term, result }
+            });
+            return;
+        }
         let client = self.client.clone();
         self.spawn_covers(async move {
             let result = covers::apple::browse(&client, &Store::default(), &terms).await.map_err(|e| {

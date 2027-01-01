@@ -129,9 +129,16 @@ pub struct Shelf {
     dir: PathBuf,
 }
 
+static REDIRECT: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+pub fn redirect(dir: Option<PathBuf>) {
+    *REDIRECT.write().unwrap_or_else(|e| e.into_inner()) = dir;
+}
+
 impl Default for Shelf {
     fn default() -> Self {
-        Self::new(crate::config::data_dir().join(DIR))
+        let elsewhere = REDIRECT.read().unwrap_or_else(|e| e.into_inner()).clone();
+        Self::new(elsewhere.unwrap_or_else(|| crate::config::data_dir().join(DIR)))
     }
 }
 

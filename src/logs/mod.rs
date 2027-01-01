@@ -17,8 +17,8 @@ use self::clock::Stamp;
 use self::writer::{Job, Line, MISSED};
 
 pub use self::clean::hide;
+pub use self::details::system;
 pub use self::files::{Cleared, Found};
-#[allow(unused_imports)]
 pub use self::writer::Record;
 pub use log::LevelFilter as Filter;
 
@@ -27,7 +27,7 @@ const FLUSH_WAIT: Duration = Duration::from_millis(500);
 const WRITER: &str = "log writer";
 const PANIC: &str = concat!(env!("CARGO_CRATE_NAME"), "::panic");
 
-const NOISY: [&str; 9] = ["h2", "hyper", "hyper_util", "reqwest", "rustls", "rustls_platform_verifier", "mio", "calloop", "naga"];
+const NOISY: [&str; 10] = ["h2", "hyper", "hyper_util", "reqwest", "rustls", "rustls_platform_verifier", "mio", "calloop", "naga", "wgpu_hal"];
 const FONTS: [&str; 2] = ["fontdb", "cosmic_text"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,13 +113,11 @@ impl Log for Logger {
     }
 }
 
-#[allow(dead_code)]
 pub fn verbose() {
     VERBOSE.store(true, Ordering::Relaxed);
     writer::keep_tail();
 }
 
-#[allow(dead_code)]
 pub fn since(seq: u64) -> Vec<Record> {
     writer::since(seq)
 }
