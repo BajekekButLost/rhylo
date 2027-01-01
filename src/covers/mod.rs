@@ -65,13 +65,29 @@ pub async fn lookup(client: &reqwest::Client, store: &Store, q: &apple::Query<'_
     let artist = q.artists.first().map(String::as_str).unwrap_or_default();
     let key = lookup_key(artist, q.album);
     if let Some(saved) = store.get(&key, missing_days) {
+        log::debug!("animated cover of “{}” (remembered): {}", q.album, describe(saved.as_ref()));
         return Ok(saved);
     }
     let found = apple::find(client, store, q).await?;
+    log::info!("animated cover of “{}”: {}", q.album, describe(found.as_ref()));
     if keep {
         store.put(&key, found.as_ref());
     }
     Ok(found)
+}
+
+fn describe(found: Option<&Found>) -> String {
+    match found {
+        None => "none".into(),
+        Some(f) => {
+            let shape = match (&f.square, &f.tall) {
+                (Some(_), Some(_)) => "square and tall",
+                (Some(_), None) => "square",
+                _ => "tall",
+            };
+            format!("{shape}, Apple album {}", f.album_id)
+        }
+    }
 }
 
 pub fn forget(store: &Store, artists: &[String], album: &str) {

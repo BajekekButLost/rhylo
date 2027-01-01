@@ -157,8 +157,8 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) {
         let _ = fs::create_dir_all(parent);
     }
     let tmp = path.with_extension("tmp");
-    if fs::write(&tmp, bytes).is_ok() {
-        let _ = fs::rename(&tmp, path);
+    if let Err(e) = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, path)) {
+        log::warn!("could not write {}: {e}", path.display());
     }
 }
 

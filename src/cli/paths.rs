@@ -17,6 +17,7 @@ pub enum Which {
     Cache,
     Library,
     Socket,
+    Logs,
 }
 
 fn path(which: Which) -> PathBuf {
@@ -26,6 +27,7 @@ fn path(which: Which) -> PathBuf {
         Which::Cache => config::cache_dir(),
         Which::Library => config::library_dir(),
         Which::Socket => config::socket_path(),
+        Which::Logs => config::logs_dir(),
     }
 }
 

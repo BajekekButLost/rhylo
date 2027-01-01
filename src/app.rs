@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::clipboard::{self, Copied};
 use crate::config::{Config, MatchTier, PlayerMode, Renderer, VisualStyle};
 use crate::demo::{self, Demo};
 use crate::library::{self, Entry, Library, Source};
@@ -41,6 +42,7 @@ const SYNC_CACHE_FOR: Duration = Duration::from_secs(300);
 type SyncCache = (String, Instant, Vec<(String, Vec<Candidate>)>);
 const MOUSE_SCROLL_ROWS: f64 = 4.0;
 const CONFIG_CHECK_EVERY: Duration = Duration::from_secs(1);
+const SETTINGS_LOG_WAIT: Duration = Duration::from_secs(1);
 const VOLUME_HOLD: Duration = Duration::from_millis(800);
 const VOLUME_SETTLE: Duration = Duration::from_millis(250);
 pub const VOLUME_STEP: f64 = 0.05;
@@ -163,6 +165,9 @@ pub enum AppMsg {
     CacheCleared(Result<(), String>),
     SpicyCheckCleared(Result<(), String>),
     CoversCleared(Result<(), String>),
+    Copied(Copied),
+    LogCopied { previous: bool, result: Result<(u64, Copied), String> },
+    LogsCleared(crate::logs::Cleared),
     CoversUsage(u64),
     Covers { seq: u64, msg: covers::CoverMsg },
     Fonts(Box<Fonts>),
@@ -214,6 +219,7 @@ pub struct App {
     pub toast: Option<(String, Instant)>,
     spicy_checks: u64,
     pub clipboard_out: Option<String>,
+    pub terminal_copy: Option<String>,
     pub open_link: Option<String>,
     pub quit: bool,
     start: Instant,
@@ -248,6 +254,8 @@ pub struct App {
     layers: (Vec<crate::overrides::Override>, Vec<crate::overrides::Override>),
     pub persist: bool,
     pub sandbox: Option<Box<sandbox::Sandbox>>,
+    logged_cfg: Option<Box<Config>>,
+    settings_log_due: Option<Instant>,
 }
 
 impl App {
@@ -270,6 +278,8 @@ impl App {
         clock.snap_threshold = cfg.sync.snap_threshold_ms as f64 / 1000.0;
         let now = Instant::now();
         let mut app = Self {
+            logged_cfg: None,
+            settings_log_due: Some(now),
             cfg,
             state: State::load(),
             caps,
@@ -311,6 +321,7 @@ impl App {
             toast: None,
             spicy_checks: crate::providers::spicy_sdk::challenge_events(),
             clipboard_out: None,
+            terminal_copy: None,
             open_link: None,
             quit: false,
             start: now,
@@ -375,8 +386,25 @@ impl App {
     }
 
     pub fn notify(&mut self, msg: impl Into<String>) {
-        self.toast = Some((msg.into(), Instant::now()));
+        let msg = msg.into();
+        log::debug!("showing “{msg}”");
+        self.toast = Some((msg, Instant::now()));
         self.dirty = true;
+    }
+
+    fn log_settings(&mut self, now: Instant) {
+        if self.settings_log_due.is_none_or(|at| now < at) {
+            return;
+        }
+        self.settings_log_due = None;
+        let defaults = Config::default();
+        let old = self.logged_cfg.as_deref();
+        let changes = crate::setting_keys::changes(old.unwrap_or(&defaults), &self.cfg);
+        if !changes.is_empty() {
+            let what = if old.is_some() { "settings changed" } else { "settings that differ from the defaults" };
+            log::info!("{what}: {}", changes.join(", "));
+        }
+        self.logged_cfg = Some(Box::new(self.cfg.clone()));
     }
 
     fn spicy_check_tick(&mut self, now: Instant) {
@@ -542,6 +570,7 @@ impl App {
         self.demo_tick(now);
         self.sandbox_tick(now);
         self.watch_config(now);
+        self.log_settings(now);
     }
 
     pub fn needs_animation(&self) -> bool {
@@ -655,6 +684,10 @@ impl App {
         self.cell.reset();
         self.fetch_due = None;
         self.generation += 1;
+        match &self.track {
+            Some(t) => log::info!("song: {}", t.describe()),
+            None => log::info!("song: none"),
+        }
         if let Overlay::Syncs(_) = self.overlay {
             self.set_overlay(Overlay::None);
         }
@@ -707,6 +740,11 @@ impl App {
                     };
                     Some((std::mem::discriminant(row), bus))
                 });
+                let describe = |all: &[PlayerInfo]| all.iter().map(PlayerInfo::describe).collect::<Vec<_>>().join(", ");
+                let (had, have) = (describe(&self.players), describe(&p));
+                if had != have {
+                    log::info!("players: {}", if have.is_empty() { "none" } else { &have });
+                }
                 self.players = p;
                 if let (Some((kind, bus)), Some(mut g)) = (keep, self.guide.take()) {
                     let rows = g.rows(self);
@@ -722,9 +760,14 @@ impl App {
                     *selected = (*selected).min(self.players.len());
                 }
             }
-            PlayerEvent::Error(e) => self.player_error = Some(e),
+            PlayerEvent::Error(e) => {
+                log::warn!("player: {e}");
+                self.player_error = Some(e);
+            }
             PlayerEvent::Active(None) => {
-                self.snapshot = None;
+                if self.snapshot.take().is_some() {
+                    log::info!("no player to follow");
+                }
                 self.clock.reset(0.0, Instant::now(), false, 1.0);
                 if self.track.is_some() || !matches!(self.lyrics, LyricsState::NoPlayer) {
                     self.on_track_change(None);
@@ -736,6 +779,11 @@ impl App {
                 let identity = s.track.as_ref().map(|t| t.identity_key());
                 let changed_player = self.snapshot.as_ref().map(|o| o.player.bus.as_str()) != Some(s.player.bus.as_str());
                 let playing = s.status == Status::Playing;
+                if changed_player {
+                    log::info!("following {} at {:.1} s", s.player.describe(), s.position);
+                } else if self.snapshot.as_ref().map(|o| o.status) != Some(s.status) {
+                    log::info!("playback: {} at {:.1} s", s.status.name(), s.position);
+                }
                 let same_song = changed_player && self.track.is_some() && s.track.as_ref().map(|t| t.query().key()) == self.track_key();
                 if !same_song && (identity != self.track_identity || changed_player) {
                     self.clock.duration = s.track.as_ref().and_then(|t| t.length);
@@ -810,8 +858,15 @@ impl App {
                     return;
                 }
                 match outcome.result {
-                    Some(res) => self.install(res),
-                    None => self.lyrics = LyricsState::NotFound,
+                    Some(res) => {
+                        let how = if res.manual { ", your choice for this song" } else { "" };
+                        log::info!("lyrics: {}{how}", res.describe());
+                        self.install(res);
+                    }
+                    None => {
+                        log::info!("lyrics: none found");
+                        self.lyrics = LyricsState::NotFound;
+                    }
                 }
                 self.notify_rate_limits(&outcome.rate_limits);
             }
@@ -829,6 +884,7 @@ impl App {
                     }
                     Ok(_) => {}
                     Err(e) => {
+                        log::warn!("could not load the cover: {e}");
                         if current {
                             self.artwork = None;
                             self.retheme();
@@ -842,6 +898,10 @@ impl App {
                 provider,
                 result,
             } => {
+                match &result {
+                    Ok(found) => log::debug!("sync picker: {provider} has {} results", found.len()),
+                    Err(e) => log::warn!("sync picker: {provider} failed: {e}"),
+                }
                 if let Overlay::Syncs(p) = &mut self.overlay
                     && p.generation == generation
                 {
@@ -875,14 +935,19 @@ impl App {
                         self.temporary = None;
                         self.generation += 1;
                         self.selection += 1;
-                        self.install(Resolution {
+                        let resolution = Resolution {
                             candidate,
                             lyrics,
                             manual: true,
-                        });
+                        };
+                        log::info!("lyrics: picked {}", resolution.describe());
+                        self.install(resolution);
                         self.notify(format!("Using the {name} sync for this track"));
                     }
-                    Err(e) => p.error = Some(e),
+                    Err(e) => {
+                        log::warn!("could not load the picked sync from {}: {e}", candidate.provider);
+                        p.error = Some(e);
+                    }
                 }
             }
             AppMsg::Fonts(fonts) => {
@@ -897,6 +962,13 @@ impl App {
                 Ok(()) => self.notify("Spicy Lyrics check cleared"),
                 Err(e) => self.notify(format!("Could not clear the Spicy Lyrics check: {e}")),
             },
+            AppMsg::Copied(copied) => {
+                if let Copied::Terminal { text, .. } = copied {
+                    self.terminal_copy = Some(text);
+                }
+            }
+            AppMsg::LogCopied { previous, result } => self.on_log_copied(previous, result),
+            AppMsg::LogsCleared(done) => self.notify(done.describe()),
             AppMsg::CoversUsage(bytes) => self.covers_usage = Some(bytes),
             AppMsg::Covers { seq, msg } => self.on_covers(seq, msg),
             AppMsg::CoversCleared(r) => {
@@ -919,11 +991,13 @@ impl App {
                 };
                 match result {
                     Ok(path) => {
+                        log::info!("Rhylo {} is installed at {}", release.version, path.display());
                         let how = if crate::front::desktop() { "Settings → Updates restarts into it" } else { "restart Rhylo or press U" };
                         self.notify(format!("Rhylo v{} is installed · {how}", release.version));
                         self.update = UpdateStatus::Installed { release, path };
                     }
                     Err(e) => {
+                        log::error!("could not install Rhylo {}: {e}", release.version);
                         self.notify(format!("Update failed: {e}"));
                         self.update = UpdateStatus::Failed(e);
                     }
@@ -933,6 +1007,10 @@ impl App {
     }
 
     pub fn on_ipc(&mut self, msg: crate::ipc::Incoming) {
+        match msg.request {
+            crate::ipc::Request::NowPlaying => log::trace!("socket: now-playing"),
+            ref other => log::debug!("socket: {}", other.name()),
+        }
         if let Some(answer) = self.hold_ipc(&msg.request) {
             let _ = msg.reply.send(answer);
             return;
@@ -1071,6 +1149,7 @@ impl App {
         self.layer(&mut cfg);
         self.base = base;
         let old = std::mem::replace(&mut self.cfg, cfg);
+        log::info!("config reloaded");
         self.apply_changes(&old);
         self.notify("Settings reloaded");
         Ok(())
@@ -1621,7 +1700,56 @@ impl App {
                     let _ = tx.send(AppMsg::SpicyCheckCleared(r));
                 });
             }
+            SettingsAction::CopyLog => self.copy_log(false),
+            SettingsAction::CopyPreviousLog => self.copy_log(true),
+            SettingsAction::ClearLogs if self.sandbox.is_some() => self.notify("Logs are kept while a test scenario runs"),
+            SettingsAction::ClearLogs => {
+                let tx = self.msg_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _ = tx.send(AppMsg::LogsCleared(crate::logs::clear()));
+                });
+            }
         }
+    }
+
+    fn copy_log(&mut self, previous: bool) {
+        let remote = (!crate::front::desktop()).then_some(self.caps.remote);
+        let tx = self.msg_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = crate::logs::text(previous).and_then(|text| {
+                let size = text.len() as u64;
+                let copied = match remote {
+                    Some(remote) => clipboard::copy_from_terminal(text, remote),
+                    None => clipboard::copy(&text).map(|()| Copied::Done)?,
+                };
+                Ok((size, copied))
+            });
+            let _ = tx.send(AppMsg::LogCopied { previous, result });
+        });
+    }
+
+    fn on_log_copied(&mut self, previous: bool, result: Result<(u64, Copied), String>) {
+        let which = if previous { "previous" } else { "current" };
+        match result {
+            Ok((size, Copied::Done)) => self.notify(format!("Copied the {which} log ({})", crate::covers::store::human_size(size))),
+            Ok((_, Copied::Terminal { text, cut })) => {
+                self.terminal_copy = Some(text);
+                let what = if cut { "newest part of the " } else { "" };
+                self.notify(format!("Sent the {what}{which} log to your terminal's clipboard"));
+            }
+            Err(e) => {
+                log::warn!("could not copy the {which} log: {e}");
+                self.notify(e);
+            }
+        }
+    }
+
+    pub fn copy_in_terminal(&self, text: String) {
+        let remote = self.caps.remote;
+        let tx = self.msg_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = tx.send(AppMsg::Copied(clipboard::copy_from_terminal(text, remote)));
+        });
     }
 
     pub fn enable_update_checks(&mut self) {
@@ -1745,6 +1873,7 @@ impl App {
         match result {
             Ok(Some(release)) => {
                 let installable = release.installable();
+                log::info!("Rhylo {} is available", release.version);
                 let auto = installable && release.origin.auto_installs();
                 let version = release.version.clone();
                 let advice = release.origin.advice();
@@ -1765,12 +1894,14 @@ impl App {
                 }
             }
             Ok(None) => {
+                log::info!("Rhylo is up to date");
                 self.update = UpdateStatus::UpToDate;
                 if manual {
                     self.notify(format!("Rhylo v{} is up to date", update::CURRENT));
                 }
             }
             Err(e) => {
+                log::warn!("could not check for updates: {e}");
                 if manual {
                     self.notify(format!("Could not check for updates: {e}"));
                 }
@@ -1786,6 +1917,7 @@ impl App {
             return;
         }
         let release = release.clone();
+        log::info!("installing Rhylo {}", release.version);
         self.update = UpdateStatus::Downloading {
             release: release.clone(),
             done: 0,
@@ -1861,6 +1993,7 @@ impl App {
         }
         let file = crate::overrides::persisted(&self.cfg, &self.base);
         if let Err(e) = file.save() {
+            log::error!("could not save the settings: {e:#}");
             self.notify(format!("Could not save settings: {e}"));
         }
         self.base = file;
@@ -1895,12 +2028,18 @@ impl App {
         if stamp.is_some()
             && let Err(e) = self.reload_config()
         {
+            log::warn!("the config file has a mistake, keeping the current settings: {e}");
             self.notify(format!("The config file has a mistake, keeping the current settings: {e}"));
         }
     }
 
     fn apply_changes(&mut self, old: &Config) {
         let json = |v: &dyn erased::Json| v.json();
+        crate::logs::hide(&self.cfg.providers.spicy_lyrics.api_key);
+        if self.cfg.logs.level != old.logs.level {
+            crate::logs::set_level(self.cfg.logs.level.filter());
+        }
+        self.settings_log_due = Some(Instant::now() + SETTINGS_LOG_WAIT);
         let providers_changed = json(&self.cfg.providers) != json(&old.providers);
         if providers_changed {
             self.registry = self.make_registry();
@@ -2778,6 +2917,7 @@ impl App {
         if done.config
             && let Err(e) = self.reload_config()
         {
+            log::warn!("the Lyrminal settings could not be read: {e}");
             self.notify(format!("Lyrminal settings could not be read: {e}"));
         }
         if done.library {

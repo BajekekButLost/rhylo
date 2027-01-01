@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{ProviderError, ProviderResult};
@@ -266,6 +266,7 @@ impl Shared {
             CHALLENGE_EVENTS.fetch_add(1, Ordering::Relaxed);
         }
         if active != was {
+            log::info!("the Spicy Lyrics check {}", if active { "is waiting for a click" } else { "is over" });
             self.dismissed.store(false, Ordering::Relaxed);
             CHALLENGE_ACTIVE.store(active, Ordering::Relaxed);
         }
@@ -512,14 +513,18 @@ impl Bridge {
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| ProviderError::Unavailable(format!("couldn't start the Spicy Lyrics helper: {e}"), None))?;
+        log::info!("started the Spicy Lyrics helper, process {}", child.id().unwrap_or_default());
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.start_kill();
             return Err(ProviderError::Unavailable(STOPPED.into(), None));
         };
+        if let Some(stderr) = child.stderr.take() {
+            tokio::spawn(complaints(stderr));
+        }
         let init = serde_json::to_string(&Inbound::Init {
             key: self.key.clone(),
             data_dir: self.data_dir.to_string_lossy().into_owned(),
@@ -559,6 +564,15 @@ async fn write_loop(mut stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<Strin
     }
 }
 
+async fn complaints(stderr: ChildStderr) {
+    let mut lines = BufReader::new(stderr).split(b'\n');
+    while let Ok(Some(line)) = lines.next_segment().await {
+        if let Some(own) = String::from_utf8_lossy(&line).strip_prefix("spicy-bridge: ") {
+            log::warn!("the Spicy Lyrics helper says: {own}");
+        }
+    }
+}
+
 async fn read_loop(conn: Arc<Conn>, shared: Arc<Shared>, stdout: ChildStdout, grace: Duration) {
     let mut lines = BufReader::new(stdout).lines();
     let mut fatal = None;
@@ -578,6 +592,7 @@ async fn read_loop(conn: Arc<Conn>, shared: Arc<Shared>, stdout: ChildStdout, gr
     }
     let message = fatal.or_else(|| conn.alive().then(|| CRASHED.to_string()));
     if let Some(m) = &message {
+        log::warn!("the Spicy Lyrics helper stopped: {m}");
         *lock(&shared.failure) = Some((m.clone(), Instant::now()));
     }
     conn.fail_all(message.as_deref().unwrap_or(CLOSED));
@@ -598,6 +613,7 @@ async fn idle_loop(conn: Arc<Conn>, fixed: Option<Duration>, grace: Duration) {
             st.pending.is_empty() && st.last_used.elapsed() >= idle
         };
         if expired {
+            log::info!("closing the idle Spicy Lyrics helper");
             conn.close(grace);
             return;
         }

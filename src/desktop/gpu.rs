@@ -39,6 +39,7 @@ impl Gpu {
         if mode == self.config.present_mode {
             return;
         }
+        log::debug!("the present mode is now {mode:?}");
         self.config.present_mode = mode;
         self.config.desired_maximum_frame_latency = if free { FREE_LATENCY } else { LATENCY };
         if let Some(s) = self.surface.as_ref() {
@@ -90,6 +91,8 @@ impl Gpu {
         config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         surface.configure(&device, &config);
         let info = adapter.get_info();
+        log::info!("drawing with {}", describe(&info));
+        log::info!("the surface is {}x{}, {:?}, {:?}, {:?}", config.width, config.height, config.format, config.present_mode, config.alpha_mode);
         Ok(Self {
             adapter: format!("{} · {:?}", info.name, info.backend),
             surface: Some(surface),
@@ -110,6 +113,7 @@ impl Gpu {
         .context("no graphics adapter is available")?;
         let (device, queue) = open_device(&adapter)?;
         let info = adapter.get_info();
+        log::info!("drawing off screen with {}", describe(&info));
         Ok(Self {
             adapter: format!("{} · {:?}", info.name, info.backend),
             surface: None,
@@ -147,11 +151,15 @@ impl Gpu {
         let surface = self.surface.as_ref()?;
         match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+            state @ (wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost) => {
+                log::debug!("the surface is {state:?}, setting it up again");
                 surface.configure(&self.device, &self.config);
                 None
             }
-            _ => None,
+            state => {
+                log::debug!("no frame to draw to: {state:?}");
+                None
+            }
         }
     }
 
@@ -183,12 +191,22 @@ fn platform(desc: wgpu::InstanceDescriptor) -> wgpu::InstanceDescriptor {
 }
 
 fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
-    futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+    let (device, queue) = futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("rhylo"),
         required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
         ..Default::default()
     }))
-    .context("opening the graphics device")
+    .context("opening the graphics device")?;
+    device.set_device_lost_callback(|reason, message| {
+        if reason != wgpu::DeviceLostReason::Destroyed {
+            log::error!("the graphics device was lost ({reason:?}): {message}");
+        }
+    });
+    Ok((device, queue))
+}
+
+fn describe(info: &wgpu::AdapterInfo) -> String {
+    format!("{} ({:?}, {:?}, {:04x}:{:04x}), driver {} {}", info.name, info.backend, info.device_type, info.vendor, info.device, info.driver, info.driver_info)
 }
 
 static CARDS: OnceLock<String> = OnceLock::new();
@@ -210,6 +228,9 @@ fn describe_cards(adapters: &[wgpu::Adapter]) -> String {
 
 fn pick_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface, card: GraphicsCard) -> Option<wgpu::Adapter> {
     let adapters = futures::executor::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    for a in &adapters {
+        log::debug!("found {}", describe(&a.get_info()));
+    }
     CARDS.get_or_init(|| describe_cards(&adapters));
     let screens = display_gpus();
     let wanted = match card {
