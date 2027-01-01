@@ -28,7 +28,6 @@ impl Shell {
     pub(in crate::desktop) fn lab_key(&mut self, key: &Key, repeat: bool, event_loop: &ActiveEventLoop) -> bool {
         let Some(lab) = self.lab.as_mut() else { return false };
         if !matches!(key, Key::Named(NamedKey::F12)) {
-            lab.taps.break_off();
             return false;
         }
         if !repeat && lab.taps.tap(Instant::now()) {
@@ -433,7 +432,7 @@ impl Shell {
         let clip = self.artwork.animated.active().map_or("none".to_string(), |(aspect, _)| format!("playing, aspect {aspect:.2}"));
         let (focused, fullscreen, occluded) = (self.focused, self.fullscreen, self.occluded);
         let (animating, busy, scrolling) = (self.animating, self.ui.motion.busy, self.ui.scroll.busy);
-        let target = self.ui.last_item;
+        let due = self.ui.last_item;
         let hits = self.ui.hits.len();
         let app = self.app();
         let yes = |b: bool| if b { "yes" } else { "no" }.to_string();
@@ -493,6 +492,7 @@ impl Shell {
 
         let mut rows = vec![
             ("Mode", if app.follow.manual { "by hand" } else { "follows the song" }.to_string()),
+            ("Animation", format!("staggered {}, smooth {}", yes(app.cfg.scroll.staggered), yes(app.cfg.scroll.smooth))),
             ("Offset", format!("{:.2} rows", app.frame.base)),
             ("View", format!("{:.1} of {:.1} rows", app.frame.viewport, app.frame.total)),
             ("Lead", format!("{} ms", app.cfg.scroll.lead_ms)),
@@ -503,7 +503,10 @@ impl Shell {
                 Some(ItemKind::Interlude { start, end }) => format!("interlude, {start:.1} to {end:.1} s"),
                 None => "none".to_string(),
             };
-            rows.push(("Target", target.map_or("none".to_string(), name)));
+            let target = app.frame.target;
+            rows.push(("Scrolls to", target.map_or("none".to_string(), name)));
+            rows.push(("Passes", due.filter(|d| target.is_some_and(|t| t > *d)).map_or("nothing".to_string(), name)));
+            rows.push(("Held back", format!("{:.0} ms", app.follow.held * 1000.0)));
             let active: Vec<usize> = prepared.items.iter().enumerate().filter(|(_, i)| state(t, i.start, i.end) == State::Active).map(|(i, _)| i).collect();
             rows.push(("Active lines", active.len().to_string()));
             for i in active.into_iter().take(4) {

@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 const TAPS: u8 = 3;
-const TAP_GAP: Duration = Duration::from_millis(600);
+const TAP_GAP: Duration = Duration::from_millis(1500);
 pub const STEP: Duration = Duration::from_nanos(16_666_667);
 
 #[derive(Default)]
@@ -14,16 +14,13 @@ impl Taps {
     pub fn tap(&mut self, now: Instant) -> bool {
         let close = self.last.is_some_and(|at| now.saturating_duration_since(at) <= TAP_GAP);
         self.count = if close { self.count + 1 } else { 1 };
+        log::debug!("F12, press {} of {TAPS}, {:?} after the last", self.count, self.last.map(|at| now.saturating_duration_since(at)));
         self.last = Some(now);
         let done = self.count >= TAPS;
         if done {
             *self = Self::default();
         }
         done
-    }
-
-    pub fn break_off(&mut self) {
-        *self = Self::default();
     }
 }
 
@@ -95,10 +92,14 @@ mod tests {
         let mut taps = Taps::default();
         assert!(!taps.tap(t) && !taps.tap(t + ms(200)) && taps.tap(t + ms(400)));
         assert!(!taps.tap(t + ms(500)) && !taps.tap(t + ms(700)));
-        assert!(!taps.tap(t + ms(2000)) && !taps.tap(t + ms(2200)) && taps.tap(t + ms(2400)));
-        assert!(!taps.tap(t + ms(3000)) && !taps.tap(t + ms(3100)));
-        taps.break_off();
-        assert!(!taps.tap(t + ms(3200)));
+        assert!(!taps.tap(t + ms(3000)) && !taps.tap(t + ms(3200)) && taps.tap(t + ms(3400)));
+    }
+
+    #[test]
+    fn taps_seen_late_by_a_busy_app_still_count() {
+        let t = Instant::now();
+        let mut taps = Taps::default();
+        assert!(!taps.tap(t) && !taps.tap(t + ms(1000)) && taps.tap(t + ms(1000)));
     }
 
     #[test]
