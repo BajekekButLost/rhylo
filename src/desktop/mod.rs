@@ -437,6 +437,7 @@ impl Shell {
         self.sync_logo();
         self.sync_intro(now);
         self.ui.intro_on = self.intro.is_some();
+        self.app().revealing = self.ui.intro_on && !self.ui.intro_hiding;
         let scale = self.scale();
         let Some(core) = self.core.as_mut() else { return };
         let app = &mut core.app;

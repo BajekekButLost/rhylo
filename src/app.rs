@@ -238,6 +238,7 @@ pub struct App {
     pub fullscreen_toggle: bool,
     pub handoff: bool,
     pub replay_intro: bool,
+    pub revealing: bool,
     config_stamp: Option<(std::time::SystemTime, u64)>,
     next_config_check: Instant,
     base: Config,
@@ -333,6 +334,7 @@ impl App {
             fullscreen_toggle: false,
             handoff: false,
             replay_intro: false,
+            revealing: false,
             config_stamp,
             next_config_check: now + CONFIG_CHECK_EVERY,
             base,
@@ -1623,7 +1625,7 @@ impl App {
     }
 
     fn update_dialog_tick(&mut self) {
-        if !self.update_dialog_due || self.guide.is_some() || !matches!(self.overlay, Overlay::None) {
+        if !self.update_dialog_due || self.revealing || self.guide.is_some() || !matches!(self.overlay, Overlay::None) {
             return;
         }
         self.update_dialog_due = false;
@@ -3529,6 +3531,10 @@ mod tests {
         app.update_dialog_tick();
         assert!(matches!(app.overlay, Overlay::None));
         app.guide = None;
+        app.revealing = true;
+        app.update_dialog_tick();
+        assert!(matches!(app.overlay, Overlay::None));
+        app.revealing = false;
         app.update_dialog_tick();
         assert!(matches!(&app.overlay, Overlay::Update(r) if r.version == "8.8.8"));
         assert!(!app.update_dialog_due);
@@ -3543,6 +3549,25 @@ mod tests {
         app.on_msg(AppMsg::UpdateChecked { manual: false, result: Ok(Some(release)) });
         assert!(!app.update_dialog_due);
         assert!(matches!(app.overlay, Overlay::None));
+    }
+
+    #[tokio::test]
+    async fn replaying_the_update_intro_offers_a_sample_that_cannot_install() {
+        let mut app = app();
+        assert!(!app.replay_update_intro());
+        app.guide = None;
+        assert!(app.replay_update_intro());
+        assert!(app.replay_intro);
+        app.update_dialog_tick();
+        let Overlay::Update(release) = &app.overlay else { panic!("the dialog should be open") };
+        assert!(!release.installable());
+        assert!(!release.notes[0].blocks.is_empty());
+
+        app.update_go();
+        assert!(matches!(app.update, UpdateStatus::Available(_)));
+        assert_eq!(app.open_link.as_deref(), Some(Release::sample().url.as_str()));
+        app.update = UpdateStatus::Checking;
+        assert!(!app.replay_update_intro());
     }
 
     #[tokio::test]
