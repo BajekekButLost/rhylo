@@ -64,6 +64,20 @@ pub struct Prepared {
     pub stops: Vec<ScrollStop>,
 }
 
+const EARLIEST_SWAP_SECS: f64 = 5.0;
+
+fn without_early_strays(items: &[Item]) -> Vec<Item> {
+    let mut latest = f64::NEG_INFINITY;
+    items
+        .iter()
+        .map(|it| {
+            let start = if latest - it.start > EARLIEST_SWAP_SECS { latest } else { it.start };
+            latest = latest.max(start);
+            Item { start, ..*it }
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy)]
 struct FocusEnd {
     hold: f64,
@@ -314,8 +328,9 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
             opposite: line.opposite,
         });
     }
-    let ends = focus_ends(&items, &lyrics.lines, &full_ends, &primary_ends, opts.hold_background);
-    let stops = scroll_stops(&items, &ends);
+    let followed = without_early_strays(&items);
+    let ends = focus_ends(&followed, &lyrics.lines, &full_ends, &primary_ends, opts.hold_background);
+    let stops = scroll_stops(&followed, &ends);
     Prepared { lyrics, items, stops }
 }
 
@@ -336,7 +351,70 @@ impl Prepared {
 }
 
 #[cfg(test)]
+pub mod jumble {
+    use crate::lyrics::{Credits, LyricLine, Lyrics, SyncKind, VocalGroup};
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self) -> f64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (z ^ (z >> 31)) as f64 / u64::MAX as f64
+        }
+
+        fn between(&mut self, lo: f64, hi: f64) -> f64 {
+            lo + (hi - lo) * self.roll()
+        }
+
+        fn chance(&mut self, p: f64) -> bool {
+            self.roll() < p
+        }
+    }
+
+    pub fn jumbled(seed: u64) -> Lyrics {
+        let mut dice = Dice(seed);
+        let mut lines = Vec::new();
+        let mut at = dice.between(0.0, 6.0);
+        for _ in 0..24 {
+            let length = if dice.chance(0.2) { dice.between(4.0, 15.0) } else { dice.between(0.05, 3.0) };
+            let start = if dice.chance(0.1) { (at - dice.between(0.0, 3.0)).max(0.0) } else { at };
+            let end = if dice.chance(0.05) { start } else { start + length };
+            let mut line = LyricLine {
+                start,
+                end,
+                opposite: false,
+                lead: VocalGroup::single("lead".into(), start, end),
+                background: Vec::new(),
+                background_only: dice.chance(0.08),
+            };
+            if !line.background_only && dice.chance(0.25) {
+                let from = (start + dice.between(-1.0, length)).max(0.0);
+                line.background.push(VocalGroup::single("(back)".into(), from, from + dice.between(0.2, 6.0)));
+            }
+            lines.push(line);
+            at += match dice.roll() {
+                r if r < 0.1 => 0.0,
+                r if r < 0.5 => dice.between(0.0, length),
+                r if r < 0.9 => length,
+                _ => length + dice.between(3.0, 9.0),
+            };
+        }
+        Lyrics {
+            kind: SyncKind::Syllable,
+            lines,
+            credits: Credits::default(),
+            language: None,
+            instrumental: false,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::jumble::jumbled;
     use super::*;
     use crate::lyrics::Credits;
 
@@ -490,6 +568,44 @@ mod tests {
 
     fn held_moves(l: &Lyrics, hold_background: bool) -> Vec<(f64, usize)> {
         scroll_moves(&prepare(l, PrepareOptions { hold_background, ..opts() }))
+    }
+
+    #[test]
+    fn a_line_listed_above_one_sung_earlier_does_not_pull_the_scroll_up() {
+        let l = synced(vec![line(4.0, 6.6, "a"), line(6.98, 7.39, "Yeah"), line(6.68, 13.5, "b"), line(13.6, 15.0, "c")]);
+        for hold in [false, true] {
+            assert_eq!(targets(&l, hold, &[6.0, 6.7, 7.0, 7.3, 8.0, 14.0]), [1, 3, 3, 3, 3, 4]);
+        }
+    }
+
+    #[test]
+    fn a_line_timed_far_too_early_does_not_pull_the_scroll_down() {
+        let l = synced(vec![line(0.0, 2.0, "a"), line(20.0, 22.0, "b"), line(22.0, 24.0, "c"), line(1.0, 23.0, "stray")]);
+        let p = prepare(&l, PrepareOptions { interludes: false, ..opts() });
+        assert_eq!([1.5, 10.0, 21.0].map(|t| p.scroll_target(t)), [0, 0, 1]);
+    }
+
+    #[test]
+    fn seeking_back_moves_the_scroll_back() {
+        let l = synced(vec![line(0.0, 2.0, "a"), line(2.0, 4.0, "b"), line(4.0, 6.0, "c")]);
+        assert_eq!(targets(&l, false, &[5.0, 2.5, 0.5, 4.5]), [2, 1, 0, 2]);
+    }
+
+    #[test]
+    fn playing_forward_never_moves_the_scroll_up() {
+        for seed in 0..600 {
+            for hold_background in [false, true] {
+                let p = prepare(&jumbled(seed), PrepareOptions { background_interludes: seed % 3 == 0, hold_background, ..opts() });
+                let length = p.items.iter().map(|it| it.end.max(it.start)).fold(0.0, f64::max) + 1.0;
+                let mut last = 0;
+                for i in 0..(length * 100.0) as usize {
+                    let item = p.scroll_target(i as f64 * 0.01);
+                    assert!(item >= last, "seed {seed}: {last} -> {item} at {}", i as f64 * 0.01);
+                    last = item;
+                }
+                assert!(last + 2 >= p.items.len(), "seed {seed} stopped at {last} of {}", p.items.len());
+            }
+        }
     }
 
     #[test]
