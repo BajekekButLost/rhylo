@@ -694,7 +694,7 @@ mod tests {
     #[test]
     fn resizing_keeps_the_followed_line_in_place() {
         let lyrics = crate::lyrics::process::jumble::jumbled(3);
-        let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true });
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true, hold_background: false });
         let appearance = AppearanceConfig::default();
         let theme = Theme::build(&appearance, None, None);
         let lyrics_cfg = LyricsConfig::default();
@@ -735,7 +735,7 @@ mod tests {
             ..Default::default()
         };
         let lyrics = crate::lyrics::formats::plain("only line", credits).unwrap();
-        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true });
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true, hold_background: false });
         let appearance = AppearanceConfig::default();
         let theme = Theme::build(&appearance, None, None);
         let lyrics_cfg = LyricsConfig::default();

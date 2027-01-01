@@ -962,7 +962,7 @@ impl Ui {
                 out
             };
             let at = t + app.follow.held + app.cfg.scroll.lead_ms as f64 / 1000.0;
-            let item = prepared.scroll_target(at, app.cfg.scroll.hold_background);
+            let item = prepared.scroll_target(at);
             self.last_item = Some(item);
             app.frame.base = out.base;
             app.frame.total = out.total;

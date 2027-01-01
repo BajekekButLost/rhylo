@@ -193,6 +193,7 @@ mod tests {
                 join_split_words: false,
                 fix_background: false,
                 background_interludes: true,
+                hold_background: false,
             },
         )
     }
@@ -203,7 +204,7 @@ mod tests {
         assert!(matches!(p.items[1].kind, ItemKind::Interlude { .. }));
         let tops = [0.0, 2.0, 4.0, 6.0];
         let mut space = InterludeSpace::default();
-        let target = p.scroll_target(1.0, false);
+        let target = p.scroll_target(1.0);
         let mut s = space.settle(&p, &tops, 8.0, 1.0, target, 0.0, false);
         space.show(&mut s, 0.0);
         assert_eq!(s.tops, vec![0.0, 2.0, 2.0, 4.0]);
@@ -212,7 +213,7 @@ mod tests {
         assert_eq!(s.hidden_total(), 2.0);
 
         let t = 5.0;
-        let target = p.scroll_target(t, false);
+        let target = p.scroll_target(t);
         assert_eq!(target, 1);
         let mut s = space.settle(&p, &tops, 8.0, t, target, 1.0, false);
         space.show(&mut s, 1.0);

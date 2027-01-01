@@ -101,8 +101,7 @@ impl FrameInput<'_> {
     }
 
     pub fn scroll_target(&self, t: f64) -> (usize, f64) {
-        let at = t + self.follow.held + self.scroll.lead_ms as f64 / 1000.0;
-        let target = self.prepared.scroll_target(at, self.scroll.hold_background);
+        let target = self.prepared.scroll_target(t + self.follow.held + self.scroll.lead_ms as f64 / 1000.0);
         (target, self.prepared.silence_before(target))
     }
 }
@@ -183,7 +182,7 @@ mod tests {
     use crate::lyrics::{LyricLine, Lyrics, SyncKind, VocalGroup};
     use crate::theme::Theme;
 
-    fn play(seed: u64, mode: ScrollMode, physics: Option<ScrollPhysics>, reserve: bool) {
+    fn play(seed: u64, hold_background: bool, mode: ScrollMode, physics: Option<ScrollPhysics>, reserve: bool) {
         let prepared = prepare(
             &jumbled(seed),
             PrepareOptions {
@@ -193,6 +192,7 @@ mod tests {
                 join_split_words: false,
                 fix_background: false,
                 background_interludes: seed.is_multiple_of(2),
+                hold_background,
             },
         );
         let mut tops = Vec::new();
@@ -210,7 +210,7 @@ mod tests {
         let mut previous: Vec<f64> = Vec::new();
         for frame in 0..5_400 {
             let now = frame as f64 / 60.0;
-            let target = prepared.scroll_target(now + 0.25, false);
+            let target = prepared.scroll_target(now + 0.25);
             let mut spacing = space.settle(&prepared, &tops, end, now, target, now, reserve);
             scroller.update(ScrollInput {
                 now,
@@ -244,7 +244,9 @@ mod tests {
         for seed in 0..60 {
             for mode in [ScrollMode::Ripple, ScrollMode::Rigid] {
                 for physics in [None, flow] {
-                    play(seed, mode, physics, seed.is_multiple_of(5));
+                    for hold_background in [false, true] {
+                        play(seed, hold_background, mode, physics, seed.is_multiple_of(5));
+                    }
                 }
             }
         }
@@ -260,7 +262,7 @@ mod tests {
             background_only: false,
         });
         let lyrics = Lyrics { kind: SyncKind::Line, lines: lines.to_vec(), credits: Default::default(), language: None, instrumental: false };
-        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: false });
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: false, hold_background: false });
         let appearance = AppearanceConfig::default();
         let theme = Theme::build(&appearance, None, None);
         [11.0, 13.0, 15.0, 17.0, 19.0, 21.0, 13.0]

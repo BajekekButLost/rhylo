@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::{background, Lyrics, Syllable, SyncKind, VocalGroup};
+use super::{background, LyricLine, Lyrics, Syllable, SyncKind, VocalGroup};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -37,7 +37,6 @@ pub struct Item {
     pub kind: ItemKind,
     pub start: f64,
     pub end: f64,
-    pub focus_end: f64,
     pub opposite: bool,
 }
 
@@ -49,9 +48,8 @@ pub struct PrepareOptions {
     pub join_split_words: bool,
     pub fix_background: bool,
     pub background_interludes: bool,
+    pub hold_background: bool,
 }
-
-const EARLIEST_SWAP_SECS: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollStop {
@@ -63,60 +61,80 @@ pub struct ScrollStop {
 pub struct Prepared {
     pub lyrics: Lyrics,
     pub items: Vec<Item>,
-    stops: [Vec<ScrollStop>; 2],
+    pub stops: Vec<ScrollStop>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Focus {
-    line: bool,
-    start: f64,
-    end: f64,
-    sung: f64,
-}
+const EARLIEST_SWAP_SECS: f64 = 5.0;
 
-fn focus_spans(items: &[Item], sung_ends: &[f64], hold_background: bool) -> Vec<Focus> {
+fn without_early_strays(items: &[Item]) -> Vec<Item> {
     let mut latest = f64::NEG_INFINITY;
     items
         .iter()
         .map(|it| {
             let start = if latest - it.start > EARLIEST_SWAP_SECS { latest } else { it.start };
             latest = latest.max(start);
-            let end = if hold_background { it.end } else { it.focus_end };
-            let (line, sung) = match it.kind {
-                ItemKind::Line(i) => (true, end.min(sung_ends[i])),
-                ItemKind::Interlude { .. } => (false, end),
-            };
-            Focus { line, start, end, sung }
+            Item { start, ..*it }
         })
         .collect()
 }
 
-fn sung_within(inner: &Focus, outer: &Focus) -> bool {
-    inner.line && outer.line && outer.start <= inner.start && inner.start < outer.sung && inner.sung <= outer.sung
+#[derive(Debug, Clone, Copy)]
+struct FocusEnd {
+    hold: f64,
+    sung: f64,
 }
 
-fn handover(spans: &[Focus], from: usize, to: usize) -> f64 {
-    let start = spans[to].start;
-    let end = spans[from].end;
-    let singing = |s: &Focus| start >= s.start && start < s.end;
+fn focus_ends(items: &[Item], lines: &[LyricLine], full: &[f64], primary: &[f64], hold_background: bool) -> Vec<FocusEnd> {
+    let mut next_start = f64::MAX;
+    let mut ends: Vec<FocusEnd> = Vec::with_capacity(items.len());
+    for it in items.iter().rev() {
+        let background_only = matches!(it.kind, ItemKind::Line(i) if lines[i].background_only);
+        let hold = match it.kind {
+            ItemKind::Interlude { end, .. } => end,
+            ItemKind::Line(i) if hold_background => full[i],
+            ItemKind::Line(i) => full[i].min(primary[i].max(next_start)),
+        };
+        let sung = match it.kind {
+            ItemKind::Line(i) if !hold_background && !background_only => primary[i],
+            _ => hold,
+        };
+        ends.push(FocusEnd { hold, sung });
+        if !background_only {
+            next_start = next_start.min(it.start);
+        }
+    }
+    ends.reverse();
+    ends
+}
+
+fn sung_within(items: &[Item], ends: &[FocusEnd], inner: usize, outer: usize) -> bool {
+    let lines = matches!((items[inner].kind, items[outer].kind), (ItemKind::Line(_), ItemKind::Line(_)));
+    let start = items[inner].start;
+    lines && items[outer].start <= start && start < ends[outer].hold && ends[inner].sung <= ends[outer].hold
+}
+
+fn handover(items: &[Item], ends: &[FocusEnd], from: usize, to: usize) -> f64 {
+    let start = items[to].start;
+    let end = ends[from].hold;
+    let singing = |i: usize| start >= items[i].start && start < ends[i].hold;
     let waits = to == from + 1
-        && singing(&spans[from])
-        && !spans[..from].iter().any(singing)
-        && spans.get(to + 1).is_none_or(|next| end <= next.start);
+        && singing(from)
+        && !(0..from).any(singing)
+        && items.get(to + 1).is_none_or(|next| end <= next.start);
     if waits { end } else { start }
 }
 
-fn scroll_stops(spans: &[Focus]) -> Vec<ScrollStop> {
+fn scroll_stops(items: &[Item], ends: &[FocusEnd]) -> Vec<ScrollStop> {
     let mut stops: Vec<ScrollStop> = Vec::new();
     let mut held = false;
-    for (i, span) in spans.iter().enumerate() {
+    for (i, it) in items.iter().enumerate() {
         let Some(from) = stops.last().map(|s| s.item) else {
-            stops.push(ScrollStop { item: i, at: span.start });
+            stops.push(ScrollStop { item: i, at: it.start });
             continue;
         };
-        held = !held && sung_within(span, &spans[from]);
+        held = !held && sung_within(items, ends, i, from);
         if !held {
-            stops.push(ScrollStop { item: i, at: handover(spans, from, i) });
+            stops.push(ScrollStop { item: i, at: handover(items, ends, from, i) });
         }
     }
     stops
@@ -262,14 +280,14 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
                 kind: ItemKind::Line(i),
                 start: 0.0,
                 end: 0.0,
-                focus_end: 0.0,
                 opposite: false,
             });
         }
-        return Prepared { lyrics, items, stops: Default::default() };
+        return Prepared { lyrics, items, stops: Vec::new() };
     }
     let n = lyrics.lines.len();
-    let sung_ends: Vec<f64> = lyrics.lines.iter().map(|l| l.full_end()).collect();
+    let full_ends: Vec<f64> = lyrics.lines.iter().map(|l| l.full_end()).collect();
+    let primary_ends: Vec<f64> = lyrics.lines.iter().map(|l| l.primary_end()).collect();
     if let Some(max) = opts.extend_lines {
         for i in 0..n.saturating_sub(1) {
             let next_start = lyrics.lines[i + 1].start;
@@ -298,7 +316,6 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
                     },
                     start: prev_end,
                     end: next_start,
-                    focus_end: next_start,
                     opposite: line.opposite,
                 });
             }
@@ -308,32 +325,18 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
             kind: ItemKind::Line(i),
             start: line.start,
             end: line.full_end(),
-            focus_end: line.full_end(),
             opposite: line.opposite,
         });
     }
-    release_background_focus(&lyrics, &mut items);
-    let stops = [false, true].map(|hold_background| scroll_stops(&focus_spans(&items, &sung_ends, hold_background)));
+    let followed = without_early_strays(&items);
+    let ends = focus_ends(&followed, &lyrics.lines, &full_ends, &primary_ends, opts.hold_background);
+    let stops = scroll_stops(&followed, &ends);
     Prepared { lyrics, items, stops }
 }
 
-fn release_background_focus(lyrics: &Lyrics, items: &mut [Item]) {
-    let mut next_start = f64::MAX;
-    for item in items.iter_mut().rev() {
-        if let ItemKind::Line(i) = item.kind {
-            let line = &lyrics.lines[i];
-            item.focus_end = item.end.min(line.primary_end().max(next_start));
-            if line.background_only {
-                continue;
-            }
-        }
-        next_start = next_start.min(item.start);
-    }
-}
-
 impl Prepared {
-    pub fn scroll_target(&self, t: f64, hold_background: bool) -> usize {
-        self.stops[hold_background as usize].iter().rfind(|s| s.at <= t).map_or(0, |s| s.item)
+    pub fn scroll_target(&self, t: f64) -> usize {
+        self.stops.iter().rfind(|s| s.at <= t).map_or(0, |s| s.item)
     }
 
     pub fn silence_before(&self, item: usize) -> f64 {
@@ -413,7 +416,7 @@ pub mod jumble {
 mod tests {
     use super::jumble::jumbled;
     use super::*;
-    use crate::lyrics::{Credits, LyricLine};
+    use crate::lyrics::Credits;
 
     fn line(start: f64, end: f64, text: &str) -> LyricLine {
         LyricLine {
@@ -434,6 +437,7 @@ mod tests {
             join_split_words: false,
             fix_background: false,
             background_interludes: false,
+            hold_background: false,
         }
     }
 
@@ -451,7 +455,7 @@ mod tests {
         let mut moves: Vec<(f64, usize)> = Vec::new();
         for step in 0..1000 {
             let t = step as f64 / 10.0;
-            let target = p.scroll_target(t, false);
+            let target = p.scroll_target(t);
             if moves.last().is_none_or(|m| m.1 != target) {
                 moves.push((t, target));
             }
@@ -508,7 +512,7 @@ mod tests {
     #[test]
     fn scroll_target_only_depends_on_the_time() {
         let p = prepare(&timed(&[(10.0, 20.0), (12.0, 14.0), (18.0, 22.0)]), PrepareOptions { interludes: false, ..opts() });
-        assert_eq!([19.0, 13.0, 21.0, 5.0].map(|t| p.scroll_target(t, false)), [2, 0, 2, 0]);
+        assert_eq!([19.0, 13.0, 21.0, 5.0].map(|t| p.scroll_target(t)), [2, 0, 2, 0]);
     }
 
     #[test]
@@ -530,8 +534,8 @@ mod tests {
         assert_eq!(p.items.len(), 5);
         assert!(matches!(p.items[0].kind, ItemKind::Interlude { .. }));
         assert!(matches!(p.items[3].kind, ItemKind::Interlude { .. }));
-        assert_eq!(p.scroll_target(7.2, false), 1);
-        assert_eq!(p.scroll_target(10.0, false), 3);
+        assert_eq!(p.scroll_target(7.2), 1);
+        assert_eq!(p.scroll_target(10.0), 3);
     }
 
     fn synced(lines: Vec<LyricLine>) -> Lyrics {
@@ -551,40 +555,51 @@ mod tests {
         l
     }
 
-    fn targets(p: &Prepared, hold: bool, times: &[f64]) -> Vec<usize> {
-        times.iter().map(|t| p.scroll_target(*t, hold)).collect()
+    fn background_only(start: f64, end: f64) -> LyricLine {
+        let mut l = line(start, end, "(ooh)");
+        l.background_only = true;
+        l
+    }
+
+    fn targets(l: &Lyrics, hold_background: bool, times: &[f64]) -> Vec<usize> {
+        let p = prepare(l, PrepareOptions { hold_background, ..opts() });
+        times.iter().map(|t| p.scroll_target(*t)).collect()
+    }
+
+    fn held_moves(l: &Lyrics, hold_background: bool) -> Vec<(f64, usize)> {
+        scroll_moves(&prepare(l, PrepareOptions { hold_background, ..opts() }))
     }
 
     #[test]
     fn a_line_listed_above_one_sung_earlier_does_not_pull_the_scroll_up() {
         let l = synced(vec![line(4.0, 6.6, "a"), line(6.98, 7.39, "Yeah"), line(6.68, 13.5, "b"), line(13.6, 15.0, "c")]);
-        let p = prepare(&l, opts());
-        assert_eq!(targets(&p, false, &[6.0, 6.7, 7.0, 7.3, 8.0, 14.0]), [1, 3, 3, 3, 3, 4]);
+        for hold in [false, true] {
+            assert_eq!(targets(&l, hold, &[6.0, 6.7, 7.0, 7.3, 8.0, 14.0]), [1, 3, 3, 3, 3, 4]);
+        }
     }
 
     #[test]
     fn a_line_timed_far_too_early_does_not_pull_the_scroll_down() {
         let l = synced(vec![line(0.0, 2.0, "a"), line(20.0, 22.0, "b"), line(22.0, 24.0, "c"), line(1.0, 23.0, "stray")]);
         let p = prepare(&l, PrepareOptions { interludes: false, ..opts() });
-        assert_eq!(targets(&p, false, &[1.5, 10.0, 21.0]), [0, 0, 1]);
+        assert_eq!([1.5, 10.0, 21.0].map(|t| p.scroll_target(t)), [0, 0, 1]);
     }
 
     #[test]
     fn seeking_back_moves_the_scroll_back() {
         let l = synced(vec![line(0.0, 2.0, "a"), line(2.0, 4.0, "b"), line(4.0, 6.0, "c")]);
-        let p = prepare(&l, opts());
-        assert_eq!(targets(&p, false, &[5.0, 2.5, 0.5, 4.5]), [2, 1, 0, 2]);
+        assert_eq!(targets(&l, false, &[5.0, 2.5, 0.5, 4.5]), [2, 1, 0, 2]);
     }
 
     #[test]
     fn playing_forward_never_moves_the_scroll_up() {
         for seed in 0..600 {
-            let p = prepare(&jumbled(seed), PrepareOptions { background_interludes: seed % 3 == 0, ..opts() });
-            let length = p.items.iter().map(|it| it.end.max(it.start)).fold(0.0, f64::max) + 1.0;
-            for hold in [false, true] {
+            for hold_background in [false, true] {
+                let p = prepare(&jumbled(seed), PrepareOptions { background_interludes: seed % 3 == 0, hold_background, ..opts() });
+                let length = p.items.iter().map(|it| it.end.max(it.start)).fold(0.0, f64::max) + 1.0;
                 let mut last = 0;
                 for i in 0..(length * 100.0) as usize {
-                    let item = p.scroll_target(i as f64 * 0.01, hold);
+                    let item = p.scroll_target(i as f64 * 0.01);
                     assert!(item >= last, "seed {seed}: {last} -> {item} at {}", i as f64 * 0.01);
                     last = item;
                 }
@@ -596,55 +611,61 @@ mod tests {
     #[test]
     fn background_vocals_hold_the_scroll_only_when_asked() {
         let l = synced(vec![echoed(0.0, 4.0, (4.0, 7.0)), line(5.0, 8.0, "b"), line(8.0, 9.0, "c")]);
-        let p = prepare(&l, opts());
         let times = [3.0, 4.5, 5.0, 6.9, 7.5, 8.5];
-        assert_eq!(targets(&p, false, &times), [0, 0, 1, 1, 1, 2]);
-        assert_eq!(targets(&p, true, &times), [0, 0, 0, 0, 1, 2]);
-        assert_eq!(p.items[0].end, 7.0);
+        assert_eq!(targets(&l, false, &times), [0, 0, 1, 1, 1, 2]);
+        assert_eq!(targets(&l, true, &times), [0, 0, 0, 0, 1, 2]);
+        assert_eq!(prepare(&l, opts()).items[0].end, 7.0);
     }
 
     #[test]
     fn primary_vocals_still_hold_the_scroll() {
         let l = synced(vec![echoed(0.0, 6.0, (5.0, 9.0)), line(5.0, 8.0, "b"), line(8.0, 9.0, "c")]);
-        let p = prepare(&l, opts());
-        assert_eq!(targets(&p, false, &[5.5, 6.0, 7.0, 8.5]), [0, 1, 1, 2]);
+        assert_eq!(targets(&l, false, &[5.5, 6.0, 7.0, 8.5]), [0, 1, 1, 2]);
     }
 
     #[test]
     fn finished_lines_do_not_give_the_scroll_back_to_background_vocals() {
         let l = synced(vec![echoed(0.0, 4.0, (4.0, 9.0)), line(5.0, 6.0, "b"), line(8.5, 10.0, "c")]);
-        let p = prepare(&l, opts());
-        assert_eq!(targets(&p, false, &[4.5, 5.5, 7.0, 8.7]), [0, 1, 1, 2]);
+        assert_eq!(targets(&l, false, &[4.5, 5.5, 7.0, 8.7]), [0, 1, 1, 2]);
+        assert_eq!(held_moves(&l, true), vec![(0.0, 0), (8.5, 2)]);
+    }
+
+    #[test]
+    fn background_vocals_do_not_make_a_short_line_outlast_another() {
+        let l = synced(vec![line(0.0, 10.0, "a"), echoed(4.0, 6.0, (6.0, 12.0)), line(13.0, 14.0, "c")]);
+        assert_eq!(held_moves(&l, false), vec![(0.0, 0), (13.0, 2)]);
+        assert_eq!(held_moves(&l, true), vec![(0.0, 0), (10.0, 1), (13.0, 2)]);
     }
 
     #[test]
     fn background_only_lines_release_the_scroll_to_primary_lines() {
-        let mut only = line(4.0, 8.0, "(ooh)");
-        only.background_only = true;
-        let l = synced(vec![line(0.0, 4.0, "a"), only, line(6.0, 9.0, "b")]);
-        let p = prepare(&l, opts());
-        assert_eq!(targets(&p, false, &[3.0, 5.0, 6.0, 8.5]), [0, 1, 2, 2]);
-        assert_eq!(targets(&p, true, &[3.0, 5.0, 6.0, 8.5]), [0, 1, 1, 2]);
+        let l = synced(vec![line(0.0, 4.0, "a"), background_only(4.0, 8.0), line(6.0, 9.0, "b")]);
+        assert_eq!(targets(&l, false, &[3.0, 5.0, 6.0, 8.5]), [0, 1, 2, 2]);
+        assert_eq!(targets(&l, true, &[3.0, 5.0, 6.0, 8.5]), [0, 1, 1, 2]);
     }
 
     #[test]
     fn background_only_lines_do_not_take_the_scroll_from_background_vocals() {
-        let mut only = line(5.0, 8.0, "(ooh)");
-        only.background_only = true;
-        let l = synced(vec![echoed(0.0, 4.0, (4.0, 7.0)), only, line(7.5, 9.0, "b")]);
-        let p = prepare(&l, opts());
-        assert_eq!(targets(&p, false, &[4.5, 6.0, 7.2, 7.6]), [0, 0, 1, 2]);
+        let l = synced(vec![echoed(0.0, 4.0, (4.0, 7.0)), background_only(5.0, 8.0), line(7.5, 9.0, "b")]);
+        assert_eq!(targets(&l, false, &[4.5, 6.0, 7.2, 7.6]), [0, 0, 1, 2]);
+        let inside = synced(vec![echoed(0.0, 4.0, (4.0, 10.0)), background_only(5.0, 8.0), line(12.0, 13.0, "b")]);
+        assert_eq!(held_moves(&inside, false), vec![(0.0, 0), (12.0, 2)]);
+    }
+
+    #[test]
+    fn background_only_lines_get_the_scroll_when_nothing_else_is_sung() {
+        let l = synced(vec![line(0.0, 10.0, "a"), background_only(4.0, 12.0), line(13.0, 14.0, "b")]);
+        assert_eq!(held_moves(&l, false), vec![(0.0, 0), (10.0, 1), (13.0, 2)]);
     }
 
     #[test]
     fn interludes_over_background_vocals_take_the_scroll() {
-        let l = synced(vec![echoed(0.0, 4.0, (4.0, 6.5)), line(8.0, 9.0, "b")]);
-        let mut l = l;
+        let mut l = synced(vec![echoed(0.0, 4.0, (4.0, 6.5)), line(8.0, 9.0, "b")]);
         l.lines[0].end = 4.0;
-        let p = prepare(&l, PrepareOptions { background_interludes: true, ..opts() });
-        assert!(matches!(p.items[1].kind, ItemKind::Interlude { .. }));
-        assert_eq!(targets(&p, false, &[3.0, 4.5, 7.0, 8.5]), [0, 1, 1, 2]);
-        assert_eq!(targets(&p, true, &[3.0, 4.5, 7.0, 8.5]), [0, 0, 1, 2]);
+        let over = |hold_background| prepare(&l, PrepareOptions { background_interludes: true, hold_background, ..opts() });
+        assert!(matches!(over(false).items[1].kind, ItemKind::Interlude { .. }));
+        assert_eq!(scroll_moves(&over(false)), vec![(0.0, 0), (4.0, 1), (8.0, 2)]);
+        assert_eq!(scroll_moves(&over(true)), vec![(0.0, 0), (6.5, 1), (8.0, 2)]);
     }
 
     #[test]
@@ -700,7 +721,7 @@ mod tests {
         assert_eq!(p.items.len(), 2);
         assert!((p.items[0].end - 4.0).abs() < 1e-9);
         assert!((p.items[1].start - 4.0).abs() < 1e-9);
-        assert_eq!(p.scroll_target(4.5, false), 1);
+        assert_eq!(p.scroll_target(4.5), 1);
     }
 
     #[test]
