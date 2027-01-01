@@ -26,6 +26,8 @@ use crate::state::State;
 pub const IDLE_TICK: Duration = Duration::from_millis(250);
 pub const DEFAULT_INTERVAL: f64 = 1.0 / 60.0;
 const STATE_CHECK: Duration = Duration::from_secs(1);
+const SETTLE_STEPS: u32 = 3;
+const SETTLE_SECS: f64 = 2.0;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -70,6 +72,8 @@ pub struct Core {
     pub geo: Geometry,
     pub interval: f64,
     pub animating: bool,
+    pub resting: bool,
+    skipped: f64,
     pub wake: Option<Instant>,
     pub pointer_at: Option<Instant>,
     runtime: Vec<Override>,
@@ -110,6 +114,8 @@ impl Core {
             geo: Geometry::default(),
             interval: DEFAULT_INTERVAL,
             animating: true,
+            resting: false,
+            skipped: 0.0,
             wake: None,
             pointer_at: None,
             runtime: Vec::new(),
@@ -137,8 +143,8 @@ impl Core {
     pub fn tick(&mut self, now: Instant) {
         self.app.tick(now);
         self.watch_state(now);
-        let hidden = self.hidden();
-        self.view.tick(&mut self.app, &self.opts, hidden, now);
+        let unseen = self.resting || self.hidden();
+        self.view.tick(&mut self.app, &self.opts, unseen, now);
         self.wake = None;
     }
 
@@ -146,9 +152,12 @@ impl Core {
         self.view.settled_hidden(&self.app, &self.opts, &self.geo)
     }
 
+    pub fn wants(&self) -> bool {
+        !self.hidden() && (self.app.dirty || self.animating || self.app.needs_animation())
+    }
+
     pub fn due(&mut self, now: Instant) -> bool {
-        let wants = !self.hidden() && (self.app.dirty || self.animating || self.app.needs_animation());
-        if !wants {
+        if !self.wants() {
             return false;
         }
         let early = Duration::from_secs_f64(self.interval * 0.5);
@@ -160,14 +169,30 @@ impl Core {
     }
 
     pub fn build(&mut self, gpu: &Gpu, renderer: &mut Renderer, scale: f32, now: Instant) {
-        let size = gpu.size();
         let dt = self.app.begin_frame(now);
         let dt = if self.animating { dt } else { dt.min(self.interval) };
+        self.compose(gpu, renderer, scale, (dt, false), now);
+    }
+
+    pub fn settle(&mut self, gpu: &Gpu, renderer: &mut Renderer, scale: f32, now: Instant) {
+        self.app.begin_frame(now);
+        let mut changed = false;
+        for _ in 0..SETTLE_STEPS {
+            self.skipped += SETTLE_SECS;
+            self.compose(gpu, renderer, scale, (SETTLE_SECS, true), now);
+            changed |= self.view.frame.lyrics_dirty;
+        }
+        self.view.frame.lyrics_dirty = changed;
+    }
+
+    fn compose(&mut self, gpu: &Gpu, renderer: &mut Renderer, scale: f32, (dt, leap): (f64, bool), now: Instant) {
+        let size = gpu.size();
         let ctx = Ctx {
             size: (size.0 as f32, size.1 as f32),
             scale,
             dt,
-            wall: now.saturating_duration_since(self.start).as_secs_f64(),
+            leap,
+            wall: now.saturating_duration_since(self.start).as_secs_f64() + self.skipped,
             now,
         };
         let mut canvas = Canvas { gpu, renderer, text: &mut self.text };

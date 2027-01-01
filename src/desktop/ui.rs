@@ -89,6 +89,7 @@ pub struct Ctx {
     pub scale: f32,
     pub now: Instant,
     pub dt: f64,
+    pub leap: bool,
     pub wall: f64,
     pub fullscreen: bool,
     pub cursor: Option<(f32, f32)>,
@@ -693,7 +694,11 @@ impl Ui {
         }
         let mut animating = false;
 
-        self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
+        if ctx.leap {
+            self.motion.leap(ctx.dt, app.cfg.desktop.animation_speed);
+        } else {
+            self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
+        }
         self.scroll.begin(ctx.dt);
         self.posters.begin();
         self.reels = [None, None];
@@ -983,6 +988,7 @@ impl Ui {
             }
         } else {
             self.last_item = None;
+            app.frame.animating = false;
             let mut pen = Pen {
                 text,
                 layer: &mut frame.scene,

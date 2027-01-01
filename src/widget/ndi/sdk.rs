@@ -1,10 +1,15 @@
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_void};
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 
 pub const FORMAT_NAME: &str = "BGRA with alpha";
+const CONNECTION_WAIT: Duration = Duration::from_millis(250);
 const FOURCC_BGRA: u32 = u32::from_le_bytes(*b"BGRA");
 const PROGRESSIVE: c_int = 1;
 const SYNTHESIZE_TIMECODE: i64 = i64::MAX;
@@ -114,9 +119,70 @@ impl Api {
     }
 }
 
-pub struct Sender {
+struct Link {
     api: Api,
     instance: Instance,
+}
+
+unsafe impl Send for Link {}
+unsafe impl Sync for Link {}
+
+impl Link {
+    fn connections(&self, wait: Duration) -> u32 {
+        unsafe { (self.api.connections)(self.instance, wait.as_millis() as u32) }.max(0) as u32
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        unsafe {
+            (self.api.send_destroy)(self.instance);
+            (self.api.destroy)();
+        }
+    }
+}
+
+pub struct Watcher {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Watcher {
+    fn start(link: Arc<Link>, changed: impl Fn(u32) + Send + 'static) -> Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let watch = move || {
+            let mut known = 0;
+            while !stopped.load(Ordering::Relaxed) {
+                let count = if known == 0 {
+                    link.connections(CONNECTION_WAIT)
+                } else {
+                    thread::park_timeout(CONNECTION_WAIT);
+                    link.connections(Duration::ZERO)
+                };
+                if count != known {
+                    known = count;
+                    changed(count);
+                }
+            }
+        };
+        let thread = thread::Builder::new().name("rhylo-ndi-watch".into()).spawn(watch).context("watching for NDI receivers")?;
+        Ok(Self { stop, thread: Some(thread) })
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+            let _ = t.join();
+        }
+    }
+}
+
+pub struct Sender {
+    link: Arc<Link>,
     frames: [Vec<u8>; 2],
     back: usize,
     rate: (c_int, c_int),
@@ -141,8 +207,7 @@ impl Sender {
             return Err(anyhow!("the NDI runtime couldn't create the source “{source}”"));
         }
         let mut sender = Self {
-            api,
-            instance,
+            link: Arc::new(Link { api, instance }),
             frames: [Vec::new(), Vec::new()],
             back: 0,
             rate: (60, 1),
@@ -155,22 +220,22 @@ impl Sender {
         self.rate = ((fps as f64 * 1000.0).round() as c_int, 1000);
     }
 
-    pub fn connections(&self) -> u32 {
-        unsafe { (self.api.connections)(self.instance, 0) }.max(0) as u32
+    pub fn watch(&self, changed: impl Fn(u32) + Send + 'static) -> Result<Watcher> {
+        Watcher::start(self.link.clone(), changed)
     }
 
     pub fn tally(&self) -> Tally {
         let mut tally = Tally::default();
-        unsafe { (self.api.tally)(self.instance, &mut tally, 0) };
+        unsafe { (self.link.api.tally)(self.link.instance, &mut tally, 0) };
         tally
     }
 
     pub fn full_name(&self) -> Option<String> {
-        unsafe { (self.api.source_name)(self.instance).as_ref().and_then(|s| text(s.name)) }
+        unsafe { (self.link.api.source_name)(self.link.instance).as_ref().and_then(|s| text(s.name)) }
     }
 
     pub fn runtime(&self) -> String {
-        short_version(&unsafe { text((self.api.version)()) }.unwrap_or_default())
+        short_version(&unsafe { text((self.link.api.version)()) }.unwrap_or_default())
     }
 
     pub fn send(&mut self, width: u32, height: u32, fill: impl FnOnce(&mut [u8])) {
@@ -191,18 +256,14 @@ impl Sender {
             metadata: ptr::null(),
             timestamp: 0,
         };
-        unsafe { (self.api.send_video_async)(self.instance, &video) };
+        unsafe { (self.link.api.send_video_async)(self.link.instance, &video) };
         self.back ^= 1;
     }
 }
 
 impl Drop for Sender {
     fn drop(&mut self) {
-        unsafe {
-            (self.api.send_video_async)(self.instance, ptr::null());
-            (self.api.send_destroy)(self.instance);
-            (self.api.destroy)();
-        }
+        unsafe { (self.link.api.send_video_async)(self.link.instance, ptr::null()) };
     }
 }
 
