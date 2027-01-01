@@ -165,6 +165,7 @@ jobs:
 
   windows-binary:
     name: Windows binary (x86_64)
+    if: vars.WINDOWS_ENABLED == 'true'
     runs-on: windows-2025
     defaults:
       run:
@@ -264,6 +265,7 @@ jobs:
   release:
     name: Draft release
     needs: [binary, packages, flatpak, windows-packages, windows-check]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
