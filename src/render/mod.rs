@@ -9,6 +9,7 @@ use crate::anim::Rgb;
 use crate::config::{AppearanceConfig, LyricsConfig, ScrollConfig, VisualStyle};
 use crate::lyrics::process::Prepared;
 use crate::theme::Theme;
+use scroll::{ScrollMode, ScrollMotion};
 
 #[derive(Debug, Clone, Default)]
 pub struct Follow {
@@ -90,12 +91,16 @@ impl FrameInput<'_> {
         unsynced_offset(self.t + self.follow.held, self.length, extent, total, viewport, margin)
     }
 
-    pub fn scroll_mode(&self) -> scroll::ScrollMode {
+    pub fn scroll_motion(&self) -> ScrollMotion {
         let mode = match self.style() {
-            VisualStyle::Rise => scroll::ScrollMode::chosen(self.scroll.staggered, self.scroll.smooth),
-            VisualStyle::Flow => scroll::ScrollMode::flow(),
+            VisualStyle::Rise => ScrollMode::chosen(self.scroll.staggered, self.scroll.smooth),
+            VisualStyle::Flow => ScrollMode::flow(),
         };
-        if self.prepared.lyrics.kind == crate::lyrics::SyncKind::Static { mode.as_one_page() } else { mode }
+        let unsynced = self.prepared.lyrics.kind == crate::lyrics::SyncKind::Static;
+        ScrollMotion {
+            mode: if unsynced { mode.as_one_page() } else { mode },
+            speed: self.scroll.speed,
+        }
     }
 
     pub fn scroll_target(&self, t: f64) -> (usize, f64) {
@@ -171,7 +176,7 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::interlude::InterludeSpace;
-    use super::scroll::{ScrollInput, ScrollMode, Scroller};
+    use super::scroll::{ScrollInput, ScrollMode, ScrollMotion, Scroller};
     use super::{Follow, FrameInfo, FrameInput, TextLook, unsynced_offset};
     use crate::config::{AppearanceConfig, LyricsConfig, ScrollConfig};
     use crate::lyrics::process::jumble::jumbled;
@@ -215,13 +220,12 @@ mod tests {
                 desired: spacing.tops[target] - anchor,
                 target,
                 tops: &spacing.tops,
-                mode,
+                motion: ScrollMotion { mode, speed: 1.0 },
                 silence: 0.5,
                 viewport,
                 unit_px: 1.0,
                 manual: false,
                 direct: false,
-                speed: 1.0,
             });
             if scroller.jumped() {
                 space.snap();

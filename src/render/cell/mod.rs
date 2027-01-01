@@ -208,13 +208,12 @@ impl CellRenderer {
             desired,
             target,
             tops: &spacing.tops,
-            mode: input.scroll_mode(),
+            motion: input.scroll_motion(),
             silence,
             viewport: area.height as f64,
             unit_px: ROW_PX,
             manual,
             direct: input.follow.direct,
-            speed: input.scroll.speed,
         });
         if self.scroller.jumped() {
             self.space.snap();

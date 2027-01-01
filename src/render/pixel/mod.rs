@@ -1087,13 +1087,12 @@ impl PixelRenderer {
             desired,
             target,
             tops: &item_tops,
-            mode: input.scroll_mode(),
+            motion: input.scroll_motion(),
             silence,
             viewport: lh as f64,
             unit_px: 1.0,
             manual,
             direct: input.follow.direct,
-            speed: input.scroll.speed,
         });
         if self.scroller.jumped() {
             self.space.snap();
