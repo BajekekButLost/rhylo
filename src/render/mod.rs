@@ -187,7 +187,7 @@ mod tests {
             background_only: false,
         });
         let lyrics = Lyrics { kind: SyncKind::Line, lines: lines.to_vec(), credits: Default::default(), language: None, instrumental: false };
-        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: false });
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: false, hold_background: false });
         let appearance = AppearanceConfig::default();
         let theme = Theme::build(&appearance, None, None);
         [11.0, 13.0, 15.0, 17.0, 19.0, 21.0, 13.0]

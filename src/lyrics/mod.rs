@@ -157,6 +157,16 @@ impl LyricLine {
         self.end = self.end.max(self.lead.end).max(self.start);
     }
 
+    pub fn primary_end(&self) -> f64 {
+        if self.background_only {
+            self.start
+        } else if self.background.is_empty() {
+            self.full_end()
+        } else {
+            self.lead.end
+        }
+    }
+
     pub fn full_end(&self) -> f64 {
         self.background
             .iter()
