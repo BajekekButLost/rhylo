@@ -264,8 +264,7 @@ impl View {
         let holding = self.sync_artwork(app, canvas, ctx.now);
         let text = &mut *canvas.text;
         let want = if self.wanted(app, opts, geo) { 1.0 } else { 0.0 };
-        let step = ctx.dt * pace / SHOW_SECS;
-        self.shown = if want > self.shown { (self.shown + step).min(1.0) } else { (self.shown - step).max(0.0) };
+        self.shown = toward(self.shown, want, ctx.dt * pace / SHOW_SECS);
         let mut animating = self.shown != want || holding;
         let content = geo.content.map(|r| scaled(r, s)).unwrap_or(full);
         let clip = geo.clip.or(opts.clip).map(|r| scaled(r, s)).unwrap_or(full);
@@ -415,4 +414,23 @@ impl View {
 
 pub fn idle(app: &App) -> bool {
     !matches!(app.lyrics, LyricsState::Ready { .. }) || !app.clock.is_playing()
+}
+
+fn toward(from: f64, goal: f64, step: f64) -> f64 {
+    from + (goal - from).clamp(-step, step)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fade_stops_at_its_goal() {
+        assert_eq!(toward(1.0, 1.0, 0.06), 1.0);
+        assert_eq!(toward(0.0, 0.0, 7.0), 0.0);
+        assert_eq!(toward(0.5, 1.0, 0.1), 0.6);
+        assert_eq!(toward(0.5, 0.0, 0.1), 0.4);
+        assert_eq!(toward(0.2, 1.0, 7.0), 1.0);
+        assert_eq!(toward(0.2, 0.0, 7.0), 0.0);
+    }
 }
