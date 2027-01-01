@@ -13,7 +13,7 @@ use ratatui::layout::Rect;
 use self::ink::{Ink, Pen, Ramp};
 use self::raster::{Canvas, Mask};
 use super::effects::{self, EdgeWord, bloom, spring};
-use super::interlude::InterludeSpace;
+use super::interlude::{InterludeSpace, travel};
 use super::lineanim::LineAnims;
 use super::scroll::{ScrollInput, Scroller};
 use super::{FrameInfo, FrameInput, Mark, TextAlign, push_px_hit};
@@ -1044,20 +1044,24 @@ impl PixelRenderer {
         let prepared = input.prepared;
         let kind = prepared.lyrics.kind;
         let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
-        let (target, silence) = input.scroll_target(t);
-        let anchor_in = |height: f32| match look.focus {
+        let anchor_in = |height: f32, item: usize| match look.focus {
             Some(f) => {
                 let tall = |item: usize| self.layout.as_ref().and_then(|l| l.blocks.get(item)).map_or(size, |b| b.height);
-                let bh = match target.checked_sub(1).filter(|i| matches!(prepared.items[*i].kind, ItemKind::Interlude { .. })) {
-                    Some(opening) => tall(target).max(tall(opening)),
-                    None => tall(target),
+                let bh = match item.checked_sub(1).filter(|i| matches!(prepared.items[*i].kind, ItemKind::Interlude { .. })) {
+                    Some(opening) => tall(item).max(tall(opening)),
+                    None => tall(item),
                 };
                 ((height - bh).max(0.0) * f.clamp(0.0, 1.0)) as f64
             }
             None => (height * 0.4) as f64,
         };
-        let anchor = anchor_in(lh);
-        let resized = self.height.replace(lh).filter(|old| *old != lh).map(|old| anchor_in(old) - anchor);
+        let motion = input.scroll_motion();
+        let (target, silence) = input.scroll_target(t, &motion, |from, to| {
+            let moved = self.layout.as_ref().map_or(0.0, |l| travel(prepared, &l.item_tops, input.lyrics.reserve_interlude_space, from, to));
+            moved + anchor_in(lh, from) - anchor_in(lh, to)
+        });
+        let anchor = anchor_in(lh, target);
+        let resized = self.height.replace(lh).filter(|old| *old != lh).map(|old| anchor_in(old, target) - anchor);
         if let Some(by) = resized
             && !input.follow.manual
             && kind != SyncKind::Static
@@ -1087,7 +1091,7 @@ impl PixelRenderer {
             desired,
             target,
             tops: &item_tops,
-            motion: input.scroll_motion(),
+            motion,
             silence,
             viewport: lh as f64,
             unit_px: 1.0,

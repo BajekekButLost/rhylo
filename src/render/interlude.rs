@@ -65,6 +65,12 @@ impl Spacing {
     }
 }
 
+pub fn travel(prepared: &Prepared, tops: &[f64], reserve: bool, from: usize, to: usize) -> f64 {
+    let top = |i: usize| tops.get(i).copied().unwrap_or(0.0);
+    let closing = |i: &usize| !reserve && matches!(prepared.items[*i].kind, ItemKind::Interlude { .. });
+    top(to) - top(from) - (from..to).filter(closing).map(|i| top(i + 1) - top(i)).sum::<f64>()
+}
+
 impl InterludeSpace {
     pub fn reset(&mut self) {
         self.glides.clear();
@@ -248,6 +254,25 @@ mod tests {
         assert_eq!(s.tops[2], interlude_top);
         space.show(&mut s, 2.0);
         assert_eq!(s.shift(2), 2.0);
+    }
+
+    #[test]
+    fn travel_is_the_distance_the_page_moves_between_two_lines() {
+        let p = prepared();
+        let tops = [0.0, 2.0, 4.0, 6.0];
+        for reserve in [false, true] {
+            let place = |target: usize| {
+                let s = InterludeSpace::default().settle(&p, &tops, 8.0, 1.0, target, 0.0, reserve);
+                s.tops[target]
+            };
+            for from in 0..4 {
+                for to in from..4 {
+                    assert_eq!(travel(&p, &tops, reserve, from, to), place(to) - place(from), "{from} to {to}, reserve {reserve}");
+                }
+            }
+        }
+        assert_eq!(travel(&p, &tops, false, 1, 2), 0.0);
+        assert_eq!(travel(&p, &tops, true, 1, 2), 2.0);
     }
 
     #[test]

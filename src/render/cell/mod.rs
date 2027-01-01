@@ -9,7 +9,7 @@ use ratatui::style::{Modifier, Style};
 
 use self::layout::{Group, Layout, LayoutOptions, Row, RowKind, build, row_x};
 use super::effects::{self, EdgeWord, bloom, spring};
-use super::interlude::InterludeSpace;
+use super::interlude::{InterludeSpace, travel};
 use super::lineanim::{LineAnims, LineLook};
 use super::scroll::{ScrollInput, Scroller};
 use super::{FrameInfo, FrameInput, Hit, LinkSpan};
@@ -184,7 +184,10 @@ impl CellRenderer {
         {
             self.scroller.shift(by);
         }
-        let (target, silence) = input.scroll_target(t);
+        let motion = input.scroll_motion();
+        let (target, silence) = input.scroll_target(t, &motion, |from, to| {
+            travel(prepared, &layout.item_tops, input.lyrics.reserve_interlude_space, from, to) * ROW_PX
+        });
         let mut spacing = self.space.settle(
             prepared,
             &layout.item_tops,
@@ -208,7 +211,7 @@ impl CellRenderer {
             desired,
             target,
             tops: &spacing.tops,
-            motion: input.scroll_motion(),
+            motion,
             silence,
             viewport: area.height as f64,
             unit_px: ROW_PX,

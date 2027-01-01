@@ -103,10 +103,15 @@ impl FrameInput<'_> {
         }
     }
 
-    pub fn scroll_target(&self, t: f64) -> (usize, f64) {
-        let target = self.prepared.scroll_target(t + self.follow.held + self.scroll.lead_ms as f64 / 1000.0);
+    pub fn scroll_target(&self, t: f64, motion: &ScrollMotion, distance_px: impl Fn(usize, usize) -> f64) -> (usize, f64) {
+        let target = landing(self.prepared, t + self.follow.held + self.scroll.lead_ms as f64 / 1000.0, motion, distance_px);
         (target, self.prepared.silence_before(target))
     }
+}
+
+fn landing(prepared: &Prepared, at: f64, motion: &ScrollMotion, distance_px: impl Fn(usize, usize) -> f64) -> usize {
+    let share = motion.arrival_share();
+    prepared.scroll_landing(at, |from, to| share * motion.duration(distance_px(from, to), prepared.silence_before(to)))
 }
 
 fn unsynced_offset(t: f64, length: f64, extent: f64, total: f64, viewport: f64, margin: f64) -> f64 {
@@ -175,16 +180,26 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
-    use super::interlude::InterludeSpace;
+    use super::interlude::{InterludeSpace, travel};
     use super::scroll::{ScrollInput, ScrollMode, ScrollMotion, Scroller};
-    use super::{Follow, FrameInfo, FrameInput, TextLook, unsynced_offset};
+    use super::{Follow, FrameInfo, FrameInput, TextLook, landing, unsynced_offset};
     use crate::config::{AppearanceConfig, LyricsConfig, ScrollConfig};
     use crate::lyrics::process::jumble::jumbled;
     use crate::lyrics::process::{ItemKind, PrepareOptions, prepare};
     use crate::lyrics::{LyricLine, Lyrics, SyncKind, VocalGroup};
     use crate::theme::Theme;
 
-    fn play(seed: u64, hold_background: bool, mode: ScrollMode, reserve: bool) {
+    fn modes() -> [ScrollMode; 5] {
+        [
+            ScrollMode::chosen(false, false),
+            ScrollMode::chosen(true, false),
+            ScrollMode::chosen(false, true),
+            ScrollMode::chosen(true, true),
+            ScrollMode::flow(),
+        ]
+    }
+
+    fn play(seed: u64, hold_background: bool, motion: ScrollMotion, skips: bool, reserve: bool) {
         let prepared = prepare(
             &jumbled(seed),
             PrepareOptions {
@@ -212,7 +227,11 @@ mod tests {
         let mut previous: Vec<f64> = Vec::new();
         for frame in 0..5_400 {
             let now = frame as f64 / 60.0;
-            let target = prepared.scroll_target(now + 0.25);
+            let target = if skips {
+                landing(&prepared, now + 0.25, &motion, |from, to| travel(&prepared, &tops, reserve, from, to))
+            } else {
+                prepared.scroll_target(now + 0.25)
+            };
             let mut spacing = space.settle(&prepared, &tops, end, now, target, now, reserve);
             scroller.update(ScrollInput {
                 now,
@@ -220,7 +239,7 @@ mod tests {
                 desired: spacing.tops[target] - anchor,
                 target,
                 tops: &spacing.tops,
-                motion: ScrollMotion { mode, speed: 1.0 },
+                motion,
                 silence: 0.5,
                 viewport,
                 unit_px: 1.0,
@@ -233,7 +252,7 @@ mod tests {
             space.show(&mut spacing, now);
             let places: Vec<f64> = (0..=target).map(|i| tops[i] - spacing.shift(i) - scroller.base() + scroller.item_offset(i, now)).collect();
             for (i, (place, before)) in places.iter().zip(&previous).enumerate() {
-                assert!(*place <= before + 0.01, "seed {seed} {mode:?}: item {i} of {target} went {before} -> {place} at {now}");
+                assert!(*place <= before + 0.01, "seed {seed} {motion:?} skips {skips}: item {i} of {target} went {before} -> {place} at {now}");
             }
             previous = places;
         }
@@ -241,14 +260,76 @@ mod tests {
 
     #[test]
     fn playing_forward_never_moves_the_followed_line_down() {
-        let combos = [(false, false), (true, false), (false, true), (true, true)].map(|(staggered, smooth)| ScrollMode::chosen(staggered, smooth));
         for seed in 0..60 {
-            for mode in combos.into_iter().chain([ScrollMode::flow()]) {
-                for hold_background in [false, true] {
-                    play(seed, hold_background, mode, seed.is_multiple_of(5));
+            for (i, mode) in modes().into_iter().enumerate() {
+                let motion = |speed: f64| ScrollMotion { mode, speed };
+                play(seed, (seed + i as u64).is_multiple_of(2), motion(1.0), false, seed.is_multiple_of(5));
+                if seed < 6 {
+                    for hold_background in [false, true] {
+                        play(seed, hold_background, motion(1.0), true, seed == 0);
+                        play(seed, hold_background, motion(0.3), true, seed == 0);
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn playing_forward_never_moves_the_landing_up_in_any_mode() {
+        for seed in 0..60 {
+            let prepared = prepare(
+                &jumbled(seed),
+                PrepareOptions {
+                    interludes: true,
+                    interlude_threshold: 3.0,
+                    extend_lines: None,
+                    join_split_words: false,
+                    fix_background: false,
+                    background_interludes: seed.is_multiple_of(3),
+                    hold_background: seed.is_multiple_of(2),
+                },
+            );
+            let tops: Vec<f64> = (0..prepared.items.len() as u64).map(|i| (i * 90 + i * seed % 7 * 10) as f64).collect();
+            for mode in modes() {
+                for speed in [0.25, 1.0, 3.0] {
+                    let motion = ScrollMotion { mode, speed };
+                    let share = motion.arrival_share();
+                    let arrival = |from: usize, to: usize| {
+                        assert!(from <= to);
+                        share * motion.duration(travel(&prepared, &tops, false, from, to), prepared.silence_before(to))
+                    };
+                    let mut last = 0;
+                    for frame in 0..1_800 {
+                        let t = frame as f64 * 0.05;
+                        let item = prepared.scroll_landing(t, arrival);
+                        assert!(item >= last, "seed {seed} {motion:?}: {last} -> {item} at {t}");
+                        assert!(item >= prepared.scroll_target(t), "seed {seed} {motion:?}: behind at {t}");
+                        last = item;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_longer_way_to_a_short_line_makes_the_default_scroll_pass_it() {
+        let line = |start: f64, end: f64| LyricLine {
+            start,
+            end,
+            opposite: false,
+            lead: VocalGroup::single("line".into(), start, end),
+            background: vec![],
+            background_only: false,
+        };
+        let lyrics = Lyrics { kind: SyncKind::Line, lines: vec![line(0.0, 2.0), line(1.0, 2.3), line(2.2, 5.0)], credits: Default::default(), language: None, instrumental: false };
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: false, hold_background: false });
+        let lands = |mode: ScrollMode, height: f64| landing(&prepared, 2.0, &ScrollMotion { mode, speed: 1.0 }, |from, to| (to - from) as f64 * height);
+        let [quick, _, smooth, both, flow] = modes();
+        assert_eq!((lands(quick, 60.0), lands(quick, 2000.0)), (1, 2));
+        for mode in [smooth, both, flow] {
+            assert_eq!(lands(mode, 60.0), lands(mode, 2000.0), "{mode:?}");
+        }
+        assert_eq!((lands(smooth, 60.0), lands(both, 60.0)), (2, 2));
     }
 
     fn overlap_bases(mut render: impl FnMut(&FrameInput, Rect) -> FrameInfo) -> Vec<f64> {

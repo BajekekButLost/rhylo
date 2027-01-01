@@ -55,6 +55,7 @@ pub struct PrepareOptions {
 pub struct ScrollStop {
     pub item: usize,
     pub at: f64,
+    pub waited: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -113,7 +114,7 @@ fn sung_within(items: &[Item], ends: &[FocusEnd], inner: usize, outer: usize) ->
     lines && items[outer].start <= start && start < ends[outer].hold && ends[inner].sung <= ends[outer].hold
 }
 
-fn handover(items: &[Item], ends: &[FocusEnd], from: usize, to: usize) -> f64 {
+fn handover(items: &[Item], ends: &[FocusEnd], from: usize, to: usize) -> ScrollStop {
     let start = items[to].start;
     let end = ends[from].hold;
     let singing = |i: usize| start >= items[i].start && start < ends[i].hold;
@@ -121,7 +122,7 @@ fn handover(items: &[Item], ends: &[FocusEnd], from: usize, to: usize) -> f64 {
         && singing(from)
         && !(0..from).any(singing)
         && items.get(to + 1).is_none_or(|next| end <= next.start);
-    if waits { end } else { start }
+    ScrollStop { item: to, at: if waits { end } else { start }, waited: waits }
 }
 
 fn scroll_stops(items: &[Item], ends: &[FocusEnd]) -> Vec<ScrollStop> {
@@ -129,12 +130,16 @@ fn scroll_stops(items: &[Item], ends: &[FocusEnd]) -> Vec<ScrollStop> {
     let mut held = false;
     for (i, it) in items.iter().enumerate() {
         let Some(from) = stops.last().map(|s| s.item) else {
-            stops.push(ScrollStop { item: i, at: it.start });
+            stops.push(ScrollStop { item: i, at: it.start, waited: false });
             continue;
         };
         held = !held && sung_within(items, ends, i, from);
         if !held {
-            stops.push(ScrollStop { item: i, at: handover(items, ends, from, i) });
+            let stop = handover(items, ends, from, i);
+            while stops.last().is_some_and(|s| s.at >= stop.at) {
+                stops.pop();
+            }
+            stops.push(stop);
         }
     }
     stops
@@ -339,6 +344,25 @@ impl Prepared {
         self.stops.iter().rfind(|s| s.at <= t).map_or(0, |s| s.item)
     }
 
+    pub fn scroll_landing(&self, t: f64, arrival: impl Fn(usize, usize) -> f64) -> usize {
+        let mut item = 0;
+        let mut next = 0;
+        while let Some(stop) = self.stops.get(next)
+            && stop.at <= t
+        {
+            let mut land = next;
+            while let Some(after) = self.stops.get(land + 1)
+                && stop.waited
+                && after.at - stop.at < arrival(item, self.stops[land].item)
+            {
+                land += 1;
+            }
+            item = self.stops[land].item;
+            next = land + 1;
+        }
+        item
+    }
+
     pub fn silence_before(&self, item: usize) -> f64 {
         let Some(it) = self.items.get(item) else { return 0.5 };
         let sung_until = self.items[..item].iter().map(|p| p.end).fold(0.0, f64::max);
@@ -538,6 +562,99 @@ mod tests {
         assert_eq!(p.scroll_target(10.0), 3);
     }
 
+    fn sung(times: &[(f64, f64)]) -> Prepared {
+        prepare(&timed(times), opts())
+    }
+
+    fn landings(p: &Prepared, arrival: f64, times: &[f64]) -> Vec<usize> {
+        times.iter().map(|t| p.scroll_landing(*t, |_, _| arrival)).collect()
+    }
+
+    #[test]
+    fn a_line_that_ends_during_the_scroll_is_skipped() {
+        let p = sung(&[(0.0, 2.0), (1.0, 2.3), (2.2, 5.0)]);
+        assert_eq!(p.scroll_target(2.1), 1);
+        assert_eq!(landings(&p, 0.5, &[1.9, 2.0, 2.2, 2.3, 4.0]), [0, 2, 2, 2, 2]);
+        assert_eq!(landings(&p, 0.2, &[1.9, 2.0, 2.2, 2.3, 4.0]), [0, 1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn the_next_line_may_start_during_the_scroll() {
+        let soon = sung(&[(0.0, 2.0), (1.0, 2.2), (2.4, 5.0)]);
+        assert_eq!(landings(&soon, 0.5, &[1.9, 2.0, 2.3, 2.4]), [0, 2, 2, 2]);
+        let later = sung(&[(0.0, 2.0), (1.0, 2.2), (3.0, 5.0)]);
+        assert_eq!(landings(&later, 0.5, &[1.9, 2.0, 2.5, 3.0]), [0, 1, 1, 2]);
+    }
+
+    #[test]
+    fn one_scroll_passes_every_line_that_ends_during_it() {
+        let p = sung(&[(0.0, 2.0), (1.0, 2.1), (2.05, 2.3), (2.25, 2.45), (2.4, 6.0), (6.0, 7.0)]);
+        assert_eq!(landings(&p, 0.5, &[1.9, 2.0, 2.1, 2.35, 2.5, 6.0]), [0, 4, 4, 4, 4, 5]);
+    }
+
+    #[test]
+    fn short_lines_sung_one_after_another_are_not_skipped() {
+        let p = sung(&[(0.0, 2.0), (2.0, 2.3), (2.3, 2.6), (2.6, 5.0)]);
+        assert_eq!(landings(&p, 0.5, &[1.9, 2.0, 2.3, 2.6]), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_short_line_before_a_break_is_skipped() {
+        let p = sung(&[(0.0, 2.0), (1.0, 2.3), (9.0, 10.0)]);
+        assert!(matches!(p.items[2].kind, ItemKind::Interlude { .. }));
+        assert_eq!(landings(&p, 0.5, &[1.9, 2.0, 2.3, 9.0]), [0, 2, 2, 3]);
+    }
+
+    #[test]
+    fn landings_never_flicker() {
+        let p = sung(&[(0.0, 2.0), (1.0, 2.3), (2.2, 2.5), (2.4, 2.9), (2.8, 3.0), (2.9, 6.0), (5.0, 6.4), (6.3, 9.0)]);
+        for arrival in [0.1, 0.3, 0.5, 1.0, 4.0] {
+            let mut changes: Vec<(f64, usize)> = vec![(f64::NEG_INFINITY, 0)];
+            for i in 0..9000 {
+                let t = i as f64 / 1000.0;
+                let item = p.scroll_landing(t, |_, _| arrival);
+                let (at, last) = changes[changes.len() - 1];
+                if item != last {
+                    assert!(item > last);
+                    assert!(t - at >= arrival - 2e-3, "{arrival}: {changes:?} then {item} at {t}");
+                    changes.push((t, item));
+                }
+            }
+            assert_eq!(changes.last().unwrap().1, 7);
+        }
+    }
+
+    #[test]
+    fn a_line_sung_earlier_than_the_one_above_it_replaces_its_stop() {
+        let p = prepare(&timed(&[(4.0, 6.0), (7.0, 7.4), (6.7, 13.0), (13.5, 15.0)]), PrepareOptions { interludes: false, ..opts() });
+        assert!(p.stops.is_sorted_by(|a, b| a.at < b.at && a.item < b.item));
+        for i in 0..160 {
+            let t = i as f64 / 10.0;
+            assert_eq!(p.scroll_landing(t, |_, _| 0.0), p.scroll_target(t));
+        }
+    }
+
+    #[test]
+    fn background_vocals_only_cause_a_skip_when_they_hold_the_scroll() {
+        let l = synced(vec![echoed(0.0, 4.0, (4.0, 7.0)), line(5.0, 7.2, "b"), line(7.3, 9.0, "c")]);
+        let at = |hold_background| {
+            let p = prepare(&l, PrepareOptions { hold_background, ..opts() });
+            landings(&p, 0.5, &[4.5, 5.0, 6.9, 7.0, 7.3])
+        };
+        assert_eq!(at(false), [0, 1, 1, 1, 2]);
+        assert_eq!(at(true), [0, 0, 0, 2, 2]);
+    }
+
+    #[test]
+    fn overlapping_primary_vocals_cause_a_skip_either_way() {
+        let l = synced(vec![line(0.0, 4.0, "a"), echoed(2.0, 4.2, (4.2, 4.4)), line(4.4, 9.0, "c")]);
+        for hold_background in [false, true] {
+            let p = prepare(&l, PrepareOptions { hold_background, ..opts() });
+            assert_eq!(landings(&p, 0.5, &[3.9, 4.0, 4.3, 4.4]), [0, 2, 2, 2]);
+            assert_eq!(landings(&p, 0.3, &[3.9, 4.0, 4.3, 4.4]), [0, 1, 1, 2]);
+        }
+    }
+
     fn synced(lines: Vec<LyricLine>) -> Lyrics {
         Lyrics {
             kind: SyncKind::Syllable,
@@ -604,6 +721,27 @@ mod tests {
                     last = item;
                 }
                 assert!(last + 2 >= p.items.len(), "seed {seed} stopped at {last} of {}", p.items.len());
+            }
+        }
+    }
+
+    #[test]
+    fn playing_forward_never_moves_the_landing_up() {
+        for seed in 0..150 {
+            for hold_background in [false, true] {
+                let p = prepare(&jumbled(seed), PrepareOptions { background_interludes: seed % 3 == 0, hold_background, ..opts() });
+                let length = p.items.iter().map(|it| it.end.max(it.start)).fold(0.0, f64::max) + 1.0;
+                for arrival in [0.05, 0.4, 1.0, 4.0] {
+                    let mut last = 0;
+                    for i in 0..(length * 50.0) as usize {
+                        let t = i as f64 * 0.02;
+                        let item = p.scroll_landing(t, |_, _| arrival);
+                        assert!(item >= last, "seed {seed}, {arrival}: {last} -> {item} at {t}");
+                        assert!(item >= p.scroll_target(t), "seed {seed}, {arrival}: behind at {t}");
+                        last = item;
+                    }
+                    assert!(last + 2 >= p.items.len(), "seed {seed}, {arrival}: stopped at {last} of {}", p.items.len());
+                }
             }
         }
     }
