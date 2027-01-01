@@ -138,6 +138,9 @@ impl Posters {
         let proxy = self.proxy.clone();
         handle.spawn(async move {
             let img = fetch(&source).await.map(Arc::new);
+            if img.is_none() {
+                log::debug!("could not load the poster {source}");
+            }
             if let Ok(mut inbox) = inbox.lock() {
                 inbox.push((source, img));
             }

@@ -95,7 +95,7 @@ fn list(as_json: bool) {
     let widest = logs.iter().map(|l| l.file.chars().count()).max().unwrap_or(0);
     for l in &logs {
         let running = if logs::in_use(&l.path) { "  running" } else { "" };
-        println!("{:<widest$}  {:>8}{running}", l.file, crate::covers::store::human_size(size(&l.path)));
+        println!("{:<widest$}  {:>8}{running}", l.file, logs::size_text(size(&l.path)));
     }
 }
 

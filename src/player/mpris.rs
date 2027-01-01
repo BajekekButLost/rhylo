@@ -343,7 +343,6 @@ pub async fn run(
         if ev_tx.is_closed() {
             return;
         }
-        log::debug!("connecting to the session bus again in 3 s");
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
 }

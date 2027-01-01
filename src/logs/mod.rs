@@ -24,6 +24,7 @@ pub use log::LevelFilter as Filter;
 const QUEUE: usize = 8192;
 const FLUSH_WAIT: Duration = Duration::from_millis(500);
 const WRITER: &str = "log writer";
+const PANIC: &str = concat!(env!("CARGO_CRATE_NAME"), "::panic");
 
 const NOISY: [&str; 9] = ["h2", "hyper", "hyper_util", "reqwest", "rustls", "rustls_platform_verifier", "mio", "calloop", "naga"];
 const FONTS: [&str; 2] = ["fontdb", "cosmic_text"];
@@ -150,11 +151,8 @@ pub fn init(options: Options) -> Result<(), String> {
     if let (Some(keep), Some(Target::Folder)) = (keep, RUNNING.get().map(|r| &r.target)) {
         std::thread::spawn(move || {
             let done = files::expire(&folder(), keep, SystemTime::now());
-            if done.removed > 0 {
-                log::info!("removed {} logs older than {} days", done.removed, keep.as_secs() / 86_400);
-            }
-            if done.failed > 0 {
-                log::warn!("could not remove {} old logs", done.failed);
+            if done.removed + done.failed > 0 {
+                log::info!("old logs: {}", done.describe());
             }
         });
     }
@@ -200,7 +198,7 @@ fn report_panics() {
         let thread = std::thread::current();
         if thread.name() != Some(WRITER) {
             let trace = std::backtrace::Backtrace::force_capture();
-            log::error!("panic in thread {}: {info}\n{trace}", thread.name().unwrap_or("without a name"));
+            log::error!(target: PANIC, "in thread {}: {info}\n{trace}", thread.name().unwrap_or("without a name"));
             flush();
         }
         hook(info);
@@ -256,6 +254,13 @@ pub fn in_use(path: &Path) -> bool {
     files::in_use(path)
 }
 
+pub fn size_text(bytes: u64) -> String {
+    match bytes.div_ceil(1024) {
+        kb if kb < 1000 => format!("{kb} KB"),
+        kb => format!("{:.1} MB", kb as f64 / 1024.0),
+    }
+}
+
 pub fn text(earlier: bool) -> Result<String, String> {
     flush();
     let path = match (earlier, previous()) {
@@ -290,6 +295,11 @@ pub fn quit(code: i32) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shows_sizes() {
+        assert_eq!([0, 1, 5000, 1_572_864].map(size_text), ["0 KB", "1 KB", "5 KB", "1.5 MB"]);
+    }
 
     #[test]
     fn other_crates_are_quieter_than_rhylo() {
