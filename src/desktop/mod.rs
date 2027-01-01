@@ -444,6 +444,7 @@ impl Shell {
             scale,
             now,
             dt,
+            leap: false,
             wall: now.saturating_duration_since(self.start).as_secs_f64(),
             fullscreen: self.fullscreen,
             cursor: self.cursor,

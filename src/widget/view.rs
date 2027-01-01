@@ -46,6 +46,7 @@ pub struct Ctx {
     pub size: (f32, f32),
     pub scale: f32,
     pub dt: f64,
+    pub leap: bool,
     pub wall: f64,
     pub now: Instant,
 }
@@ -238,6 +239,7 @@ impl View {
             scale: ctx.scale,
             now: ctx.now,
             dt: ctx.dt,
+            leap: ctx.leap,
             wall: ctx.wall,
             fullscreen: opts.full,
             cursor: self.cursor,
