@@ -263,7 +263,7 @@ pub fn passed_by() -> Lyrics {
         "And the scroll passes that one too",
         "The end",
     ];
-    let starts = [(1.0, 6.0), (6.4, 0.9), (7.3, 3.0), (10.8, 6.0), (16.2, 0.9), (17.1, 3.0), (20.5, 2.5)];
+    let starts = [(1.0, 6.0), (6.4, 0.65), (7.08, 3.0), (10.5, 6.0), (15.9, 0.65), (16.58, 3.0), (20.0, 2.5)];
     sheet(SyncKind::Syllable, spread(&texts, &starts))
 }
 
@@ -271,14 +271,14 @@ pub fn out_of_order() -> Lyrics {
     let texts = [
         "This is the first line",
         "This is the second line",
-        "This is the fourth line",
-        "This is the third line",
-        "This is the fifth line",
-        "This one is written far too late",
-        "This is the sixth line",
+        "This one starts after the line below",
+        "This one starts a second earlier",
+        "Here the order is right again",
+        "This long one started six seconds ago and is still being sung",
+        "And on with the song",
         "This is the last line",
     ];
-    let starts = [(1.0, 2.5), (4.0, 2.5), (10.0, 2.5), (7.0, 2.5), (13.0, 2.5), (2.0, 2.5), (16.0, 2.5), (19.0, 2.5)];
+    let starts = [(1.0, 2.5), (4.0, 2.5), (8.0, 3.0), (7.0, 2.5), (11.5, 2.5), (5.5, 9.5), (15.2, 2.5), (18.0, 2.5)];
     sheet(SyncKind::Syllable, spread(&texts, &starts))
 }
 
@@ -376,6 +376,7 @@ pub fn many() -> Lyrics {
 mod tests {
     use super::*;
     use crate::lyrics::process::{ItemKind, PrepareOptions, prepare};
+    use crate::render::scroll::{ScrollMode, ScrollMotion};
 
     const OPTIONS: PrepareOptions = PrepareOptions {
         interludes: true,
@@ -443,11 +444,16 @@ mod tests {
         assert!(early.at < late.at && !early.waited, "{early:?} {late:?}");
 
         let passing = prepare(&passed_by(), OPTIONS);
-        assert_eq!((passing.scroll_target(7.1), passing.scroll_landing(7.1, |_, _| 0.4)), (1, 2));
+        for (staggered, smooth) in [(false, false), (true, false), (false, true), (true, true)] {
+            let motion = ScrollMotion { mode: ScrollMode::chosen(staggered, smooth), speed: 1.0 };
+            let arrival = |_, to| motion.arrival_share() * motion.duration(120.0, passing.silence_before(to));
+            let at = |t: f64| (passing.scroll_target(t), passing.scroll_landing(t, arrival));
+            assert_eq!((at(7.02), at(16.52)), ((1, 2), (4, 5)), "{motion:?}");
+        }
 
-        let jumbled = out_of_order();
-        assert!(jumbled.lines.windows(2).any(|w| w[1].start < w[0].start));
-        let prepared = prepare(&jumbled, OPTIONS);
+        let prepared = prepare(&out_of_order(), OPTIONS);
+        assert_eq!(prepared.items.len(), out_of_order().lines.len());
+        assert_eq!(prepared.items.windows(2).filter(|w| w[1].start < w[0].start).count(), 2);
         let seen: Vec<usize> = (0..250).map(|i| prepared.scroll_landing(i as f64 * 0.1, |_, _| 0.4)).collect();
         assert!(seen.is_sorted(), "{seen:?}");
     }
