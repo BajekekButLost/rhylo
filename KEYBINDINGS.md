@@ -107,6 +107,15 @@ These need Settings → Controls → Playback controls, which is on by default. 
 | Click the volume slider | Set the volume; drag along it or scroll over it to adjust, click its speaker icon to mute (desktop only) |
 | Click a lyric | Jump to that line or word |
 
+## NDI overview
+
+`rhylo widget --ndi` shows a [live overview](CLI.md#the-overview-in-the-terminal) in the terminal it was started in.
+
+| Key | Action |
+| --- | --- |
+| `q` / `Ctrl+C` | Stop the widget |
+| `r` | Reset the counters: longest frame, late, dropped and sent frames |
+
 ## Mouse in the terminal
 
 The mouse wheel scrolls, a click selects, and a second click opens. Clicking outside a dialog closes it. Turn off Settings → Scrolling → Mouse if you'd rather keep your terminal's own text selection.

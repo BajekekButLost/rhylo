@@ -431,12 +431,32 @@ These are for setups without a shell talking to the socket. To soften only where
 | `--ndi [SOURCE]` | Stream the widget as an NDI source instead of showing it on screen. Receivers list it as `HOST (SOURCE)`. Without a name it is `Rhylo`, or `Rhylo NAME` with `--name` |
 | `--ndi-fps <FPS>` | Frames per second sent while a song plays, 1 to 240. Default `60` |
 | `--ndi-scale <MULTIPLE>` | Stream at this multiple of `--size`, 0.25 to 4, like a display scale: `2` sends a 900x200 widget as 1800x400 with everything twice as big. Default `1` |
+| `--ndi-overview <on\|off>` | Show a [live overview](#the-overview-in-the-terminal) of the stream when the widget is started in a terminal. Default `on` |
 
 The stream has a real alpha channel, so with `--background none` receivers that keep alpha can lay the lyrics over their own picture. Rendering happens off screen on the GPU, so it runs without a Wayland session or a compositor, but it still needs the D-Bus session bus to see the players.
 
 It needs the NDI runtime, `libndi.so.6` (NDI 5 works too), which Rhylo loads when the widget starts. Install it from [ndi.video](https://ndi.video) or your distribution, e.g. `ndi-sdk` on the AUR. When it isn't on the library path, point `NDI_RUNTIME_DIR_V6` at its folder.
 
-`--size` needs a fixed width and height (1920x1080 with `--full`, unless you give one), and `--output`, `--layer`, `--anchor` and `--margin` are ignored. Nothing is drawn or sent while no receiver is connected. While a song plays, frames go out at `--ndi-fps`; while it's paused, a connected receiver still gets about 2 frames a second. A receiver that connects gets a frame right away. `ndi` can't change while the widget runs, but `size`, `ndi-fps` and `ndi-scale` can, over the socket.
+`--size` needs a fixed width and height (1920x1080 with `--full`, unless you give one), and `--output`, `--layer`, `--anchor` and `--margin` are ignored. Nothing is drawn or sent while no receiver is connected. While a song plays, frames go out at `--ndi-fps`; while it's paused, a connected receiver still gets about 2 frames a second. A receiver that connects gets a frame right away. `ndi` can't change while the widget runs, but `size`, `ndi-fps`, `ndi-scale` and `ndi-overview` can, over the socket.
+
+#### The overview in the terminal
+
+Started in a terminal, an NDI widget fills it with a live overview: the song with its progress, the current and the next lyric line, where the lyrics come from, and these numbers:
+
+| Row | What it says |
+| --- | --- |
+| Speed | The frame rate that really goes out, next to the one it aims for, or that the stream is idle or nothing moves |
+| Frame | How long a frame takes from the start of drawing until NDI has it: the average of the last two seconds and the longest so far |
+| Missed | Late frames took longer than one frame's time to reach NDI. Dropped frames never went out |
+| Size, GPU | The resolution sent and the graphics card that draws it |
+| Receivers | How many receivers are connected, and their addresses. NDI only tells a sender the number; the addresses come from Rhylo's own network connections, so only the number shows where those can't be read |
+| Tally | Whether a receiver, such as a video mixer, has the stream on program or preview |
+| Runtime, Format, Sent | The version of the NDI runtime, the pixel format and the number of frames sent |
+| System | The share of the whole machine's processor, memory and graphics card used by Rhylo and by everything together. Graphics use needs an AMD or NVIDIA card; Intel cards only report Rhylo's own. What the driver doesn't report is left out or shown as not reported |
+
+`q` or `Ctrl+C` stops the widget, and `r` sets the longest frame, the late, dropped and sent frames back to zero. Small terminals show the most important rows, and terminals with 256 or 16 colours or with `NO_COLOR` set get a simpler look. Messages that Rhylo or a driver would print meanwhile appear once the overview closes.
+
+The overview never shows when the output goes to a pipe or a file, in a service, or for a job started with `&`. `--ndi-overview off` keeps it away in a terminal too.
 
 ### Settings for this widget
 

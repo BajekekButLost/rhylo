@@ -325,7 +325,7 @@ Every command, option and output format is described in **[CLI.md](CLI.md)**. `r
 
 On Windows, every command except `tui` and `widget` works. Rhylo isn't added to your `PATH` there; see [CLI.md](CLI.md#on-windows).
 
-`rhylo widget` puts the lyrics on a layer-shell surface for Wayland bars and shells; **[QML.md](QML.md)** shows how to build it into a Quickshell config. `rhylo widget --full` shows the whole fullscreen view there, with the cover, animated artwork and controls, and every part can be turned on or off by itself. `rhylo widget --ndi` streams them with transparency over the NDI protocol.
+`rhylo widget` puts the lyrics on a layer-shell surface for Wayland bars and shells; **[QML.md](QML.md)** shows how to build it into a Quickshell config. `rhylo widget --full` shows the whole fullscreen view there, with the cover, animated artwork and controls, and every part can be turned on or off by itself. `rhylo widget --ndi` streams them with transparency over the NDI protocol and shows a live overview of the stream in the terminal.
 
 ## Key bindings
 
