@@ -1904,7 +1904,22 @@ impl App {
         } else if appearance_changed || lyrics_changed {
             self.cell.reset();
         }
+        if self.cfg.ndi.enabled != old.ndi.enabled || self.cfg.ndi.resolution != old.ndi.resolution {
+            self.resettle_settings(old);
+        }
         self.dirty = true;
+    }
+
+    fn resettle_settings(&mut self, old: &Config) {
+        let pixel = self.pixel_supported();
+        let (before, after) = (settings::sections(old, pixel), settings::sections(&self.cfg, pixel));
+        let open = match &mut self.overlay {
+            Overlay::Settings(s) => Some(s),
+            _ => None,
+        };
+        for state in open.into_iter().chain(self.settings_left.as_mut().map(|(s, _)| s)) {
+            state.resettle(&before, &after);
+        }
     }
 
     pub fn choose_player(&mut self, choice: usize) {

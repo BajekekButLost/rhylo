@@ -8,6 +8,7 @@ use crate::config::{
 };
 use crate::providers::cache::MAX_TTL_DAYS;
 use crate::providers::{ordered_ids, provider_name};
+use crate::ui::ndi_settings;
 use crate::ui::settings_search::{self, Search};
 use crate::ui::textedit::{Edit, TextEdit};
 
@@ -96,7 +97,7 @@ fn item(label: &str, desc: &str, kind: Kind) -> Item {
     setting("", label, desc, kind)
 }
 
-fn setting(key: &'static str, label: &str, desc: &str, kind: Kind) -> Item {
+pub(super) fn setting(key: &'static str, label: &str, desc: &str, kind: Kind) -> Item {
     Item {
         key,
         label: label.into(),
@@ -437,6 +438,16 @@ const TERMINAL_ONLY: [&str; 12] = [
 const DESKTOP_ONLY: [&str; 5] = ["Hover highlight", "Cover caching", "Cover cache size", "Remember missing covers for", CLEAR_COVERS_LABEL];
 
 fn desktop_sections() -> Vec<Section> {
+    let mut secs = window_sections();
+    if ndi_settings::SUPPORTED
+        && let Some(s) = secs.iter_mut().find(|s| s.title == ndi_settings::AFTER)
+    {
+        s.items.push(ndi_settings::switch());
+    }
+    secs
+}
+
+fn window_sections() -> Vec<Section> {
     vec![
         Section {
             title: "Scenery",
@@ -884,7 +895,7 @@ fn desktop_sections() -> Vec<Section> {
     ]
 }
 
-fn nearest(options: &[u32], value: u32) -> usize {
+pub(super) fn nearest(options: &[u32], value: u32) -> usize {
     options
         .iter()
         .enumerate()
@@ -934,6 +945,10 @@ pub fn sections_for(cfg: &Config, pixel: bool, desktop: bool) -> Vec<Section> {
         }
         let at = secs.iter().position(|s| s.title == "Appearance").map(|i| i + 1).unwrap_or(secs.len());
         secs.splice(at..at, desktop_sections());
+        if ndi_settings::SUPPORTED && cfg.ndi.enabled {
+            let at = secs.iter().position(|s| s.title == ndi_settings::AFTER).map_or(secs.len(), |i| i + 1);
+            secs.insert(at, ndi_settings::section(cfg));
+        }
         return secs;
     }
     for s in &mut secs {
@@ -1745,6 +1760,9 @@ pub fn keyed_items() -> Vec<(String, Item)> {
     for s in all_sections(&cfg, true).into_iter().chain(desktop_sections()) {
         out.extend(s.items.into_iter().filter(|i| !i.key.is_empty()).map(|i| (s.title.to_string(), i)));
     }
+    if ndi_settings::SUPPORTED {
+        out.extend(ndi_settings::items().into_iter().map(|i| (ndi_settings::SECTION.to_string(), i)));
+    }
     for p in crate::providers::KNOWN_PROVIDERS {
         out.extend(provider_page(p.id).into_iter().filter(|i| !i.key.is_empty()).map(|i| (p.name.to_string(), i)));
     }
@@ -1877,6 +1895,28 @@ impl SettingsState {
 
     pub fn sections(&self, cfg: &Config) -> Vec<Section> {
         sections(cfg, self.pixel)
+    }
+
+    pub fn resettle(&mut self, before: &[Section], after: &[Section]) {
+        let Some(old) = before.get(self.section) else { return };
+        let place = |title: &str| after.iter().position(|s| s.title == title);
+        match place(old.title) {
+            Some(i) => {
+                self.section = i;
+                let item = old.items.get(self.item).filter(|i| self.page.is_none() && !i.key.is_empty());
+                if let Some(at) = item.and_then(|o| after[i].items.iter().position(|n| n.key == o.key)) {
+                    self.item = at;
+                }
+            }
+            None => {
+                self.section = place(ndi_settings::AFTER).unwrap_or(0);
+                self.item = after[self.section].items.iter().position(|i| i.label == ndi_settings::SWITCH_LABEL).unwrap_or(0);
+                self.page = None;
+                self.editing = None;
+                self.confirm = None;
+            }
+        }
+        self.search.opened = None;
     }
 
     pub fn items(&self, cfg: &Config) -> Vec<Item> {

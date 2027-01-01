@@ -24,6 +24,125 @@ pub struct Config {
     pub updates: UpdatesConfig,
     pub general: GeneralConfig,
     pub desktop: DesktopConfig,
+    pub ndi: NdiConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NdiResolution {
+    Hd,
+    FullHd,
+    Qhd,
+    Uhd,
+    Vertical,
+    Custom,
+}
+
+impl NdiResolution {
+    pub const ALL: [NdiResolution; 6] = [Self::Hd, Self::FullHd, Self::Qhd, Self::Uhd, Self::Vertical, Self::Custom];
+
+    fn size(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Hd => Some((1280, 720)),
+            Self::FullHd => Some((1920, 1080)),
+            Self::Qhd => Some((2560, 1440)),
+            Self::Uhd => Some((3840, 2160)),
+            Self::Vertical => Some((1080, 1920)),
+            Self::Custom => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NdiBackground {
+    App,
+    Transparent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NdiPart {
+    App,
+    On,
+    Off,
+}
+
+impl NdiPart {
+    pub const ALL: [NdiPart; 3] = [Self::App, Self::On, Self::Off];
+}
+
+pub const NDI_RATES: [u32; 6] = [24, 25, 30, 50, 60, 120];
+pub const NDI_SIDE: std::ops::RangeInclusive<u32> = 64..=4096;
+pub const NDI_SCALE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
+pub const NDI_SOURCE: &str = "Rhylo";
+const NDI_SOURCE_CHARS: usize = 200;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NdiConfig {
+    pub enabled: bool,
+    pub source: String,
+    pub resolution: NdiResolution,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub scale: f32,
+    pub background: NdiBackground,
+    pub hide_when_idle: bool,
+    pub cover: NdiPart,
+    pub title: NdiPart,
+    pub progress: NdiPart,
+    pub buttons: NdiPart,
+    pub volume: NdiPart,
+    pub lyrics: NdiPart,
+}
+
+impl Default for NdiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            source: String::new(),
+            resolution: NdiResolution::FullHd,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            scale: 1.0,
+            background: NdiBackground::App,
+            hide_when_idle: false,
+            cover: NdiPart::App,
+            title: NdiPart::App,
+            progress: NdiPart::App,
+            buttons: NdiPart::App,
+            volume: NdiPart::App,
+            lyrics: NdiPart::App,
+        }
+    }
+}
+
+impl NdiConfig {
+    pub fn clean_source(name: &str) -> String {
+        let name: String = name.chars().filter(|c| !c.is_control()).take(NDI_SOURCE_CHARS).collect();
+        name.trim().to_string()
+    }
+
+    pub fn source_name(&self) -> String {
+        let name = Self::clean_source(&self.source);
+        if name.is_empty() { NDI_SOURCE.to_string() } else { name }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        let side = |v: u32| v.clamp(*NDI_SIDE.start(), *NDI_SIDE.end());
+        self.resolution.size().unwrap_or((side(self.width), side(self.height)))
+    }
+
+    pub fn rate(&self) -> f32 {
+        self.fps.clamp(1, 240) as f32
+    }
+
+    pub fn zoom(&self) -> f32 {
+        if self.scale.is_finite() { self.scale.clamp(*NDI_SCALE.start(), *NDI_SCALE.end()) } else { 1.0 }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

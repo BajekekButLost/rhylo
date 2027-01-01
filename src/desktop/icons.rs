@@ -61,7 +61,8 @@ impl Icon {
     pub const FILM: Icon = Icon('\u{e0d0}');
     pub const COPY: Icon = Icon('\u{e09e}');
     pub const SEARCH: Icon = Icon('\u{e151}');
-    pub const GAUGE:Icon = Icon('\u{e1bf}');
+    pub const GAUGE: Icon = Icon('\u{e1bf}');
+    pub const BROADCAST: Icon = Icon('\u{e142}');
     #[cfg(any(windows, test))]
     pub const USER: Icon = Icon('\u{e19f}');
     #[cfg(any(windows, test))]
@@ -76,6 +77,7 @@ impl Icon {
             "Appearance" => Icon::PALETTE,
             "Scenery" => Icon::SPARKLES,
             "Window" => Icon::WINDOW,
+            crate::ui::ndi_settings::SECTION => Icon::BROADCAST,
             "Performance" => Icon::GAUGE,
             "Animated covers" => Icon::FILM,
             "Scrolling" => Icon::SCROLL,

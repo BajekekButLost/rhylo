@@ -40,6 +40,7 @@ struct RowBox {
 pub struct Results {
     query: String,
     order: Vec<String>,
+    ndi: Option<crate::config::NdiResolution>,
     list: Vec<Found>,
     opens: u32,
 }
@@ -48,10 +49,12 @@ impl Results {
     fn refresh(&mut self, cfg: &crate::config::Config, state: &SettingsState) {
         let order = crate::providers::ordered_ids(cfg);
         let query = state.search.query();
-        if self.query != query || self.order != order {
+        let ndi = cfg.ndi.enabled.then_some(cfg.ndi.resolution);
+        if self.query != query || self.order != order || self.ndi != ndi {
             self.list = settings_search::search(cfg, state.pixel, query);
             self.query = query.to_string();
             self.order = order;
+            self.ndi = ndi;
         }
     }
 }
