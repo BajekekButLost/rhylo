@@ -134,6 +134,11 @@ impl Intro {
         }
     }
 
+    pub fn starting(mut self, now: Instant) -> Self {
+        self.created = now;
+        self
+    }
+
     fn scaled(&self, d: Duration) -> Duration {
         d.mul_f32(self.stretch)
     }
@@ -212,7 +217,7 @@ impl Intro {
         self.since_reveal(now).is_some_and(|t| t >= self.span())
     }
 
-    fn revealed(&self, now: Instant) -> f32 {
+    pub fn revealed(&self, now: Instant) -> f32 {
         self.since_reveal(now).map_or(0.0, |t| (t / self.span()).clamp(0.0, 1.0))
     }
 

@@ -30,6 +30,10 @@ struct Ndi {
     next_frame: Instant,
 }
 
+pub fn available() -> Result<()> {
+    sdk::available()
+}
+
 pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
     let (core, events) = Core::start(opts, launch)?;
     shared::catch_signals();

@@ -17,7 +17,14 @@ pub struct Gpu {
     pub config: wgpu::SurfaceConfiguration,
     pub translucent: bool,
     pub adapter: String,
+    pub host: Host,
     presents: Vec<wgpu::PresentMode>,
+}
+
+#[derive(Clone)]
+pub struct Host {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
 }
 
 impl Gpu {
@@ -67,8 +74,18 @@ impl Gpu {
             }))
             .context("no graphics adapter can draw to this window")?,
         };
-        let (device, queue) = open_device(&adapter)?;
-        let caps = surface.get_capabilities(&adapter);
+        Self::on_surface(Host { instance, adapter }, surface, size, presents)
+    }
+
+    pub fn beside(host: Host, target: impl Into<wgpu::SurfaceTarget<'static>>, size: (u32, u32), presents: &[wgpu::PresentMode]) -> Result<Self> {
+        let surface = host.instance.create_surface(target).context("creating the window surface")?;
+        Self::on_surface(host, surface, size, presents)
+    }
+
+    fn on_surface(host: Host, surface: wgpu::Surface<'static>, size: (u32, u32), presents: &[wgpu::PresentMode]) -> Result<Self> {
+        let adapter = &host.adapter;
+        let (device, queue) = open_device(adapter)?;
+        let caps = surface.get_capabilities(adapter);
         let format = caps
             .formats
             .iter()
@@ -82,7 +99,7 @@ impl Gpu {
             .unwrap_or(caps.alpha_modes[0]);
         let present = presents.iter().copied().find(|p| caps.present_modes.contains(p)).unwrap_or(caps.present_modes[0]);
         let mut config = surface
-            .get_default_config(&adapter, size.0.max(1), size.1.max(1))
+            .get_default_config(adapter, size.0.max(1), size.1.max(1))
             .context("the window surface cannot be configured")?;
         config.format = format;
         config.alpha_mode = alpha;
@@ -100,6 +117,7 @@ impl Gpu {
             queue,
             config,
             translucent: alpha == wgpu::CompositeAlphaMode::PreMultiplied,
+            host,
             presents: caps.present_modes,
         })
     }
@@ -131,6 +149,7 @@ impl Gpu {
                 view_formats: Vec::new(),
             },
             translucent: true,
+            host: Host { instance, adapter },
             presents: Vec::new(),
         })
     }
