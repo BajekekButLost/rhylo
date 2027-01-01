@@ -547,8 +547,8 @@ Press `m` to switch between them. If the terminal doesn't support kitty graphics
 
 #### Presets
 
-- **Rhylo**: the default look: pixel renderer, font size 2 rows, joined syllables, staggered scrolling that starts 250 ms ahead.
-- **Spicy Lyrics**: matches the Spicy Lyrics extension: real fonts and depth blur in the pixel renderer, an album-coloured gradient, a slightly larger font (2.2 rows), glowing words, syllables that grow on their own and a page that glides as one, with no scroll ahead. On terminals without kitty graphics, it brings the colours, glow and gliding page to the cell renderer.
+- **Rhylo**: the default look: pixel renderer, font size 2 rows, joined syllables, a quick scroll that starts 250 ms ahead.
+- **Spicy Lyrics**: matches the Spicy Lyrics extension: real fonts and depth blur in the pixel renderer, an album-coloured gradient, a slightly larger font (2.2 rows), glowing words, syllables that grow on their own and the extension's quick default scroll, with no scroll ahead. On terminals without kitty graphics, it brings the colours, glow and scroll to the cell renderer.
 
 When your look settings no longer match either preset, the Preset setting shows "custom".
 
@@ -588,10 +588,16 @@ In Settings → Appearance:
 
 In Settings → Scrolling:
 
-- **Animation**: `staggered` (each line follows the one above it, rippling down the screen) or `smooth` (the page glides as one).
-- **Speed**: how fast the lyrics move to the next line. Scrolling by hand always responds at the same speed.
+- **Staggered scrolling**: each line follows the one above it with a short delay, rippling down the screen. Off by default.
+- **Smooth scrolling**: the lyrics glide to the next line and settle softly. Off by default. Turn on both for lines that glide one after another; with both off, the whole page moves over quickly, like Spicy Lyrics does by default. The Flow style always uses its own scroll, whatever these two are set to.
+- **Speed**: how fast the lyrics move to the next line, for every kind of scroll. Scrolling by hand always responds at the same speed.
 - **Scroll ahead**: start moving to a line slightly before it's sung.
+- **Wait for background vocals**: off by default, so the lyrics move on when the next line starts, even if the previous line's background vocals are still being sung; on keeps that line in focus until they end.
 - **Resume following after**: how long after you stop scrolling before the lyrics follow the song again (5 s by default).
+
+When two lines are sung at the same time and the second one would end while the lyrics are still moving to it, they go straight to the line after it instead of scrolling twice in a row. How long that takes follows the animation and its speed, so a faster scroll skips fewer lines.
+
+While a song plays, the lyrics only ever move forward, even when lines overlap or the sync lists them out of order. They go back when the song does, when you change the sync offset or Scroll ahead, or when they return from scrolling by hand. If your player corrects its position by a second or less, the lyrics wait for the song to catch up instead of jumping back.
 
 ### Lyrics options
 

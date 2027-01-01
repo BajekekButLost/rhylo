@@ -36,6 +36,24 @@ pub fn all() -> Vec<Setting> {
         .collect()
 }
 
+pub const OLD_SCROLL_KEY: &str = "scroll.animation";
+
+fn old_scroll_animation() -> Setting {
+    Setting {
+        group: "Scrolling".into(),
+        item: Item {
+            key: OLD_SCROLL_KEY,
+            label: "Animation".into(),
+            desc: "The old name for scroll.staggered and scroll.smooth, which can now be combined.".into(),
+            kind: Kind::Choice {
+                options: &["Off", "Staggered", "Smooth", "Both"],
+                get: |c| c.scroll.staggered as usize + 2 * c.scroll.smooth as usize,
+                set: |c, i| (c.scroll.staggered, c.scroll.smooth) = (i % 2 == 1, i >= 2),
+            },
+        },
+    }
+}
+
 pub fn find(key: &str) -> Result<Setting, String> {
     let want = normalize(key);
     let all = all();
@@ -45,7 +63,7 @@ pub fn find(key: &str) -> Result<Setting, String> {
         .filter(|s| !last.is_empty() && normalize(s.key()).rsplit('.').next().is_some_and(|k| k.contains(&last) || last.contains(k)))
         .map(Setting::key)
         .collect();
-    if let Some(s) = all.into_iter().find(|s| normalize(s.key()) == want) {
+    if let Some(s) = all.into_iter().chain([old_scroll_animation()]).find(|s| normalize(s.key()) == want) {
         return Ok(s);
     }
     similar.truncate(3);
