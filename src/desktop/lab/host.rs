@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::time::Instant;
 
+use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
@@ -176,6 +177,35 @@ impl Shell {
             self.app().leave_sandbox();
             log::info!("back to the real player");
         }
+        if let Some((size, covering)) = self.lab.as_mut().and_then(|l| l.shape.take()) {
+            if covering != self.fullscreen {
+                self.cover_screen(covering);
+            }
+            self.size_window(size);
+        }
+    }
+
+    fn keep_shape(&mut self) {
+        let covering = self.fullscreen;
+        let Some(size) = self.window.as_ref().map(|w| w.inner_size().to_logical(w.scale_factor())) else { return };
+        if let Some(lab) = self.lab.as_mut() {
+            lab.shape.get_or_insert((size, covering));
+        }
+    }
+
+    fn size_window(&mut self, size: LogicalSize<f64>) {
+        if let Some(now) = self.window.as_ref().and_then(|w| w.request_inner_size(size)) {
+            self.resized(now);
+        }
+    }
+
+    fn cover_screen(&mut self, on: bool) {
+        if on != self.fullscreen {
+            self.toggle_fullscreen();
+        }
+        if let Some(window) = self.window.as_ref().filter(|_| !on) {
+            window.set_fullscreen(None::<Fullscreen>);
+        }
     }
 
     fn run_scene(&mut self, index: usize, now: Instant) {
@@ -243,17 +273,12 @@ impl Shell {
                 }
             }
             Order::Size(w, h) => {
-                if let Some(window) = self.window.as_ref() {
-                    let _ = window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
-                }
+                self.keep_shape();
+                self.size_window(LogicalSize::new(w, h));
             }
             Order::Fullscreen(on) => {
-                if on != self.fullscreen {
-                    self.toggle_fullscreen();
-                }
-                if let Some(window) = self.window.as_ref().filter(|_| !on) {
-                    window.set_fullscreen(None::<Fullscreen>);
-                }
+                self.keep_shape();
+                self.cover_screen(on);
             }
             Order::Menu => {
                 if let Some((w, h)) = self.gpu.as_ref().map(|g| g.size()) {

@@ -277,7 +277,7 @@ use crate::win::stats::thread_seconds;
 fn thread_seconds() -> Option<f64> {
     let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     let ok = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } == 0;
-    ok.then(|| time.tv_sec as f64 + time.tv_nsec as f64 / 1e9)
+    ok.then_some(time.tv_sec as f64 + time.tv_nsec as f64 / 1e9)
 }
 
 #[cfg(windows)]

@@ -581,7 +581,7 @@ impl Ui {
     pub fn part_rects(&self) -> Vec<(&'static str, Rect)> {
         let lyrics = self.lyric_slot.map(|(_, r, _)| r);
         let canvas = self.lyrics.placed.filter(|_| lyrics.is_some()).map(|(r, _)| r);
-        let dock = Some(self.dock).filter(|_| self.docked && self.modal_rect.is_some());
+        let dock = (self.docked && self.modal_rect.is_some()).then_some(self.dock);
         let mut out: Vec<(&'static str, Rect)> = [
             ("lyrics canvas", canvas),
             ("lyrics", lyrics),

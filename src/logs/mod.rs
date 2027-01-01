@@ -26,7 +26,7 @@ const FLUSH_WAIT: Duration = Duration::from_millis(500);
 const WRITER: &str = "log writer";
 const PANIC: &str = concat!(env!("CARGO_CRATE_NAME"), "::panic");
 
-const NOISY: [&str; 9] = ["h2", "hyper", "hyper_util", "reqwest", "rustls", "rustls_platform_verifier", "mio", "calloop", "naga"];
+const NOISY: [&str; 10] = ["h2", "hyper", "hyper_util", "reqwest", "rustls", "rustls_platform_verifier", "mio", "calloop", "naga", "wgpu_hal"];
 const FONTS: [&str; 2] = ["fontdb", "cosmic_text"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

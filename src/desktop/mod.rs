@@ -606,6 +606,25 @@ impl Shell {
         position == monitor.position() && window.inner_size() == monitor.size() && !window.is_maximized()
     }
 
+    fn resized(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.resize(size.width, size.height);
+        }
+        self.fullscreen_pending = None;
+        self.sync_fullscreen();
+        if !self.fullscreen {
+            let maximized = self.window.as_ref().is_some_and(|w| w.is_maximized());
+            let scale = self.scale() as f64;
+            let logical = size.to_logical::<f64>(scale);
+            self.app().state.maximized = maximized;
+            if !maximized {
+                self.app().state.window = Some([logical.width.round() as u32, logical.height.round() as u32]);
+            }
+        }
+        self.measure_refresh();
+        self.app().dirty = true;
+    }
+
     fn sync_fullscreen(&mut self) {
         if self.fullscreen_pending.is_some_and(|at| at.elapsed() < FULLSCREEN_SETTLE) {
             return;
@@ -1197,24 +1216,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => {
-                if let Some(gpu) = self.gpu.as_mut() {
-                    gpu.resize(size.width, size.height);
-                }
-                self.fullscreen_pending = None;
-                self.sync_fullscreen();
-                if !self.fullscreen {
-                    let maximized = self.window.as_ref().is_some_and(|w| w.is_maximized());
-                    let scale = self.scale() as f64;
-                    let logical = size.to_logical::<f64>(scale);
-                    self.app().state.maximized = maximized;
-                    if !maximized {
-                        self.app().state.window = Some([logical.width.round() as u32, logical.height.round() as u32]);
-                    }
-                }
-                self.measure_refresh();
-                self.app().dirty = true;
-            }
+            WindowEvent::Resized(size) => self.resized(size),
             WindowEvent::ScaleFactorChanged { .. } => {
                 self.measure_refresh();
                 self.app().dirty = true;

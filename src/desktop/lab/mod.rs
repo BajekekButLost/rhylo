@@ -15,6 +15,7 @@ use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use winit::dpi::LogicalSize;
 use winit::window::{Window, WindowId};
 
 use self::clock::{Taps, Timebase};
@@ -190,6 +191,7 @@ pub struct Lab {
     hold_intro: Option<Instant>,
     spawned: Vec<Child>,
     born: Instant,
+    shape: Option<(LogicalSize<f64>, bool)>,
 }
 
 impl Lab {
@@ -210,6 +212,7 @@ impl Lab {
             lookups: Vec::new(),
             hold_intro: None,
             spawned: Vec::new(),
+            shape: None,
         }
     }
 
