@@ -43,6 +43,10 @@ pub fn catch_signals() {
     }
 }
 
+pub fn stop() {
+    STOP.store(true, Ordering::Relaxed);
+}
+
 pub fn stopped() -> bool {
     STOP.load(Ordering::Relaxed)
 }
@@ -54,6 +58,7 @@ pub enum Event {
     Cover(CoverEvent),
     Reflect(Box<Reflection>),
     Options(Box<Options>),
+    Watch(bool),
     Wake,
 }
 
@@ -186,7 +191,7 @@ impl Core {
         self.animating = self.view.build(&mut self.app, &mut canvas, &self.opts, &self.geo, &ctx);
     }
 
-    fn step(&self) -> Option<Duration> {
+    pub fn step(&self) -> Option<Duration> {
         frame_step(self.app.cfg.desktop.max_fps, self.interval).filter(|_| !self.mirrored())
     }
 
@@ -220,7 +225,7 @@ impl Core {
             Event::Ipc(m) => return self.on_request(m),
             Event::Reflect(r) => self.app.reflect(*r),
             Event::Options(o) => return self.replace_options(*o),
-            Event::Wake => {}
+            Event::Watch(_) | Event::Wake => {}
         }
         Outcome::Done
     }

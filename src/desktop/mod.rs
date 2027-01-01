@@ -8,7 +8,7 @@ mod dialogs;
 mod drops;
 mod field;
 pub(crate) mod gpu;
-mod icons;
+pub(crate) mod icons;
 mod ink;
 pub(crate) mod input;
 #[cfg(any(windows, test))]
@@ -24,7 +24,7 @@ mod notes_view;
 mod pacing;
 pub(crate) mod paint;
 pub(crate) mod parts;
-mod perf;
+pub(crate) mod perf;
 mod player_menu;
 mod players_view;
 mod posters;
@@ -1350,7 +1350,11 @@ impl ApplicationHandler<UserEvent> for Shell {
         {
             self.ndi.sync(app);
             if app.showing_ndi() {
-                self.ui.ndi = self.ndi.page(app);
+                let page = self.ndi.page();
+                if page != self.ui.ndi {
+                    self.ui.ndi = page;
+                    app.dirty = true;
+                }
             }
         }
         if app.quit {

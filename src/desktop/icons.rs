@@ -63,6 +63,7 @@ impl Icon {
     pub const SEARCH: Icon = Icon('\u{e151}');
     pub const GAUGE: Icon = Icon('\u{e1bf}');
     pub const BROADCAST: Icon = Icon('\u{e142}');
+    pub const ACTIVITY: Icon = Icon('\u{e038}');
     #[cfg(any(windows, test))]
     pub const USER: Icon = Icon('\u{e19f}');
     #[cfg(any(windows, test))]

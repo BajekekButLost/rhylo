@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use smithay_client_toolkit::reexports::calloop::channel;
 
-use super::activity::Activity;
+use super::overview::{self, Feed, Snapshot};
 use super::sdk::Fault;
 use crate::app::App;
 use crate::app::mirror::Tracker;
@@ -18,7 +18,6 @@ use crate::widget::shared::{Core, Event};
 
 const STACK: usize = 8 * 1024 * 1024;
 const LAST_WORD: Duration = Duration::from_secs(2);
-const PUBLISH_EVERY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trouble {
@@ -69,19 +68,12 @@ pub enum Phase {
     #[default]
     Stopped,
     Starting,
-    Running(Activity),
+    Running,
     Failed(Trouble),
 }
 
-fn computer() -> String {
-    let mut name = [0u8; 256];
-    let ok = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) } == 0;
-    let end = name.iter().position(|b| *b == 0).unwrap_or(0);
-    if ok { String::from_utf8_lossy(&name[..end]).to_uppercase() } else { String::new() }
-}
-
 impl Phase {
-    pub fn page(&self, source: &str) -> Page {
+    fn page(&self) -> Page {
         let plain = |tone, title: &str, detail: String| Page {
             tone,
             title: title.into(),
@@ -91,15 +83,8 @@ impl Phase {
         match self {
             Self::Stopped => Page::default(),
             Self::Starting => plain(Tone::Busy, "Starting", "Opening the graphics card and the NDI runtime.".into()),
+            Self::Running => plain(Tone::Ready, "Running", "Reading how the stream is doing.".into()),
             Self::Failed(t) => plain(Tone::Failed, &t.title(), t.hint()),
-            Self::Running(a) => {
-                let found = format!("Receivers list it as {} ({source}).", computer());
-                match a.connections {
-                    0 => plain(Tone::Ready, "Waiting for a receiver", format!("{found} Until one connects it runs at a very low rate.")),
-                    1 => plain(Tone::Live, "Live, 1 receiver connected", found),
-                    n => plain(Tone::Live, &format!("Live, {n} receivers connected"), found),
-                }
-            }
         }
     }
 }
@@ -107,25 +92,25 @@ impl Phase {
 #[derive(Default)]
 pub struct Report {
     phase: Mutex<(u64, Phase)>,
-    watched: AtomicBool,
-    last: Mutex<Option<(Instant, u32)>>,
+    feed: Mutex<Option<Feed>>,
 }
 
 impl Report {
-    pub fn publish(&self, now: Instant, connections: u32, overview: impl FnOnce() -> Activity) {
-        let Ok(mut last) = self.last.lock() else { return };
-        let due = match *last {
-            None => true,
-            Some((_, before)) if before != connections => true,
-            Some((at, _)) => self.watched.load(Ordering::Relaxed) && now.saturating_duration_since(at) >= PUBLISH_EVERY,
-        };
-        if due {
-            *last = Some((now, connections));
-            self.set(Phase::Running(overview()));
+    pub fn running(&self) {
+        self.set(Phase::Running);
+    }
+
+    pub fn show(&self, feed: Option<Feed>) {
+        if let Ok(mut slot) = self.feed.lock() {
+            *slot = feed;
         }
     }
 
-    pub fn set(&self, phase: Phase) {
+    fn latest(&self) -> Option<Snapshot> {
+        self.feed.lock().ok()?.as_ref()?.latest()
+    }
+
+    fn set(&self, phase: Phase) {
         if let Ok(mut slot) = self.phase.lock() {
             slot.0 += 1;
             slot.1 = phase;
@@ -155,12 +140,14 @@ impl Setup {
 struct Session {
     tx: channel::Sender<Event>,
     stop: Arc<AtomicBool>,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
     report: Arc<Report>,
     seen: u64,
     setup: Setup,
     look: NdiConfig,
     tracker: Tracker,
+    watched: bool,
+    snapshot: Option<Snapshot>,
 }
 
 pub fn options(cfg: &NdiConfig) -> Options {
@@ -212,7 +199,7 @@ impl Session {
                 let _runtime = runtime.enter();
                 let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
                     let core = Core::mirror(opts, cfg, tx);
-                    super::serve(core, rx, setup.source, setup.card, &|| stop.load(Ordering::Relaxed), Some(&report))
+                    super::serve(core, rx, setup.source, setup.card, &|| stop.load(Ordering::Relaxed), Some(report.clone()))
                 }));
                 report.set(match outcome {
                     Ok(Ok(())) => Phase::Stopped,
@@ -221,7 +208,13 @@ impl Session {
                 });
             }
         };
-        let thread = std::thread::Builder::new().name("rhylo-ndi".into()).stack_size(STACK).spawn(job).expect("starting a thread");
+        let thread = match std::thread::Builder::new().name("rhylo-ndi".into()).stack_size(STACK).spawn(job) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                report.set(Phase::Failed(Trouble::Other(format!("No thread could be started: {e}"))));
+                None
+            }
+        };
         Self {
             tx,
             stop,
@@ -231,6 +224,18 @@ impl Session {
             setup,
             look,
             tracker,
+            watched: false,
+            snapshot: None,
+        }
+    }
+
+    fn watch(&mut self, on: bool) {
+        if self.watched != on {
+            self.watched = on;
+            let _ = self.tx.send(Event::Watch(on));
+        }
+        if on && let Some(latest) = self.report.latest() {
+            self.snapshot = Some(latest);
         }
     }
 
@@ -244,7 +249,7 @@ impl Session {
         }
     }
 
-    fn end(self) -> JoinHandle<()> {
+    fn end(self) -> Option<JoinHandle<()>> {
         self.stop.store(true, Ordering::Relaxed);
         let _ = self.tx.send(Event::Wake);
         self.thread
@@ -261,8 +266,12 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn page(&self, app: &App) -> Page {
-        self.phase.page(&app.cfg.ndi.source_name())
+    pub fn page(&self) -> Page {
+        let snapshot = self.session.as_ref().and_then(|s| s.snapshot.as_ref());
+        match (&self.phase, snapshot) {
+            (Phase::Running, Some(s)) => overview::page::of(s, Instant::now()),
+            _ => self.phase.page(),
+        }
     }
 
     pub fn command(&mut self, command: Command) {
@@ -281,7 +290,7 @@ impl Host {
 
     fn stop(&mut self) {
         if let Some(s) = self.session.take() {
-            self.ending = Some(s.end());
+            self.ending = s.end();
         }
         self.phase = Phase::Stopped;
     }
@@ -309,7 +318,7 @@ impl Host {
         let Some(session) = self.session.as_mut() else { return };
         session.follow(app);
         let showing = app.showing_ndi();
-        session.report.watched.store(showing, Ordering::Relaxed);
+        session.watch(showing);
         if let Some((seen, phase)) = session.report.newer_than(session.seen) {
             session.seen = seen;
             if let Phase::Failed(t) = &phase
@@ -320,6 +329,7 @@ impl Host {
             self.phase = phase;
             app.dirty |= showing;
         }
+        app.dirty |= showing && matches!(self.phase, Phase::Running) && session.snapshot.is_none();
     }
 
     pub fn close(&mut self) {

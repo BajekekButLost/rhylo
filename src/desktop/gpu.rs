@@ -17,7 +17,9 @@ pub struct Gpu {
     pub config: wgpu::SurfaceConfiguration,
     pub translucent: bool,
     pub adapter: String,
-    presents: Vec<wgpu::PresentMode>,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub pci: String,
+    presents:Vec<wgpu::PresentMode>,
 }
 
 impl Gpu {
@@ -92,6 +94,7 @@ impl Gpu {
         let info = adapter.get_info();
         Ok(Self {
             adapter: format!("{} · {:?}", info.name, info.backend),
+            pci: info.device_pci_bus_id,
             surface: Some(surface),
             device,
             queue,
@@ -115,6 +118,7 @@ impl Gpu {
         let info = adapter.get_info();
         Ok(Self {
             adapter: format!("{} · {:?}", info.name, info.backend),
+            pci: info.device_pci_bus_id,
             surface: None,
             device,
             queue,
