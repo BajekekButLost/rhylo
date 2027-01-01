@@ -1,3 +1,4 @@
+mod activity;
 mod capture;
 mod sdk;
 
@@ -7,22 +8,25 @@ use anyhow::{Context, Result, anyhow};
 use serde_json::{Map, Value, json};
 use smithay_client_toolkit::reexports::calloop::{self, EventLoop, channel};
 
+use self::activity::{Activity, Change, IDLE_FPS, Mode, Monitor};
 use self::capture::{Capture, pack};
 use self::sdk::Sender;
 use super::options::Options;
 use super::shared::{self, Core, Event, Outcome};
 use crate::launch::Launch;
+use crate::player::PlayerEvent;
 
-const CONNECTION_CHECK: Duration = Duration::from_millis(250);
 const SLACK: Duration = Duration::from_millis(1);
+const REFRESH_GAP: Duration = Duration::from_millis(250);
 
 struct Ndi {
     core: Core,
     capture: Capture,
     sender: Sender,
     source: String,
-    connections: u32,
-    next_check: Instant,
+    monitor: Monitor,
+    woken: bool,
+    drawn: Instant,
     next_frame: Instant,
 }
 
@@ -31,35 +35,50 @@ pub fn available() -> Result<()> {
 }
 
 pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
-    let size = opts.ndi_size();
-    let fps = opts.ndi_fps;
     let (core, events) = Core::start(opts, launch)?;
+    shared::catch_signals();
+    serve(core, events, source, shared::stopped)
+}
+
+fn serve(core: Core, events: channel::Channel<Event>, source: String, stopped: impl Fn() -> bool) -> Result<()> {
+    let (size, fps) = (core.opts.ndi_size(), core.opts.ndi_fps);
     let sender = Sender::new(&source, fps)?;
     let capture = Capture::new(size)?;
-    log::info!("streaming “{source}” over NDI at {}x{} and {fps} fps", size.0, size.1);
+    let (counts, connections) = channel::channel::<u32>();
+    let _watcher = sender.watch(move |count| {
+        let _ = counts.send(count);
+    })?;
+    log::info!("streaming “{source}” over NDI at {}x{} and {fps} fps, idle until a receiver connects", size.0, size.1);
     let mut event_loop: EventLoop<Ndi> = EventLoop::try_new().context("starting the event loop")?;
-    event_loop
-        .handle()
+    let handle = event_loop.handle();
+    handle
         .insert_source(events, |ev, _, n: &mut Ndi| {
             if let channel::Event::Msg(e) = ev {
                 n.on_event(e);
             }
         })
         .map_err(|e| anyhow!("watching the player: {}", e.error))?;
-    shared::catch_signals();
+    handle
+        .insert_source(connections, |ev, _, n: &mut Ndi| {
+            if let channel::Event::Msg(count) = ev {
+                n.on_connections(count);
+            }
+        })
+        .map_err(|e| anyhow!("watching for NDI receivers: {}", e.error))?;
     let now = Instant::now();
     let mut n = Ndi {
         core,
         capture,
         sender,
         source,
-        connections: 0,
-        next_check: now,
+        monitor: Monitor::default(),
+        woken: true,
+        drawn: now,
         next_frame: now,
     };
     n.apply();
     let result = loop {
-        if shared::stopped() {
+        if stopped() {
             break Ok(());
         }
         match event_loop.dispatch(n.core.timeout(), &mut n) {
@@ -73,50 +92,98 @@ pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
     result
 }
 
+fn idle_step() -> Duration {
+    Duration::from_secs_f32(1.0 / IDLE_FPS)
+}
+
 impl Ndi {
     fn wake(&mut self, at: Instant) {
         self.core.wake = Some(self.core.wake.map_or(at, |w| w.min(at)));
     }
 
+    fn idle(&self) -> bool {
+        self.monitor.mode() == Mode::Idle
+    }
+
     fn after(&mut self) {
         let now = Instant::now();
-        self.core.tick(now);
-        let Self { capture, sender, .. } = self;
-        capture.collect(&mut |w, h, data: &[u8]| sender.send(w, h, |dst| pack(data, w, h, dst)));
-        if now >= self.next_check {
-            self.next_check = now + CONNECTION_CHECK;
-            let count = self.sender.connections();
-            if count != self.connections {
-                log::info!("NDI receivers connected: {count}");
-            }
-            if count > self.connections {
-                self.core.app.dirty = true;
-            }
-            self.connections = count;
+        if self.monitor.rest(now) {
+            log::info!("NDI idle, no receiver left: {IDLE_FPS} fps");
         }
-        if self.connections > 0 {
-            if now + SLACK < self.next_frame {
+        self.core.resting = self.idle();
+        self.core.tick(now);
+        self.collect(now);
+        if let Some(at) = self.monitor.rest_at() {
+            self.wake(at);
+        }
+        if std::mem::take(&mut self.woken) {
+            self.draw(now, true);
+        } else if self.idle() {
+            if self.core.wants() {
+                if now >= self.next_frame {
+                    self.draw(now, true);
+                }
                 self.wake(self.next_frame);
-            } else if self.core.due(now) {
-                self.draw(now);
             }
+        } else if now + SLACK < self.next_frame {
+            self.wake(self.next_frame);
+        } else if self.core.due(now) || now >= self.drawn + idle_step() {
+            self.draw(now, false);
+        } else {
+            self.wake(self.drawn + idle_step());
         }
         if self.capture.busy() {
             self.wake(now + SLACK);
         }
     }
 
-    fn draw(&mut self, now: Instant) {
-        let Self { core, capture, sender, .. } = self;
-        core.build(&capture.gpu, &mut capture.renderer, core.opts.ndi_scale, now);
-        capture.render(&mut core.view.frame, &mut core.text, &mut |w, h, data: &[u8]| sender.send(w, h, |dst| pack(data, w, h, dst)));
-        let step = Duration::from_secs_f64(self.core.interval);
+    fn collect(&mut self, now: Instant) {
+        let Self { capture, sender, monitor, .. } = self;
+        capture.collect(&mut |w, h, data: &[u8]| {
+            sender.send(w, h, |dst| pack(data, w, h, dst));
+            monitor.sent(now);
+        });
+    }
+
+    fn draw(&mut self, now: Instant, settle: bool) {
+        let Self { core, capture, sender, monitor, .. } = self;
+        let scale = core.opts.ndi_scale;
+        if settle {
+            core.settle(&capture.gpu, &mut capture.renderer, scale, now);
+        } else {
+            core.build(&capture.gpu, &mut capture.renderer, scale, now);
+        }
+        capture.render(&mut core.view.frame, &mut core.text, &mut |w, h, data: &[u8]| {
+            sender.send(w, h, |dst| pack(data, w, h, dst));
+            monitor.sent(now);
+        });
+        self.drawn = now;
+        let step = if self.idle() { idle_step() } else { Duration::from_secs_f64(self.core.interval) };
         let next = self.next_frame + step;
-        self.next_frame = if next > now { next } else { now + step };
+        self.next_frame = if next > now && !settle { next } else { now + step };
+        if self.idle()
+            && let Some(at) = self.core.next_scroll(now)
+        {
+            self.next_frame = self.next_frame.min(at.max(now + REFRESH_GAP));
+        }
         self.core.paced(now);
     }
 
+    fn on_connections(&mut self, count: u32) {
+        log::info!("NDI receivers connected: {count}");
+        match self.monitor.connected(count, Instant::now()) {
+            Change::Woke => {
+                log::info!("NDI active: {} fps", self.core.opts.ndi_fps);
+                self.woken = true;
+            }
+            Change::Joined => self.core.app.dirty = true,
+            Change::None => {}
+        }
+    }
+
     fn on_event(&mut self, ev: Event) {
+        let routine = matches!(ev, Event::Player(PlayerEvent::Position { seeked: false, .. } | PlayerEvent::Players(_)));
+        let dirty = std::mem::take(&mut self.core.app.dirty);
         match self.core.on_event(ev) {
             Outcome::Done => {}
             Outcome::State(reply) => {
@@ -124,6 +191,12 @@ impl Ndi {
             }
             Outcome::Changed(_) => self.apply(),
         }
+        if self.idle() && routine {
+            self.core.app.dirty &= self.core.app.clock.is_playing();
+        } else if self.idle() && self.core.app.dirty {
+            self.next_frame = self.next_frame.min(self.drawn + REFRESH_GAP);
+        }
+        self.core.app.dirty |= dirty;
     }
 
     fn apply(&mut self) {
@@ -133,8 +206,13 @@ impl Ndi {
         self.core.interval = 1.0 / opts.ndi_fps as f64;
     }
 
+    fn activity(&self) -> Activity {
+        self.monitor.activity(self.core.opts.ndi_fps, Instant::now())
+    }
+
     fn status(&self) -> Map<String, Value> {
         let opts = &self.core.opts;
+        let activity = self.activity();
         let (w, h) = self.capture.gpu.size();
         let v = json!({
             "mapped": true,
@@ -143,9 +221,12 @@ impl Ndi {
             "scale": opts.ndi_scale,
             "ndi": {
                 "source": self.source,
-                "connections": self.connections,
+                "mode": activity.mode.name(),
+                "connections": activity.connections,
                 "resolution": [w, h],
                 "fps": opts.ndi_fps,
+                "target-fps": activity.target_fps,
+                "measured-fps": (activity.measured_fps as f64 * 10.0).round() / 10.0,
                 "adapter": self.capture.gpu.adapter,
             },
         });

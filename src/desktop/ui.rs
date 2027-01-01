@@ -90,6 +90,7 @@ pub struct Ctx {
     pub scale: f32,
     pub now: Instant,
     pub dt: f64,
+    pub leap: bool,
     pub wall: f64,
     pub fullscreen: bool,
     pub cursor: Option<(f32, f32)>,
@@ -730,7 +731,11 @@ impl Ui {
         }
         let mut animating = false;
 
-        self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
+        if ctx.leap {
+            self.motion.leap(ctx.dt, app.cfg.desktop.animation_speed);
+        } else {
+            self.motion.begin(ctx.dt, app.cfg.desktop.animation_speed);
+        }
         self.scroll.begin(ctx.dt);
         self.posters.begin();
         self.reels = [None, None];
@@ -1022,6 +1027,7 @@ impl Ui {
             }
         } else {
             self.last_item = None;
+            app.frame.animating = false;
             let mut pen = Pen {
                 text,
                 layer: &mut frame.scene,
@@ -1868,10 +1874,9 @@ impl Ui {
         use std::f32::consts::{PI, TAU};
         let thick = size * 0.1;
         let ring = size / 2.0 - thick / 2.0;
-        let t = wall as f32;
-        let breathe = 0.5 - 0.5 * (t * 2.4).cos();
+        let breathe = 0.5 - 0.5 * (wall * 2.4).cos() as f32;
         let span = 0.16 * PI + 0.58 * PI * breathe;
-        let turn = (t * 1.25 * TAU + breathe * 0.9).rem_euclid(TAU);
+        let turn = ((wall * 1.25).fract() as f32 * TAU + breathe * 0.9).rem_euclid(TAU);
         pen.arc(cx, cy, ring, thick, 0.0, PI, ink.t(0.12));
         pen.arc(cx, cy, ring, thick, turn, span, ink.t(0.85));
     }

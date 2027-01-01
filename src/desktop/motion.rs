@@ -117,8 +117,12 @@ pub struct Motion {
 
 impl Motion {
     pub fn begin(&mut self, dt: f64, speed: f32) {
+        self.leap(dt.clamp(0.0, 0.1), speed);
+    }
+
+    pub fn leap(&mut self, dt: f64, speed: f32) {
         self.frame += 1;
-        self.dt = (dt as f32).clamp(0.0, 0.1);
+        self.dt = dt as f32;
         self.speed = pace(speed);
         self.busy = false;
         let frame = self.frame;
@@ -461,6 +465,29 @@ mod tests {
         assert!(!m.busy);
         m.begin(1.0 / 60.0, 1.0);
         assert_eq!(m.glide(k, 80.0, true), 80.0);
+    }
+
+    #[test]
+    fn a_leap_finishes_what_a_long_frame_only_continues() {
+        let run = |leap: bool| {
+            let mut m = Motion::default();
+            let mut seq = Sequence::new([1.0, 0.0], [Track::Presence, Track::Position]);
+            m.begin(1.0 / 60.0, 1.0);
+            m.toward(1, false, OPEN, CLOSE, EASE_OUT);
+            m.glide(2, 0.0, false);
+            seq.aim([0.0, 1.0]);
+            if leap {
+                m.leap(2.0, 1.0);
+            } else {
+                m.begin(2.0, 1.0);
+            }
+            m.sequence(&mut seq);
+            let end = (m.toward(1, true, OPEN, CLOSE, EASE_OUT), m.glide(2, 50.0, false), seq.get(0), seq.get(1));
+            (end, m.busy)
+        };
+        assert_eq!(run(true), ((1.0, 50.0, 0.0, 1.0), false));
+        let (long, busy) = run(false);
+        assert!(busy && long.0 < 1.0 && long.1 < 50.0 && long.3 < 1.0);
     }
 
     #[test]
