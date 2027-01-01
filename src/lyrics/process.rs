@@ -420,7 +420,12 @@ pub mod jumble {
             };
             if !line.background_only && dice.chance(0.25) {
                 let from = (start + dice.between(-1.0, length)).max(0.0);
-                line.background.push(VocalGroup::single("(back)".into(), from, from + dice.between(0.2, 6.0)));
+                let until = from + dice.between(0.2, 6.0);
+                line.background.push(VocalGroup::single("(back)".into(), from, until));
+                if dice.chance(0.5) {
+                    line.lead.end = end.max(until);
+                    line.end = line.lead.end;
+                }
             }
             lines.push(line);
             at += match dice.roll() {
@@ -767,6 +772,55 @@ mod tests {
         assert_eq!(targets(&l, false, &times), [0, 0, 1, 1, 1, 2]);
         assert_eq!(targets(&l, true, &times), [0, 0, 0, 0, 1, 2]);
         assert_eq!(prepare(&l, opts()).items[0].end, 7.0);
+    }
+
+    fn covered(start: f64, end: f64, echo: (f64, f64)) -> LyricLine {
+        let mut l = echoed(start, end, echo);
+        l.lead.end = l.end;
+        l
+    }
+
+    #[test]
+    fn held_background_words_do_not_hold_the_scroll_when_the_lead_end_covers_them() {
+        let l = synced(vec![
+            covered(31.0, 33.55, (31.9, 35.35)),
+            line(33.55, 35.15, "b"),
+            covered(35.1, 37.35, (35.8, 39.2)),
+            line(37.35, 39.15, "d"),
+            covered(38.9, 40.85, (39.75, 43.2)),
+            line(40.85, 43.1, "f"),
+        ]);
+        let p = prepare(&l, PrepareOptions { interludes: false, ..opts() });
+        let stops: Vec<(usize, f64)> = p.stops.iter().map(|s| (s.item, s.at)).collect();
+        assert_eq!(stops, [(0, 31.0), (1, 33.55), (2, 35.15), (3, 37.35), (4, 39.15), (5, 40.85)]);
+        let held = prepare(&l, PrepareOptions { interludes: false, hold_background: true, ..opts() });
+        let stops: Vec<(usize, f64)> = held.stops.iter().map(|s| (s.item, s.at)).collect();
+        assert_eq!(stops, [(0, 31.0), (2, 35.1), (4, 38.9)]);
+    }
+
+    #[test]
+    fn a_line_whose_background_opens_it_waits_for_the_line_before() {
+        let mut opened = covered(45.35, 46.95, (45.15, 48.45));
+        (opened.start, opened.lead.start) = (45.15, 45.15);
+        let l = synced(vec![covered(43.0, 45.35, (43.7, 47.1)), opened, covered(46.75, 49.3, (47.6, 51.1)), line(49.3, 50.9, "d")]);
+        let p = prepare(&l, PrepareOptions { interludes: false, ..opts() });
+        let stops: Vec<(usize, f64)> = p.stops.iter().map(|s| (s.item, s.at)).collect();
+        assert_eq!(stops, [(0, 43.0), (1, 45.35), (2, 46.95), (3, 49.3)]);
+    }
+
+    #[test]
+    fn background_vocals_never_change_which_lines_get_the_scroll() {
+        for seed in 0..600 {
+            let mut l = jumbled(seed);
+            for line in &mut l.lines {
+                line.background_only = false;
+            }
+            let p = prepare(&l, PrepareOptions { interludes: false, ..opts() });
+            let items = without_early_strays(&p.items);
+            let sung: Vec<f64> = p.lyrics.lines.iter().map(|l| l.lead.syllables[0].end.max(l.start)).collect();
+            let without_background = scroll_stops(&items, &focus_ends(&items, &p.lyrics.lines, &sung, &sung, true));
+            assert_eq!(p.stops, without_background, "seed {seed}");
+        }
     }
 
     #[test]
