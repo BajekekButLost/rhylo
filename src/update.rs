@@ -23,6 +23,26 @@ pub struct Release {
 }
 
 impl Release {
+    pub fn sample() -> Self {
+        let version = "99.0.0";
+        let url = format!("https://github.com/{REPO}/releases");
+        let notes = "### Features\n- **Sample release** to preview the update dialog\n- Nothing is downloaded or installed\n\n### Fixes\n- The dialog opens together with the rest of the app\n- Long notes scroll inside the dialog\n";
+        Self {
+            version: version.into(),
+            tag: format!("v{version}"),
+            url: url.clone(),
+            summary: "Sample release.".into(),
+            asset: None,
+            notes: vec![Notes {
+                version: version.into(),
+                url,
+                date: None,
+                blocks: crate::release_notes::parse(notes),
+            }],
+            origin: Origin::Standalone,
+        }
+    }
+
     pub fn installable(&self) -> bool {
         self.asset.is_some() && self.origin.installs()
     }
