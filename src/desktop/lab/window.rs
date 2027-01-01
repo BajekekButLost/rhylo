@@ -5,14 +5,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy, OwnedDisplayHandle};
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState};
 use winit::window::{CursorIcon, Window};
 
 use super::pages::{self, View};
 use super::{Act, Feed, Opened, Page, Press};
-use crate::config::{DesktopConfig, GraphicsCard, Scenery as Mode};
-use crate::desktop::gpu::Gpu;
+use crate::config::{DesktopConfig, Scenery as Mode};
+use crate::desktop::gpu::{Gpu, Host};
 use crate::desktop::paint::{NO_CLIP, Pen, Rect};
 use crate::desktop::renderer::{Frame, Renderer};
 use crate::desktop::scenery::Scenery;
@@ -58,7 +58,7 @@ impl Input {
     }
 }
 
-pub fn open(event_loop: &ActiveEventLoop, display: OwnedDisplayHandle, card: GraphicsCard, page: Page, proxy: EventLoopProxy<UserEvent>) -> Result<Opened> {
+pub fn open(event_loop: &ActiveEventLoop, host: Host, page: Page, proxy: EventLoopProxy<UserEvent>) -> Result<Opened> {
     let attrs = Window::default_attributes()
         .with_title("Rhylo debug")
         .with_window_icon(logo::Variant::Light.window_icon())
@@ -82,7 +82,7 @@ pub fn open(event_loop: &ActiveEventLoop, display: OwnedDisplayHandle, card: Gra
         .name("rhylo-debug".into())
         .spawn(move || {
             let _guard = runtime.enter();
-            if let Err(e) = Runner::new(own, display, card, page, proxy.clone()).map(|mut r| r.run(&rx)) {
+            if let Err(e) = Runner::new(own, host, page, proxy.clone()).map(|mut r| r.run(&rx)) {
                 let _ = proxy.send_event(UserEvent::Lab(Act::Failed(format!("{e:#}"))));
             }
         })
@@ -110,9 +110,9 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(window: Arc<Window>, display: OwnedDisplayHandle, card: GraphicsCard, page: Page, proxy: EventLoopProxy<UserEvent>) -> Result<Self> {
+    fn new(window: Arc<Window>, host: Host, page: Page, proxy: EventLoopProxy<UserEvent>) -> Result<Self> {
         let size = window.inner_size();
-        let gpu = Gpu::for_target(window.clone(), display, (size.width, size.height), &PRESENTS, card)?;
+        let gpu = Gpu::beside(host, window.clone(), (size.width, size.height), &PRESENTS)?;
         let renderer = Renderer::new(&gpu);
         let defaults = DesktopConfig::default();
         Ok(Self {

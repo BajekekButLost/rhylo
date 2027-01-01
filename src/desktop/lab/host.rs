@@ -37,13 +37,12 @@ impl Shell {
     }
 
     fn open_lab(&mut self, event_loop: &ActiveEventLoop) {
-        let card = self.app().cfg.desktop.graphics_card;
-        let Some(lab) = self.lab.as_mut() else { return };
+        let (Some(lab), Some(host)) = (self.lab.as_mut(), self.gpu.as_ref().map(|g| g.host.clone())) else { return };
         if let Some(opened) = lab.opened.as_ref() {
             opened.window.focus_window();
             return;
         }
-        match window::open(event_loop, self.display.clone(), card, lab.page, self.proxy.clone()) {
+        match window::open(event_loop, host, lab.page, self.proxy.clone()) {
             Ok(opened) => {
                 lab.opened = Some(opened);
                 lab.fed = None;
@@ -284,6 +283,14 @@ impl Shell {
         let started = std::env::current_exe().and_then(|exe| {
             let mut command = crate::tools::command(exe);
             command.args(widget_args(crate::config::relaunch_args())).arg("widget").args(args);
+            #[cfg(target_os = "linux")]
+            unsafe {
+                use std::os::unix::process::CommandExt;
+                command.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    Ok(())
+                });
+            }
             command.stdin(std::process::Stdio::null()).spawn()
         });
         let text = match started {
