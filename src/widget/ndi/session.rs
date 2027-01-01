@@ -46,7 +46,7 @@ impl Trouble {
             Self::Missing => "The NDI runtime isn't installed".into(),
             Self::Outdated => "The NDI runtime is too old".into(),
             Self::Refused => "The NDI runtime didn't start".into(),
-            Self::Taken(name) => format!("The name “{name}” is taken"),
+            Self::Taken(name) => format!("The NDI name “{name}” is taken"),
             Self::Crashed => "The NDI stream stopped unexpectedly".into(),
             Self::Other(_) => "The NDI stream couldn't run".into(),
         }
@@ -337,7 +337,7 @@ impl Host {
             if let Phase::Failed(t) = &phase
                 && !showing
             {
-                app.notify(format!("NDI: {}", t.title()));
+                app.notify(format!("{} · more in Settings → NDI", t.title()));
             }
             self.phase = phase;
             app.dirty |= showing;
