@@ -635,6 +635,7 @@ mod tests {
                 join_split_words: false,
                 fix_background: false,
                 background_interludes: true,
+                hold_background: false,
             },
         );
         let l = build(

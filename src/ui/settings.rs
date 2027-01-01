@@ -1355,6 +1355,15 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     },
                 ),
                 setting(
+                    "scroll.holdBackground",
+                    "Wait for background vocals",
+                    "Keep a line in focus until its background vocals end, even when the next line is already being sung. When off, the lyrics move on as soon as the next line starts.",
+                    Kind::Toggle {
+                        get: |c| c.scroll.hold_background,
+                        set: |c, v| c.scroll.hold_background = v,
+                    },
+                ),
+                setting(
                     "scroll.clickSeek",
                     "Click to seek",
                     "Clicking the lyrics jumps the song there: to the start of the line, or to the clicked word when the sync has word timings. Needs playback controls and mouse input.",

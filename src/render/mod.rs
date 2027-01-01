@@ -180,7 +180,68 @@ pub struct LinkSpan {
 
 #[cfg(test)]
 mod tests {
-    use super::unsynced_offset;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    use super::{Follow, FrameInfo, FrameInput, TextLook, unsynced_offset};
+    use crate::config::{AppearanceConfig, LyricsConfig, ScrollConfig};
+    use crate::lyrics::process::{PrepareOptions, prepare};
+    use crate::lyrics::{LyricLine, Lyrics, SyncKind, VocalGroup};
+    use crate::theme::Theme;
+
+    fn overlap_bases(mut render: impl FnMut(&FrameInput, Rect) -> FrameInfo) -> Vec<f64> {
+        let lines = [(10.0, 20.0), (12.0, 14.0), (18.0, 22.0)].map(|(start, end)| LyricLine {
+            start,
+            end,
+            opposite: false,
+            lead: VocalGroup::single("line".into(), start, end),
+            background: vec![],
+            background_only: false,
+        });
+        let lyrics = Lyrics { kind: SyncKind::Line, lines: lines.to_vec(), credits: Default::default(), language: None, instrumental: false };
+        let prepared = prepare(&lyrics, PrepareOptions { interludes: false, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: false, hold_background: false });
+        let appearance = AppearanceConfig::default();
+        let theme = Theme::build(&appearance, None, None);
+        [11.0, 13.0, 15.0, 17.0, 19.0, 21.0, 13.0]
+            .iter()
+            .enumerate()
+            .map(|(frame, &t)| {
+                let input = FrameInput {
+                    look: &TextLook::APP,
+                    prepared: &prepared,
+                    t,
+                    length: 30.0,
+                    wall: frame as f64 * 2.0,
+                    dt: 1.0 / 60.0,
+                    theme: &theme,
+                    appearance: &appearance,
+                    lyrics: &LyricsConfig::default(),
+                    scroll: &ScrollConfig::default(),
+                    follow: &Follow::default(),
+                    screen_height: 20,
+                    show_cursor: false,
+                    hover: &[],
+                    press: None,
+                    credit_source: None,
+                };
+                render(&input, Rect::new(0, 0, 60, 20)).base
+            })
+            .collect()
+    }
+
+    #[test]
+    fn both_renderers_hold_the_scroll_during_a_short_overlap() {
+        let mut cell = super::cell::CellRenderer::default();
+        let mut pixel = super::pixel::PixelRenderer::new(super::pixel::load_fonts());
+        let cell = overlap_bases(|input, area| cell.render(input, 1, area, &mut Buffer::empty(area)));
+        let pixel = overlap_bases(|input, area| pixel.render(input, 1, area, area, (10.0, 22.0)).info);
+        for bases in [cell, pixel] {
+            assert!(bases[..4].iter().all(|b| *b == bases[0]), "{bases:?}");
+            assert!(bases[4] > bases[0], "{bases:?}");
+            assert_eq!(bases[5], bases[4]);
+            assert_eq!(bases[6], bases[0]);
+        }
+    }
 
     #[test]
     fn unsynced_lyrics_that_fit_stay_at_the_top() {

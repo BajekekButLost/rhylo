@@ -470,6 +470,7 @@ impl App {
             join_split_words: self.cfg.lyrics.join_split_words,
             fix_background: self.cfg.lyrics.fix_background_lines,
             background_interludes: self.cfg.lyrics.interludes_over_background || !self.cfg.lyrics.background_vocals,
+            hold_background: self.cfg.scroll.hold_background,
         }
     }
 
@@ -1898,7 +1899,8 @@ impl App {
             || self.cfg.lyrics.interludes_over_background != old.lyrics.interludes_over_background
             || self.cfg.lyrics.background_vocals != old.lyrics.background_vocals
             || self.cfg.lyrics.join_split_words != old.lyrics.join_split_words
-            || self.cfg.lyrics.fix_background_lines != old.lyrics.fix_background_lines;
+            || self.cfg.lyrics.fix_background_lines != old.lyrics.fix_background_lines
+            || self.cfg.scroll.hold_background != old.scroll.hold_background;
         if prep_changed {
             self.reprepare();
         } else if appearance_changed || lyrics_changed {
