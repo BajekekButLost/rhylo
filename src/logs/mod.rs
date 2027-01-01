@@ -17,6 +17,7 @@ use self::clock::Stamp;
 use self::writer::{Job, Line, MISSED};
 
 pub use self::clean::hide;
+pub use self::details::system;
 pub use self::files::{Cleared, Found};
 pub use self::writer::Record;
 pub use log::LevelFilter as Filter;

@@ -7,7 +7,7 @@ use super::{Drawing, Facts};
 use crate::config::Config;
 
 const PRIVATE: [&str; 3] = ["key", "secret", "token"];
-const PERSONAL_FACTS: [&str; 3] = ["", "Target", "Message"];
+const PERSONAL_FACTS: [&str; 4] = ["", "Scrolls to", "Passes", "Message"];
 
 fn changed(prefix: &str, now: &Value, usual: &Value, out: &mut Vec<(String, String)>) {
     if let (Value::Object(a), Value::Object(b)) = (now, usual) {
@@ -29,31 +29,6 @@ fn without_home(text: &str, home: Option<&Path>) -> String {
     }
 }
 
-fn system() -> String {
-    #[cfg(not(windows))]
-    let name = std::fs::read_to_string("/etc/os-release")
-        .ok()
-        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|n| n.trim_matches('"').to_string())));
-    #[cfg(windows)]
-    let name: Option<String> = None;
-    format!("{} ({})", name.unwrap_or_else(|| std::env::consts::OS.into()), std::env::consts::ARCH)
-}
-
-fn display() -> String {
-    let set = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let kind = if set("WAYLAND_DISPLAY").is_some() {
-        "Wayland"
-    } else if set("DISPLAY").is_some() {
-        "X11"
-    } else {
-        return "native".into();
-    };
-    match set("XDG_CURRENT_DESKTOP") {
-        Some(desktop) => format!("{kind}, {desktop}"),
-        None => kind.into(),
-    }
-}
-
 pub fn write(cfg: &Config, facts: &[Facts], drawing: &Drawing) -> String {
     write_with(cfg, facts, drawing, dirs::home_dir().as_deref())
 }
@@ -61,8 +36,9 @@ pub fn write(cfg: &Config, facts: &[Facts], drawing: &Drawing) -> String {
 fn write_with(cfg: &Config, facts: &[Facts], drawing: &Drawing, home: Option<&Path>) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "Rhylo {} ({})", crate::update::CURRENT, if cfg!(debug_assertions) { "debug" } else { "release" });
-    let _ = writeln!(out, "System: {}", system());
-    let _ = writeln!(out, "Display: {}", display());
+    for (name, value) in crate::logs::system().into_iter().filter(|(_, value)| !value.is_empty()) {
+        let _ = writeln!(out, "{name}: {value}");
+    }
     let _ = writeln!(out, "Graphics: {}", drawing.gpu);
     let _ = writeln!(out, "Window: {} × {} at {:.2}x", drawing.size.0, drawing.size.1, drawing.scale);
     let _ = writeln!(out, "Frames: {}", drawing.pacing);
@@ -97,7 +73,7 @@ mod tests {
         cfg.desktop.max_fps = 144;
         let facts = [Facts {
             title: "Scrolling",
-            rows: vec![("Target", "line 3: words of a song".into()), ("Lead", "250 ms".into())],
+            rows: vec![("Scrolls to", "line 3: words of a song".into()), ("Passes", "line 2: words of a song".into()), ("Lead", "250 ms".into())],
         }];
         let text = write_with(&cfg, &facts, &Drawing::default(), Some(Path::new("/home/someone")));
         assert!(!text.contains("sk_very_private") && !text.contains("someone") && !text.contains("words of a song"), "{text}");
