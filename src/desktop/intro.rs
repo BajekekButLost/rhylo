@@ -24,6 +24,7 @@ const EXIT_BLUR: f32 = 200.0;
 const WAVE: f32 = 26.0;
 const GLOW: f32 = 0.1;
 const EDGE: f32 = 0.1;
+const FLAT_EDGE: f32 = 1000.0;
 
 struct Decoder {
     rx: Receiver<Frame>,
@@ -208,24 +209,28 @@ impl Intro {
         self.since_reveal(now).is_none()
     }
 
-    pub fn finished(&self, now: Instant) -> bool {
-        let span = if self.wave { REVEAL.max(EXIT) } else { EXIT };
-        self.since_reveal(now).is_some_and(|t| t >= self.scaled(span).as_secs_f32())
+    fn span(&self) -> f32 {
+        self.scaled(if self.wave { REVEAL } else { EXIT }).as_secs_f32()
     }
 
-    pub fn revealed(&self, now: Instant) -> f32 {
-        if !self.wave {
-            return if self.reveal_at.is_some() { 1.0 } else { 0.0 };
-        }
-        self.since_reveal(now).map_or(0.0, |t| (t / self.scaled(REVEAL).as_secs_f32()).clamp(0.0, 1.0))
+    pub fn finished(&self, now: Instant) -> bool {
+        self.since_reveal(now).is_some_and(|t| t >= self.span())
+    }
+
+    fn revealed(&self, now: Instant) -> f32 {
+        self.since_reveal(now).map_or(0.0, |t| (t / self.span()).clamp(0.0, 1.0))
     }
 
     pub fn draw(&self, now: Instant, (w, h): (f32, f32), scale: f32) -> IntroDraw {
         let p = self.revealed(now);
         let center = [w * 0.5, h * 0.5];
         let reach = (w * w + h * h).sqrt() * 0.5;
-        let edge = (reach * EDGE).max(24.0 * scale);
-        let radius = if self.reveal_at.is_some() { -edge + (reach + edge * 2.0) * ease_in_out_cubic(p) } else { -edge * 2.0 };
+        let edge = if self.wave { (reach * EDGE).max(24.0 * scale) } else { reach * FLAT_EDGE };
+        let radius = match self.reveal_at {
+            None => -edge * 2.0,
+            Some(_) if self.wave => -edge + (reach + edge * 2.0) * ease_in_out_cubic(p),
+            Some(_) => edge * (p - 0.5),
+        };
         let logo = self.video.then(|| {
             let exit = self
                 .since_reveal(now)
@@ -252,4 +257,58 @@ impl Intro {
 
 fn ease_in_out_cubic(t: f32) -> f32 {
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) * 0.5 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: (f32, f32) = (1180.0, 760.0);
+
+    fn inside(d: &IntroDraw, x: f32, y: f32) -> f32 {
+        let away = ((x - d.center[0]).powi(2) + (y - d.center[1]).powi(2)).sqrt();
+        let k = ((away - d.radius) / d.edge + 0.5).clamp(0.0, 1.0);
+        1.0 - k * k * (3.0 - 2.0 * k)
+    }
+
+    fn revealing(wave: bool, k: f32) -> (Intro, Instant) {
+        let now = Instant::now();
+        let mut intro = Intro::handoff();
+        intro.wave = wave;
+        intro.reveal_at = Some(now);
+        let at = now + Duration::from_secs_f32(intro.span() * k);
+        (intro, at)
+    }
+
+    #[test]
+    fn nothing_shows_before_the_reveal() {
+        for wave in [true, false] {
+            let mut intro = Intro::handoff();
+            intro.wave = wave;
+            let d = intro.draw(Instant::now(), SIZE, 1.0);
+            assert_eq!(inside(&d, 590.0, 380.0), 0.0);
+            assert_eq!(inside(&d, 0.0, 0.0), 0.0);
+        }
+    }
+
+    #[test]
+    fn the_wave_opens_from_the_centre_to_the_corners() {
+        let (intro, at) = revealing(true, 0.5);
+        let d = intro.draw(at, SIZE, 1.0);
+        assert_eq!(inside(&d, 590.0, 380.0), 1.0);
+        assert_eq!(inside(&d, 0.0, 0.0), 0.0);
+        let (intro, at) = revealing(true, 1.0);
+        assert_eq!(inside(&intro.draw(at, SIZE, 1.0), 0.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn without_a_wave_the_whole_window_fades_in_evenly() {
+        let (intro, at) = revealing(false, 0.5);
+        let d = intro.draw(at, SIZE, 1.0);
+        let (middle, corner) = (inside(&d, 590.0, 380.0), inside(&d, 0.0, 0.0));
+        assert!((middle - 0.5).abs() < 0.01 && (corner - middle).abs() < 0.01);
+        assert!(d.wave == 0.0 && d.glow == 0.0);
+        let (intro, at) = revealing(false, 1.0);
+        assert!(inside(&intro.draw(at, SIZE, 1.0), 0.0, 0.0) > 0.99);
+    }
 }
