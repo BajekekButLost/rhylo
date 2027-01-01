@@ -245,6 +245,43 @@ pub fn background() -> Lyrics {
     sheet(SyncKind::Syllable, lines)
 }
 
+pub fn background_over_next() -> Lyrics {
+    let mut lines = in_order(&VERSE, 0.3);
+    for l in lines.iter_mut().step_by(2) {
+        l.background.push(sung("ooh back-ground vo-cals", l.end - 0.5, 2.6));
+    }
+    sheet(SyncKind::Syllable, lines)
+}
+
+pub fn passed_by() -> Lyrics {
+    let texts = [
+        "A long line that is still sung when the next one starts",
+        "(Too short)",
+        "So the scroll goes straight to this line",
+        "And once more a long line that runs into the next one",
+        "(Too short again)",
+        "And the scroll passes that one too",
+        "The end",
+    ];
+    let starts = [(1.0, 6.0), (6.4, 0.9), (7.3, 3.0), (10.8, 6.0), (16.2, 0.9), (17.1, 3.0), (20.5, 2.5)];
+    sheet(SyncKind::Syllable, spread(&texts, &starts))
+}
+
+pub fn out_of_order() -> Lyrics {
+    let texts = [
+        "This is the first line",
+        "This is the second line",
+        "This is the fourth line",
+        "This is the third line",
+        "This is the fifth line",
+        "This one is written far too late",
+        "This is the sixth line",
+        "This is the last line",
+    ];
+    let starts = [(1.0, 2.5), (4.0, 2.5), (10.0, 2.5), (7.0, 2.5), (13.0, 2.5), (2.0, 2.5), (16.0, 2.5), (19.0, 2.5)];
+    sheet(SyncKind::Syllable, spread(&texts, &starts))
+}
+
 pub fn interludes() -> Lyrics {
     let starts = [(6.0, 2.5), (9.0, 2.5), (19.0, 2.5), (22.0, 3.0), (29.5, 2.5), (50.0, 2.5)];
     sheet(SyncKind::Syllable, spread(&VERSE, &starts))
@@ -347,6 +384,7 @@ mod tests {
         join_split_words: false,
         fix_background: false,
         background_interludes: false,
+        hold_background: false,
     };
 
     #[test]
@@ -357,6 +395,9 @@ mod tests {
             overlapping(),
             nested(),
             background(),
+            background_over_next(),
+            passed_by(),
+            out_of_order(),
             interludes(),
             duet(),
             right_to_left(),
@@ -388,6 +429,27 @@ mod tests {
         assert!(japanese().has_romanization() && translated().has_translation());
         assert!(right_to_left().lines.iter().all(|l| crate::lyrics::process::is_rtl(&l.lead.text())));
         assert_eq!(plain(SyncKind::Line).lines[1].lead.text(), "Every word lights up when its time comes");
+    }
+
+    #[test]
+    fn scroll_sheets_reach_the_case_they_are_for() {
+        let inside = prepare(&nested(), OPTIONS);
+        assert!(inside.stops.iter().all(|s| s.item != 2), "the short line gets no stop of its own");
+
+        let free = prepare(&background_over_next(), OPTIONS);
+        let held = prepare(&background_over_next(), PrepareOptions { hold_background: true, ..OPTIONS });
+        let (early, late) = (free.stops[1], held.stops[1]);
+        assert_eq!((early.item, late.item), (1, 1));
+        assert!(early.at < late.at && !early.waited, "{early:?} {late:?}");
+
+        let passing = prepare(&passed_by(), OPTIONS);
+        assert_eq!((passing.scroll_target(7.1), passing.scroll_landing(7.1, |_, _| 0.4)), (1, 2));
+
+        let jumbled = out_of_order();
+        assert!(jumbled.lines.windows(2).any(|w| w[1].start < w[0].start));
+        let prepared = prepare(&jumbled, OPTIONS);
+        let seen: Vec<usize> = (0..250).map(|i| prepared.scroll_landing(i as f64 * 0.1, |_, _| 0.4)).collect();
+        assert!(seen.is_sorted(), "{seen:?}");
     }
 
     #[test]

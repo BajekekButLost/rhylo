@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use super::stage::{Later, Order, Stage};
 use crate::app::{Overlay, sandbox};
-use crate::config::{ImmersiveCover, Preset, Scenery, ScrollAnimation, SongSide, VisualStyle, WindowLayout};
+use crate::config::{ImmersiveCover, Preset, Scenery, SongSide, VisualStyle, WindowLayout};
 use crate::covers::CoverChoice;
 use crate::covers::store::Found;
 use crate::desktop::icons::Icon;
@@ -18,6 +18,7 @@ use crate::ui::keys::Action;
 use crate::update::Status as Update;
 
 const FOREVER: Duration = Duration::from_secs(3600);
+const CLICKS_FROM: usize = 110;
 const SLOW_START: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,7 +292,6 @@ pub const SCENES: &[Scene] = &[
     }),
     scene(Group::Lyrics, "Instrumental", "", |s| sing(s, "Instrumental", songs::instrumental())),
     scene(Group::Lyrics, "Overlapping lines", "Every second line starts early", |s| sing(s, "Overlapping Lines", songs::overlapping())),
-    scene(Group::Lyrics, "Line inside a line", "A short one during a long one", |s| sing(s, "Line Inside a Line", songs::nested())),
     scene(Group::Lyrics, "Background vocals", "", |s| sing(s, "Background Vocals", songs::background())),
     scene(Group::Lyrics, "Interludes", "Pauses of 5 to 18 seconds", |s| sing(s, "Interludes", songs::interludes())),
     scene(Group::Lyrics, "Duet", "Lines on both sides", |s| sing(s, "Duet", songs::duet())),
@@ -308,8 +308,15 @@ pub const SCENES: &[Scene] = &[
     scene(Group::Lyrics, "Very fast lines", "Two lines a second", |s| sing(s, "Very Fast Lines", songs::fast())),
     scene(Group::Lyrics, "500 lines", "20 minutes of lyrics", |s| sing(s, "500 Lines", songs::many())),
 
-    scene(Group::Scrolling, "Staggered", "Lines follow one after another", |s| s.tune(|c| c.scroll.animation = ScrollAnimation::Staggered)),
-    scene(Group::Scrolling, "Smooth", "The page moves as one", |s| s.tune(|c| c.scroll.animation = ScrollAnimation::Smooth)),
+    scene(Group::Scrolling, "Standard", "Staggered and smooth off", |s| scroll_mode(s, false, false)),
+    scene(Group::Scrolling, "Staggered", "Lines follow one after another", |s| scroll_mode(s, true, false)),
+    scene(Group::Scrolling, "Smooth", "The page moves like on a spring", |s| scroll_mode(s, false, true)),
+    scene(Group::Scrolling, "Staggered and smooth", "Both at once", |s| scroll_mode(s, true, true)),
+    scene(Group::Scrolling, "Line inside a line", "The scroll stays on the long one", |s| sing(s, "Line Inside a Line", songs::nested())),
+    scene(Group::Scrolling, "Background over the next line", "The scroll moves on without waiting", |s| background_vocals(s, false)),
+    scene(Group::Scrolling, "Wait for background", "The same song, but the scroll waits", |s| background_vocals(s, true)),
+    scene(Group::Scrolling, "Line too short to stop at", "It ends while the scroll still moves", |s| sing(s, "Line Too Short to Stop At", songs::passed_by())),
+    scene(Group::Scrolling, "Lines out of order", "The scroll never goes back", |s| sing(s, "Lines Out of Order", songs::out_of_order())),
     scene(Group::Scrolling, "Seek forward", "Six jumps of 8 lines", |s| scrolled(s, |s| s.repeat(900, 6, |s, i| s.seek_line(8 * (i + 1))))),
     scene(Group::Scrolling, "Seek back", "Six jumps of 8 lines", |s| scrolled(s, |s| s.repeat(900, 7, |s, i| s.seek_line(60 - 8 * i)))),
     scene(Group::Scrolling, "Seek at random", "40 jumps in 5 seconds", |s| {
@@ -318,7 +325,8 @@ pub const SCENES: &[Scene] = &[
     scene(Group::Scrolling, "Click backwards", "One line back, 30 times", |s| {
         scrolled(s, |s| s.repeat(140, 30, |s, i| s.seek_line(40 - i)));
     }),
-    scene(Group::Scrolling, "Scroll by hand", "Then the lyrics return on their own", |s| {
+    scene(Group::Scrolling, "Random clicks back", "24 in each of the 4 scroll modes", |s| scrolled(s, click_back_in_every_mode)),
+    scene(Group::Scrolling, "Scroll by hand","Then the lyrics return on their own", |s| {
         scrolled(s, |s| {
             s.seek_line(10);
             s.repeat(60, 25, |s, _| s.app.scroll_by(2.0));
@@ -471,7 +479,7 @@ fn entry(i: usize) -> Entry {
         format: None,
         detected: Some(Format::Lrc),
         kind: Some([SyncKind::Line, SyncKind::Syllable, SyncKind::Static][i % 3]),
-        watch: i % 2 == 0,
+        watch: i.is_multiple_of(2),
         file: String::new(),
         added_at: now - i as u64 * 86_400,
         updated_at: now,
@@ -505,7 +513,26 @@ fn sing(s: &mut Stage, title: &str, lyrics: Lyrics) {
     s.play(Song::new(title, Cover::Sunset, Some(lyrics)));
 }
 
-fn covered(s: &mut Stage, title: &str, cover: Cover) {
+fn scroll_mode(s: &mut Stage, staggered: bool, smooth: bool) {
+    s.tune(|c| (c.scroll.staggered, c.scroll.smooth) = (staggered, smooth));
+}
+
+fn background_vocals(s: &mut Stage, hold: bool) {
+    s.tune(|c| c.scroll.hold_background = hold);
+    sing(s, "Background Over the Next Line", songs::background_over_next());
+}
+
+fn click_back_in_every_mode(s: &mut Stage) {
+    for (i, (staggered, smooth)) in [(false, false), (true, false), (false, true), (true, true)].into_iter().enumerate() {
+        s.after(5000 * i as u64, move |s| {
+            scroll_mode(s, staggered, smooth);
+            s.app.notify(format!("Staggered {}, smooth {}", if staggered { "on" } else { "off" }, if smooth { "on" } else { "off" }));
+            s.repeat(140, 24, |s, i| s.seek_line(CLICKS_FROM - 4 * i - (i * 7919 + 13) % 4));
+        });
+    }
+}
+
+fn covered(s: &mut Stage,title: &str, cover: Cover) {
     s.play(Song::new(title, cover, Some(songs::plain(SyncKind::Syllable))));
 }
 
