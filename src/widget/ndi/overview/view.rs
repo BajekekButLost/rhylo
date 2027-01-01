@@ -199,7 +199,7 @@ impl Boxes {
         } else {
             Boxes::None
         };
-        if height >= wanted.height() + TOP_LEAST + 1 { wanted } else { Boxes::None }
+        if height > wanted.height() + TOP_LEAST { wanted } else { Boxes::None }
     }
 
     fn height(self) -> u16 {
@@ -499,6 +499,6 @@ mod tests {
         assert_eq!(uptime(Duration::from_secs(90_061)), "1d 01:01:01");
         assert_eq!(bytes(212 << 20), "212 MB");
         assert_eq!(bytes(3 << 29), "1.5 GB");
-        assert_eq!([0.0, 3.14, 9.96, 100.0].map(percent), ["0%", "3.1%", "10%", "100%"]);
+        assert_eq!([0.0, 4.26, 9.96, 100.0].map(percent), ["0%", "4.3%", "10%", "100%"]);
     }
 }
