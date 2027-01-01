@@ -8,7 +8,7 @@
 
 # Rhylo
 
-Synced lyrics for whatever is playing, on Linux and Windows. Rhylo follows your music player, finds word-synced lyrics for the song and animates them line by line, word by word, in a GPU-drawn window over a soft background made from the album's colours. Prefer the terminal? On Linux, `rhylo tui` shows the same lyrics there.
+Synced lyrics for whatever is playing, on Linux and, [experimentally](#windows-experimental), on Windows. Rhylo follows your music player, finds word-synced lyrics for the song and animates them line by line, word by word, in a GPU-drawn window over a soft background made from the album's colours. Prefer the terminal? On Linux, `rhylo tui` shows the same lyrics there.
 
 Rhylo used to be called Lyrminal. On its first start it brings over your Lyrminal settings, sync choices, offsets and library.
 
@@ -105,12 +105,16 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 
 ### Windows
 
+Windows support is experimental and has no downloads yet; see [how to get it](#windows-experimental).
+
 - **Windows 11 on x86_64**. Windows 10 (version 1809 or later) should work too, but hasn't been tried.
 - **A graphics card with DirectX 12**. Without one, Windows draws Rhylo on the processor, which works but is slow.
 - **A music player that shows up in the Windows media controls** (the player in the quick settings): Spotify, browsers and most other players.
 - **For Spicy Lyrics** (once it requires its human check): the Microsoft Edge WebView2 Runtime, which comes with Windows 11. Without it, Spicy Lyrics is skipped and the other providers keep working.
 
-`ffmpeg` for animated covers comes with Rhylo. Only the window runs on Windows so far: `rhylo tui` and `rhylo widget` say they aren't supported there yet.
+- **Optional, for animated covers**: `ffmpeg` on your `PATH`. Without it the window shows the still cover.
+
+Only the window runs on Windows so far: `rhylo tui` and `rhylo widget` say they aren't supported there yet.
 
 ### Linux
 
@@ -125,24 +129,11 @@ The GIFs below show the desktop app in fullscreen, with the Rise style on the le
 
 ## Installation
 
-Every release ships an installer and a portable zip for Windows x86_64, and prebuilt binaries, `.deb`, `.rpm` and pacman packages, a Flatpak bundle and an AppImage for Linux x86_64 and aarch64. Pick whichever suits your system; [Updating](#updating) explains how each one gets new versions.
+Every release ships prebuilt binaries, `.deb`, `.rpm` and pacman packages, a Flatpak bundle and an AppImage for Linux x86_64 and aarch64. Pick whichever suits your system; [Updating](#updating) explains how each one gets new versions.
 
-### Windows
+### Windows (experimental)
 
-Download one of these from the [latest release](https://github.com/BajekekButLost/rhylo/releases/latest):
-
-| File | What it is |
-| --- | --- |
-| `rhylo-vX.Y.Z-x86_64-windows-setup.exe` | The installer. It asks whether Rhylo is just for you or for everyone on the PC, where it should go and whether you want a desktop shortcut. Only installing for everyone needs an administrator |
-| `rhylo-vX.Y.Z-x86_64-windows.zip` | The portable version. Unpack it anywhere you can write to and run `rhylo.exe` in the `Rhylo` folder |
-
-Both keep your settings and library in your user folder (see [Files](#files)), so you can switch between them without losing anything.
-
-The files aren't signed, so Windows may warn you about an unknown publisher or show "Windows protected your PC". Click More info → Run anyway to continue. `SHA256SUMS` in the same release lists the checksum of every file.
-
-To remove an installed Rhylo, use Windows Settings → Apps → Installed apps. It asks whether to delete your settings, library and cache too. For the portable version, delete its folder.
-
-The installer can also run without its window; see [CLI.md](CLI.md#the-windows-installer).
+Windows support is still experimental, so releases don't include a Windows installer or portable zip yet. To try it now, build Rhylo [from source](#from-source).
 
 ### Install script (Linux)
 
@@ -267,9 +258,6 @@ What updating does depends on how you installed Rhylo:
 
 | Installed with | How it updates |
 | --- | --- |
-| Windows installer, just for you | Downloads the new version and replaces the running copy, without any prompts |
-| Windows installer, for everyone | The same, but Windows asks for permission first |
-| Windows portable zip | Replaces the program in its folder and leaves any other files there alone. Needs write access to the folder |
 | Install script, prebuilt binary | Downloads the new binary for your system, checks it with `--version` and replaces the running copy. Needs write access to the folder Rhylo is in |
 | `.deb`, `.rpm` or pacman package from GitHub | Downloads the new package and installs it with `apt-get`, `dnf` (or `rpm`) or `pacman`, asking for your password first |
 | Fedora COPR | Shows `sudo dnf upgrade --refresh rhylo` to copy and run |
@@ -278,16 +266,17 @@ What updating does depends on how you installed Rhylo:
 | Nix | Tells you to update your flake input or channel |
 | Other package managers | Tells you to update from your package manager |
 | `cargo build` (running from `target/`) | Doesn't update itself; pull and rebuild |
+| From source on Windows | Has nothing to download yet; pull and run `cargo install` again |
 
 - **Check for updates** (on by default): turn it off and Rhylo never contacts GitHub on its own. Clicking "Rhylo update" (Enter in the terminal) still checks by hand.
-- **Install updates automatically** (off by default): download and install a new release as soon as it is found. Only copies that update without a prompt do this: the install script, a prebuilt binary, the Windows portable zip and a Windows install that's just for you. The others wait for you.
+- **Install updates automatically** (off by default): download and install a new release as soon as it is found. Only copies that update without a prompt do this: the install script and a prebuilt binary. The others wait for you.
 
 From a shell, `rhylo update` does the same, and for copies from the install script, `rhylo update --from-source` builds the release on your machine with `cargo` instead. It also works where there's no prebuilt binary. See [CLI.md](CLI.md#rhylo-update) for its options.
 
 ## Quick start
 
 1. Start your music player and play something.
-2. Run `rhylo` to open the window, or `rhylo tui` to stay in the terminal. On Windows, open Rhylo from the Start menu, or run `rhylo.exe` if you use the portable version.
+2. Run `rhylo` to open the window, or `rhylo tui` to stay in the terminal (Linux only for now).
 3. On the first launch, a welcome tour walks you through Rhylo.
    - In the window, it plays a demo song ("That's What I Like" by Bruno Mars) so you can try every look on real lyrics. Your own player is left alone until you finish, and nothing from the demo is cached. The tour sits beside the part of the window it's talking about and pushes the song and lyrics aside as it moves. It covers:
      - the lyric style (Rise or Flow),
@@ -326,7 +315,7 @@ Options choose other locations for the config file, the state file, the cache an
 
 Every command, option and output format is described in **[CLI.md](CLI.md)**. `rhylo --help` and `rhylo <command> --help` list them too.
 
-On Windows, every command except `tui` and `widget` works. Rhylo isn't added to your `PATH` there; see [CLI.md](CLI.md#on-windows).
+On Windows, every command except `tui` and `widget` works; see [CLI.md](CLI.md#on-windows).
 
 `rhylo widget` puts the lyrics on a layer-shell surface for Wayland bars and shells; **[QML.md](QML.md)** shows how to build it into a Quickshell config. `rhylo widget --full` shows the whole fullscreen view there, with the cover, animated artwork and controls, and every part can be turned on or off by itself. `rhylo widget --ndi` streams them with transparency over the NDI protocol and shows a live overview of the stream in the terminal. The app can stream by itself too, see [NDI output](#ndi-output).
 
@@ -670,7 +659,7 @@ Press `p` to pick from the players that are running right now.
 | `~/.local/state/rhylo/logs/` | A log file for every launch, kept for a week by default |
 | `$XDG_RUNTIME_DIR/rhylo.sock` | The socket the running app answers `rhylo` commands on |
 
-On Windows, the installed and the portable version share these:
+On Windows, they are here:
 
 | Path | What's in it |
 | --- | --- |
