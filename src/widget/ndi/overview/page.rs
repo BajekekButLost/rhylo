@@ -97,7 +97,7 @@ fn system(s: &Snapshot) -> Group {
 pub fn of(s: &Snapshot, now: Instant) -> Page {
     let found = format!("Receivers list it as {}.", s.stream.source);
     let (tone, title, detail) = match s.stream.receivers {
-        0 => (Tone::Ready, "Waiting for a receiver".to_string(), format!("{found} Until one connects, it runs at a very low rate.")),
+        0 => (Tone::Ready, "Waiting for a receiver".to_string(), format!("{found} It idles until one connects.")),
         1 => (Tone::Live, "Live with 1 receiver".to_string(), found),
         n => (Tone::Live, format!("Live with {n} receivers"), found),
     };

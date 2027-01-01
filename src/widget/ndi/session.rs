@@ -13,6 +13,7 @@ use crate::app::App;
 use crate::app::mirror::Tracker;
 use crate::config::{Config, GraphicsCard, NdiBackground, NdiConfig, NdiPart};
 use crate::desktop::ndi_view::{Command, Page, Tone};
+use crate::origin::Origin;
 use crate::widget::options::Options;
 use crate::widget::shared::{Core, Event};
 
@@ -53,6 +54,7 @@ impl Trouble {
 
     pub fn hint(&self) -> String {
         match self {
+            Self::Missing if matches!(crate::origin::current(), Origin::Flatpak { .. }) => "Rhylo needs libndi.so.6 to stream, and the Flatpak only sees your home folder. Put the file from ndi.video in a folder there, set NDI_RUNTIME_DIR_V6 to that folder with flatpak override --env, then start Rhylo again.".into(),
             Self::Missing => "Rhylo needs libndi.so.6 to stream. Install it from ndi.video or your distribution, such as ndi-sdk on the AUR, then retry. If it is in an unusual place, point NDI_RUNTIME_DIR_V6 at its folder and start Rhylo again.".into(),
             Self::Outdated => "Rhylo needs NDI 5 or newer. Update the runtime, then start Rhylo again.".into(),
             Self::Refused => "The runtime needs a processor with SSE4.2.".into(),
@@ -184,6 +186,8 @@ impl Session {
         let (tx, rx) = channel::channel::<Event>();
         let setup = Setup::of(&app.cfg);
         let look = app.cfg.ndi.clone();
+        let (w, h) = options(&look).ndi_size();
+        log::info!("starting the NDI stream “{}” at {w}x{h}, {} fps", setup.source, look.rate());
         let stop = Arc::new(AtomicBool::new(false));
         let report = Arc::new(Report::default());
         report.set(Phase::Starting);
@@ -202,9 +206,18 @@ impl Session {
                     super::serve(core, rx, setup.source, setup.card, &|| stop.load(Ordering::Relaxed), Some(report.clone()))
                 }));
                 report.set(match outcome {
-                    Ok(Ok(())) => Phase::Stopped,
-                    Ok(Err(e)) => Phase::Failed(Trouble::of(&e)),
-                    Err(_) => Phase::Failed(Trouble::Crashed),
+                    Ok(Ok(())) => {
+                        log::info!("the NDI stream ended");
+                        Phase::Stopped
+                    }
+                    Ok(Err(e)) => {
+                        log::error!("the NDI stream failed: {e:#}");
+                        Phase::Failed(Trouble::of(&e))
+                    }
+                    Err(_) => {
+                        log::error!("the NDI stream stopped after a panic");
+                        Phase::Failed(Trouble::Crashed)
+                    }
                 });
             }
         };
