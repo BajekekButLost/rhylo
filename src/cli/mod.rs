@@ -1,4 +1,5 @@
 mod library;
+mod logs;
 mod now_playing;
 mod paths;
 pub mod providers;
@@ -200,6 +201,11 @@ pub enum Command {
     NowPlaying(now_playing::NowPlayingArgs),
     #[command(about = "Add, list, change and remove the syncs in the local library")]
     Library(library::LibraryArgs),
+    #[command(
+        about = "List, print and delete Rhylo's log files",
+        after_help = "Every launch of the window, rhylo tui and each widget writes a log of its own. How much they log and how long they are kept is set by logs.level and logs.keepDays (Settings → About)."
+    )]
+    Logs(logs::LogsArgs),
     #[command(about = "Check for a new release and install it")]
     Update(update::UpdateArgs),
     #[command(hide = true)]
@@ -327,6 +333,7 @@ pub async fn run(command: Command) -> i32 {
         Command::Providers(args) => providers::run(args),
         Command::NowPlaying(args) => now_playing::run(args).await,
         Command::Library(args) => library::run(args).await,
+        Command::Logs(args) => logs::run(args),
         Command::Update(args) => update::run(args).await,
     }
 }

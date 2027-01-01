@@ -29,6 +29,14 @@ impl Status {
         }
     }
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Status::Playing => "playing",
+            Status::Paused => "paused",
+            Status::Stopped => "stopped",
+        }
+    }
+
     pub fn icon(self) -> &'static str {
         match self {
             Status::Playing => "▶",
@@ -67,6 +75,11 @@ impl PlayerInfo {
         } else {
             self.identity.clone()
         }
+    }
+
+    pub fn describe(&self) -> String {
+        let process = self.process.as_deref().map(|p| format!(", process {p}")).unwrap_or_default();
+        format!("{} ({}{process}, {})", self.display_name(), self.short_bus(), self.status.name())
     }
 
     pub fn matches(&self, target: &str) -> bool {
@@ -130,6 +143,24 @@ impl TrackMeta {
             self.album.as_deref().unwrap_or(""),
             self.track_id.as_deref().unwrap_or("")
         )
+    }
+
+    pub fn describe(&self) -> String {
+        let artists = if self.artists.is_empty() { &self.album_artists } else { &self.artists };
+        let mut out = format!("“{}” by {}", self.title, if artists.is_empty() { "nobody".into() } else { artists.join(", ") });
+        if let Some(album) = &self.album {
+            out.push_str(&format!(", album “{album}”"));
+        }
+        if let Some(length) = self.length {
+            out.push_str(&format!(", {length:.1} s"));
+        }
+        if let Some(id) = &self.spotify_id {
+            out.push_str(&format!(", Spotify {id}"));
+        }
+        if let Some(isrc) = &self.isrc {
+            out.push_str(&format!(", ISRC {isrc}"));
+        }
+        out
     }
 
     pub fn query(&self) -> TrackQuery {

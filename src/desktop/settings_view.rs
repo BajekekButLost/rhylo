@@ -585,7 +585,8 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
         Kind::Action(a) => {
             let label = match a {
                 SettingsAction::Update => app.update.value(),
-                SettingsAction::ClearCache | SettingsAction::ClearSpicyCheck => "Clear".into(),
+                SettingsAction::ClearCache | SettingsAction::ClearSpicyCheck | SettingsAction::ClearLogs => "Clear".into(),
+                SettingsAction::CopyLog | SettingsAction::CopyPreviousLog => "Copy".into(),
                 SettingsAction::ClearCovers => match app.covers_usage {
                     Some(0) | None => "Clear".into(),
                     Some(bytes) => format!("Clear {}", crate::covers::store::human_size(bytes)),
@@ -596,7 +597,11 @@ fn control(ui: &mut Ui, pen: &mut Pen, app: &App, state: &settings::SettingsStat
             };
             let danger = matches!(
                 a,
-                SettingsAction::ClearCache | SettingsAction::ClearCovers | SettingsAction::ResetDefaults | SettingsAction::ClearSpicyCheck
+                SettingsAction::ClearCache
+                    | SettingsAction::ClearCovers
+                    | SettingsAction::ResetDefaults
+                    | SettingsAction::ClearSpicyCheck
+                    | SettingsAction::ClearLogs
             );
             let tw = pen.measure(&label, 13.0, 600).min(ctl.w - 30.0 * s);
             let r = Rect::new(ctl.right() - tw - 30.0 * s, cy - 16.0 * s, tw + 30.0 * s, 32.0 * s);

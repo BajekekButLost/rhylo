@@ -47,8 +47,10 @@ pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
 }
 
 fn serve(core: Core, events: channel::Channel<Event>, source: String, card: GraphicsCard, stop: &dyn Fn() -> bool, report: Option<Arc<Report>>) -> Result<()> {
-    let sender = Sender::new(&source, core.opts.ndi_fps)?;
-    let capture = Capture::new(core.opts.ndi_size(), card)?;
+    let (size, fps) = (core.opts.ndi_size(), core.opts.ndi_fps);
+    let sender = Sender::new(&source, fps)?;
+    let capture = Capture::new(size, card)?;
+    log::info!("streaming “{source}” over NDI at {}x{} and {fps} fps", size.0, size.1);
     let mut event_loop: EventLoop<Ndi> = EventLoop::try_new().context("starting the event loop")?;
     event_loop
         .handle()
@@ -109,6 +111,9 @@ impl Ndi {
         if now >= self.next_check {
             self.next_check = now + CONNECTION_CHECK;
             let count = self.sender.connections();
+            if count != self.activity().connections {
+                log::info!("NDI receivers connected: {count}");
+            }
             if self.monitor.connected(count, now) != Change::None {
                 self.core.app.dirty = true;
             }

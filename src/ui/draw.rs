@@ -744,6 +744,9 @@ pub fn settings_desc(app: &App, state: &settings::SettingsState, items: &[settin
             settings::SettingsAction::Onboarding => "start the welcome tour",
             settings::SettingsAction::Update => "update Rhylo",
             settings::SettingsAction::ClearSpicyCheck => "clear the Spicy Lyrics check",
+            settings::SettingsAction::CopyLog => "copy the current log",
+            settings::SettingsAction::CopyPreviousLog => "copy the previous log",
+            settings::SettingsAction::ClearLogs => "delete the logs of earlier launches",
         };
         if crate::front::desktop() {
             format!("Click it again to {what}.")

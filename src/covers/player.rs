@@ -189,7 +189,10 @@ async fn resolve(client: &reqwest::Client, store: &Store, master: &str, want_hei
     let v = hls::choose(&variants, want_height).context("the cover stream has no playable variant")?;
     let media = match client.get(&v.uri).send().await.and_then(|r| r.error_for_status()) {
         Ok(r) => r.text().await.ok(),
-        Err(_) => None,
+        Err(e) => {
+            log::warn!("could not read the cover stream's playlist: {}", crate::logs::chain(&e));
+            None
+        }
     };
     let meta = VideoMeta {
         width: v.width & !1,
@@ -332,6 +335,7 @@ fn command(source: &Source, meta: VideoMeta, from: u64) -> Command {
 }
 
 fn fail(shared: &Shared, msg: String) {
+    log::warn!("{msg}");
     if let Ok(mut f) = shared.failed.lock() {
         *f = Some(msg);
     }
@@ -426,8 +430,12 @@ fn download(shared: &Shared, url: &str, save: &Save, meta: VideoMeta) {
         if let Ok(mut ready) = shared.ready.lock() {
             *ready = Some(save.done.clone());
         }
+        log::debug!("saved an animated cover to {}", save.done.display());
         shared.saved.store(true, Ordering::Relaxed);
     } else {
+        if !shared.stop.load(Ordering::Relaxed) {
+            log::warn!("could not save an animated cover to {}", save.done.display());
+        }
         let _ = std::fs::remove_file(&save.part);
     }
 }

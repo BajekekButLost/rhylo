@@ -79,6 +79,11 @@ pub enum Availability {
     Missing,
 }
 
+fn unprepared(e: anyhow::Error) -> String {
+    log::warn!("could not open an animated cover: {e:#}");
+    e.to_string()
+}
+
 impl Animated {
     pub fn new(wake: Wake, client: reqwest::Client) -> Self {
         Self {
@@ -323,7 +328,10 @@ impl Animated {
         let store = self.store.clone();
         let wake = self.wake.clone();
         tokio::spawn(async move {
-            let found = covers::apple::refresh(&client, &store, &id).await.ok().flatten();
+            let found = covers::apple::refresh(&client, &store, &id).await.unwrap_or_else(|e| {
+                log::warn!("could not refresh the chosen animated cover: {e:#}");
+                None
+            });
             wake(CoverEvent::Renewed { key, found });
         });
         true
@@ -349,7 +357,7 @@ impl Animated {
         let store = self.store.clone();
         let wake = self.wake.clone();
         tokio::spawn(async move {
-            let result = player::prepare(&client, &store, &alt.master, alt.height, alt.cache).await.map_err(|e| e.to_string());
+            let result = player::prepare(&client, &store, &alt.master, alt.height, alt.cache).await.map_err(unprepared);
             wake(CoverEvent::Standby { ticket, result });
         });
     }
@@ -400,7 +408,7 @@ impl Animated {
         let store = self.store.clone();
         let wake = self.wake.clone();
         tokio::spawn(async move {
-            let result = player::prepare(&client, &store, &want.master, want.height, want.cache).await.map_err(|e| e.to_string());
+            let result = player::prepare(&client, &store, &want.master, want.height, want.cache).await.map_err(unprepared);
             wake(CoverEvent::Prepared { ticket, result });
         });
     }
@@ -415,7 +423,10 @@ impl Animated {
                 album: &album,
                 title: &title,
             };
-            let result = covers::lookup(&client, &store, &q, days, keep).await.map_err(|e| e.to_string());
+            let result = covers::lookup(&client, &store, &q, days, keep).await.map_err(|e| {
+                log::warn!("could not look up the animated cover of “{album}”: {e:#}");
+                e.to_string()
+            });
             wake(CoverEvent::Found { key, result });
         });
     }

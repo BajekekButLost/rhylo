@@ -11,7 +11,7 @@ use std::sync::mpsc::{SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use log::{Level, LevelFilter, Log, Metadata};
+use log::{LevelFilter, Log, Metadata};
 
 use self::clock::Stamp;
 use self::writer::{Job, Line, MISSED};
@@ -251,8 +251,38 @@ pub fn clear() -> Cleared {
     files::clear(&folder(), current().as_deref())
 }
 
-pub fn read(path: &Path) -> std::io::Result<String> {
-    std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+pub fn list() -> Vec<Found> {
+    files::list(&folder())
+}
+
+pub fn in_use(path: &Path) -> bool {
+    files::in_use(path)
+}
+
+pub fn text(earlier: bool) -> Result<String, String> {
+    flush();
+    let path = match (earlier, previous()) {
+        (true, None) => return Err("There is no log of an earlier launch".into()),
+        (true, Some(path)) => path,
+        (false, _) => current().ok_or("There is no log of this launch")?,
+    };
+    std::fs::read(&path)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map_err(|e| format!("Could not read the log: {e}"))
+}
+
+pub fn chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut next = e.source();
+    while let Some(e) = next {
+        let text = e.to_string();
+        if !out.contains(&text) {
+            out.push_str(": ");
+            out.push_str(&text);
+        }
+        next = e.source();
+    }
+    out
 }
 
 pub fn quit(code: i32) -> ! {
@@ -275,6 +305,6 @@ mod tests {
             assert_eq!(allowed("reqwest", level), level);
             assert_eq!(allowed("rhylo", level), level);
         }
-        assert!(allowed("rhylo::app", LevelFilter::Debug) >= Level::Debug);
+        assert!(allowed("rhylo::app", LevelFilter::Debug) >= log::Level::Debug);
     }
 }

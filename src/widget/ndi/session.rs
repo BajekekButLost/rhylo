@@ -186,8 +186,7 @@ impl Session {
         let (tx, rx) = channel::channel::<Event>();
         let setup = Setup::of(&app.cfg);
         let look = app.cfg.ndi.clone();
-        let (w, h) = options(&look).ndi_size();
-        log::info!("starting the NDI stream “{}” at {w}x{h}, {} fps", setup.source, look.rate());
+        log::info!("starting the NDI output");
         let stop = Arc::new(AtomicBool::new(false));
         let report = Arc::new(Report::default());
         report.set(Phase::Starting);

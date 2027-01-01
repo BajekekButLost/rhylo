@@ -311,11 +311,16 @@ impl Library {
     }
 
     pub fn entries(&self) -> Vec<Entry> {
-        fs::read_to_string(self.index_path())
-            .ok()
-            .and_then(|t| serde_json::from_str::<Index>(&t).ok())
-            .map(|i| i.entries)
-            .unwrap_or_default()
+        let read = fs::read_to_string(self.index_path()).and_then(|t| serde_json::from_str::<Index>(&t).map_err(io::Error::from));
+        match read {
+            Ok(index) => index.entries,
+            Err(e) => {
+                if e.kind() != io::ErrorKind::NotFound {
+                    log::warn!("could not read the local library: {e}");
+                }
+                Vec::new()
+            }
+        }
     }
 
     fn write_atomic(&self, path: &Path, data: &[u8]) -> io::Result<()> {
@@ -383,7 +388,9 @@ impl Library {
         updated.kind = Some(lyrics.kind);
         updated.detected = Some(detected);
         updated.updated_at = now();
-        let _ = self.put(updated, content);
+        if let Err(e) = self.put(updated, content) {
+            log::warn!("could not update the saved copy of a sync: {e}");
+        }
     }
 
     pub async fn load(&self, entry: &Entry, client: &reqwest::Client, duration: Option<f64>) -> Result<Lyrics, String> {
@@ -403,6 +410,9 @@ impl Library {
                 },
                 Err(e) => problem = Some(e),
             }
+        }
+        if let Some(p) = &problem {
+            log::warn!("could not check {} for changes, using the saved copy: {p}", entry.source.label());
         }
         let text = match self.read_copy(entry) {
             Ok(t) => t,

@@ -39,6 +39,9 @@ pub enum SettingsAction {
     Onboarding,
     Update,
     ClearSpicyCheck,
+    CopyLog,
+    CopyPreviousLog,
+    ClearLogs,
 }
 
 pub const UPDATES_SECTION: &str = "Updates";
@@ -1760,6 +1763,21 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                     },
                 ),
                 item(
+                    "Current log",
+                    "Copy everything Rhylo logged since it started, for example to paste into a bug report. API keys are left out; song titles and player names are not.",
+                    Kind::Action(SettingsAction::CopyLog),
+                ),
+                item(
+                    "Previous log",
+                    "Copy the log of the launch before this one, for example after Rhylo crashed.",
+                    Kind::Action(SettingsAction::CopyPreviousLog),
+                ),
+                item(
+                    "Clear logs",
+                    "Delete the logs of earlier launches. The current log and those of other running Rhylo windows and widgets stay.",
+                    Kind::Action(SettingsAction::ClearLogs),
+                ),
+                item(
                     "Welcome tour",
                     "Walk through setting up the player and providers again, then try the main looks on a song that is playing.",
                     Kind::Action(SettingsAction::Onboarding),
@@ -2213,7 +2231,7 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
                 }
             }
             Kind::Action(a) => match a {
-                SettingsAction::PickPlayer | SettingsAction::Onboarding | SettingsAction::Update => return SettingsOutcome::Action(*a),
+                SettingsAction::PickPlayer | SettingsAction::Onboarding | SettingsAction::Update | SettingsAction::CopyLog | SettingsAction::CopyPreviousLog => return SettingsOutcome::Action(*a),
                 _ => state.confirm = Some(*a),
             },
             Kind::Number { .. } | Kind::Info => {}

@@ -114,7 +114,11 @@ impl Api {
         let lib = candidates()
             .into_iter()
             .filter_map(|p| CString::new(p.into_os_string().into_encoded_bytes()).ok())
-            .map(|p| unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) })
+            .map(|p| {
+                let lib = unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+                log::info!("NDI runtime {}: {}", p.to_string_lossy(), if lib.is_null() { "not there" } else { "loaded" });
+                lib
+            })
             .find(|h| !h.is_null())
             .ok_or(Fault::Missing)?;
         unsafe {
