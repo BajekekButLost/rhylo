@@ -530,7 +530,7 @@ In Settings → Window:
 
 With Settings → Window → NDI output on, Rhylo streams a fullscreen view of itself over the NDI protocol for OBS and other receivers. It starts with the app, stops when you switch it off or quit, and keeps running while the window is minimised, covered or on another workspace.
 
-The picture is drawn apart from the window, at its own size and frame rate. It follows the app's settings as you change them, and the song, lyrics and covers the app already has. Settings, menus, messages and the welcome tour never show up in it.
+The picture is drawn apart from the window, at its own size and frame rate. It follows the app's settings as you change them, and the song, lyrics and covers the app already has. Settings, menus, messages and the welcome tour never show up in it. While no receiver is connected it idles at about one frame a second, and one that connects gets a current picture right away.
 
 Settings → NDI shows how the stream is doing: the receivers, the song, rendering, and how much of the computer it uses. Start, Stop and Restart are at the top. Stop only lasts until Rhylo starts again; to keep it off, turn the switch in Settings → Window off. Below are the options for the output:
 
