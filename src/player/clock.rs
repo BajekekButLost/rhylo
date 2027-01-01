@@ -28,6 +28,7 @@ pub struct PlaybackClock {
     display: f64,
     display_at: Instant,
     reached: f64,
+    jumps: u64,
     pub smoothing: bool,
     pub snap_threshold: f64,
     pub duration: Option<f64>,
@@ -50,6 +51,7 @@ impl Default for PlaybackClock {
             display: 0.0,
             display_at: now,
             reached: 0.0,
+            jumps: 0,
             smoothing: true,
             snap_threshold: 0.5,
             duration: None,
@@ -75,17 +77,19 @@ impl PlaybackClock {
         self.display = self.raw(Instant::now());
         self.display_at = Instant::now();
         self.reached = self.display;
+        self.jumps += 1;
     }
 
     pub fn switch_player(&mut self, position: f64, at: Instant, playing: bool, rate: f64) {
-        let reached = self.reached;
+        let (reached, jumps) = (self.reached, self.jumps);
         self.reset(position, at, playing, rate);
-        self.reached = reached;
+        (self.reached, self.jumps) = (reached, jumps);
     }
 
     pub fn jump(&mut self, position: f64, at: Instant) {
         self.sample(position, at, true);
         self.reached = self.display;
+        self.jumps += 1;
     }
 
     fn arm_guard(&mut self, position: f64, at: Instant) {
@@ -207,14 +211,15 @@ impl PlaybackClock {
         self.playing
     }
 
-    pub fn agrees(&self, other: &Self) -> bool {
-        self.anchor_pos == other.anchor_pos
-            && self.anchor_at == other.anchor_at
+    pub fn drift(&self, other: &Self) -> Option<f64> {
+        let alike = self.jumps == other.jumps
             && self.rate == other.rate
             && self.playing == other.playing
             && self.duration == other.duration
             && self.smoothing == other.smoothing
-            && self.snap_threshold == other.snap_threshold
+            && self.snap_threshold == other.snap_threshold;
+        let at = self.anchor_at.max(other.anchor_at);
+        alike.then(|| (self.raw(at) - other.raw(at)).abs())
     }
 
     pub fn follow(&mut self, other: &Self) {
@@ -225,6 +230,12 @@ impl PlaybackClock {
         self.duration = other.duration;
         self.smoothing = other.smoothing;
         self.snap_threshold = other.snap_threshold;
+        if self.jumps != other.jumps {
+            self.jumps = other.jumps;
+            self.display_at = Instant::now();
+            self.display = self.raw(self.display_at);
+            self.reached = self.display;
+        }
     }
 
     pub fn raw(&self, now: Instant) -> f64 {

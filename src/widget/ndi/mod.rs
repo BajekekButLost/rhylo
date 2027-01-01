@@ -283,7 +283,11 @@ impl Ndi {
         if let Event::Watch(on) = ev {
             return self.watch(on);
         }
-        let routine = matches!(ev, Event::Player(PlayerEvent::Position { seeked: false, .. } | PlayerEvent::Players(_)));
+        let routine = match &ev {
+            Event::Player(e) => matches!(e, PlayerEvent::Position { seeked: false, .. } | PlayerEvent::Players(_)),
+            Event::Reflect(r) => r.routine(),
+            _ => false,
+        };
         let dirty = std::mem::take(&mut self.core.app.dirty);
         match self.core.on_event(ev) {
             Outcome::Done => {}

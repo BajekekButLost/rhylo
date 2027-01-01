@@ -8,6 +8,9 @@ use crate::state::State;
 use crate::term::TermCaps;
 use crate::theme::Artwork;
 
+const SAME: f64 = 0.001;
+const NUDGE: f64 = 0.25;
+
 #[derive(Clone, PartialEq)]
 struct Source {
     snapshot: Option<Snapshot>,
@@ -32,14 +35,23 @@ pub struct Reflection {
     cfg: Option<Box<Config>>,
     source: Option<Source>,
     clock: Option<PlaybackClock>,
+    nudged: bool,
     song: Option<Song>,
     artwork: Option<Option<Artwork>>,
     picks: Option<Picks>,
 }
 
 impl Reflection {
+    fn beyond_clock(&self) -> bool {
+        self.cfg.is_some() || self.source.is_some() || self.song.is_some() || self.artwork.is_some() || self.picks.is_some()
+    }
+
     fn is_empty(&self) -> bool {
-        self.cfg.is_none() && self.source.is_none() && self.clock.is_none() && self.song.is_none() && self.artwork.is_none() && self.picks.is_none()
+        self.clock.is_none() && !self.beyond_clock()
+    }
+
+    pub fn routine(&self) -> bool {
+        self.nudged && !self.beyond_clock()
     }
 }
 
@@ -100,7 +112,9 @@ impl Tracker {
                 lyrics: app.lyrics.clone(),
             });
         }
-        if self.clock.as_ref().is_none_or(|c| !c.agrees(&app.clock)) {
+        let drift = self.clock.as_ref().and_then(|c| c.drift(&app.clock));
+        if drift.is_none_or(|d| d > SAME) {
+            out.nudged = drift.is_some_and(|d| d < NUDGE);
             self.clock = Some(app.clock.clone());
             out.clock = Some(app.clock.clone());
         }
@@ -250,6 +264,46 @@ mod tests {
         copy.tick(Instant::now() + std::time::Duration::from_secs(5));
         assert!(matches!(copy.lyrics, LyricsState::Waiting) && copy.generation == 0);
         assert!(tracker.changes(&app).is_none());
+    }
+
+    #[tokio::test]
+    async fn position_reports_that_change_nothing_are_not_passed_on() {
+        let mut app = app();
+        let mut tracker = Tracker::default();
+        app.on_player(playing("One", 30.0));
+        tracker.changes(&app);
+        let report = |position: f64, seeked: bool| PlayerEvent::Position {
+            position,
+            at: Instant::now(),
+            seeked,
+        };
+        app.clock.set_playing(false, 1.0, Instant::now());
+        tracker.changes(&app);
+        let held = app.clock.raw(Instant::now());
+        app.on_player(report(held, false));
+        assert!(tracker.changes(&app).is_none());
+        app.on_player(report(held + 0.1, true));
+        assert!(tracker.changes(&app).is_some_and(|r| r.routine()));
+        app.on_player(report(90.0, true));
+        assert!(tracker.changes(&app).is_some_and(|r| !r.routine()));
+        app.on_player(playing("Two", 90.0));
+        assert!(tracker.changes(&app).is_some_and(|r| !r.routine()));
+    }
+
+    #[tokio::test]
+    async fn a_short_jump_back_moves_the_mirror_back_too() {
+        let mut app = app();
+        let mut tracker = Tracker::default();
+        let mut copy = App::mirror(Config::default());
+        app.on_player(playing("One", 30.0));
+        copy.reflect(*tracker.changes(&app).unwrap());
+        copy.clock.held_back(Instant::now());
+        app.clock.jump(29.5, Instant::now());
+        let change = tracker.changes(&app).unwrap();
+        assert!(!change.routine());
+        copy.reflect(*change);
+        assert_eq!(copy.clock.held_back(Instant::now()), 0.0);
+        assert!((copy.clock.raw(Instant::now()) - 29.5).abs() < 0.2);
     }
 
     #[tokio::test]
