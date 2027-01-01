@@ -121,8 +121,15 @@ impl Logs {
     }
 }
 
-fn fetch(_seen: u64) -> Vec<Line> {
-    Vec::new()
+fn fetch(seen: u64) -> Vec<Line> {
+    let line = |r: crate::logs::Record| Line {
+        seq: r.seq,
+        time: r.time,
+        level: (r.level as usize).saturating_sub(1),
+        target: r.target,
+        text: r.text,
+    };
+    crate::logs::since(seen).into_iter().map(line).collect()
 }
 
 #[cfg(test)]

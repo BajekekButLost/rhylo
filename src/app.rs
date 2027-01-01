@@ -1654,7 +1654,6 @@ impl App {
         }
     }
 
-    #[allow(dead_code)]
     pub fn replay_update_intro(&mut self) -> bool {
         if self.update.busy() || self.guide.is_some() {
             return false;

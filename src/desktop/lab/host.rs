@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::time::Instant;
 
 use winit::event::WindowEvent;
@@ -14,6 +15,13 @@ use crate::lyrics::process::{ItemKind, State, state};
 use crate::ui::onboarding::Step;
 
 const PAUSED: f64 = 1e-6;
+
+fn widget_args(mut args: Vec<OsString>) -> Vec<OsString> {
+    if let Some(at) = args.iter().position(|a| a == "--log-file") {
+        args.drain(at..(at + 2).min(args.len()));
+    }
+    args
+}
 
 impl Shell {
     pub(in crate::desktop) fn lab_key(&mut self, key: &Key, repeat: bool, event_loop: &ActiveEventLoop) -> bool {
@@ -167,11 +175,13 @@ impl Shell {
         }
         if self.app().sandbox.is_some() {
             self.app().leave_sandbox();
+            log::info!("back to the real player");
         }
     }
 
     fn run_scene(&mut self, index: usize, now: Instant) {
         let Some(scene) = super::scenes::SCENES.get(index) else { return };
+        log::info!("test scenario: {}, {}", scene.group.title(), scene.name);
         let Some(lab) = self.lab.as_mut() else { return };
         lab.script.clear();
         lab.runs += 1;
@@ -272,7 +282,7 @@ impl Shell {
         lab.stop_spawned();
         let started = std::env::current_exe().and_then(|exe| {
             let mut command = crate::tools::command(exe);
-            command.args(crate::config::relaunch_args()).arg("widget").args(args);
+            command.args(widget_args(crate::config::relaunch_args())).arg("widget").args(args);
             command.stdin(std::process::Stdio::null()).spawn()
         });
         let text = match started {
@@ -380,9 +390,10 @@ impl Shell {
     }
 
     fn lab_facts(&mut self, now: Instant) -> Vec<Facts> {
+        let staged = self.staged(now);
         let intro = match self.intro.as_ref() {
-            Some(i) if i.hides_content(now) => "waiting".to_string(),
-            Some(i) => format!("revealing, {:.0}%", i.revealed(now) * 100.0),
+            Some(i) if i.hides_content(staged) => "waiting".to_string(),
+            Some(i) => format!("revealing, {:.0}%", i.revealed(staged) * 100.0),
             None => "done".to_string(),
         };
         let cover = format!("{:?}", self.artwork.animated.availability());

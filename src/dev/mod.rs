@@ -18,6 +18,7 @@ pub fn take_flag(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let (args, found) = split_flag(args);
     if found {
         ENABLED.store(true, Ordering::Relaxed);
+        crate::logs::verbose();
     }
     args
 }

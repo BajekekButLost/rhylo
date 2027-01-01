@@ -331,6 +331,11 @@ impl App {
             self.end_demo();
         }
         self.handoff = false;
+        self.replay_intro = false;
+        self.stop_update();
+        if self.sandbox.is_some() {
+            self.update = UpdateStatus::Idle;
+        }
         self.update_dialog_due = false;
         self.overlay = Overlay::None;
         self.closing = None;
@@ -438,14 +443,6 @@ impl App {
         self.dirty = true;
     }
 
-    pub fn announce_update(&mut self, release: Release) {
-        if self.sandbox.is_some() {
-            self.stop_update();
-            self.update = UpdateStatus::Available(release);
-            self.update_dialog_due = true;
-            self.dirty = true;
-        }
-    }
 
     pub(super) fn pretend_install(&mut self, release: &Release) -> bool {
         let Some(sandbox) = self.sandbox.as_ref() else { return false };

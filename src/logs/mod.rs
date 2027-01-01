@@ -18,7 +18,6 @@ use self::writer::{Job, Line, MISSED};
 
 pub use self::clean::hide;
 pub use self::files::{Cleared, Found};
-#[allow(unused_imports)]
 pub use self::writer::Record;
 pub use log::LevelFilter as Filter;
 
@@ -112,13 +111,11 @@ impl Log for Logger {
     }
 }
 
-#[allow(dead_code)]
 pub fn verbose() {
     VERBOSE.store(true, Ordering::Relaxed);
     writer::keep_tail();
 }
 
-#[allow(dead_code)]
 pub fn since(seq: u64) -> Vec<Record> {
     writer::since(seq)
 }

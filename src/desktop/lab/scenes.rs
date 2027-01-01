@@ -131,8 +131,7 @@ const fn scene(group: Group, name: &'static str, about: &'static str, run: fn(&m
 pub const SCENES: &[Scene] = &[
     scene(Group::Startup, "Intro", "The logo and the wave", |s| intro(s, Duration::ZERO)),
     scene(Group::Startup, "Intro with an update", "The update dialog opens with the app", |s| {
-        s.app.announce_update(releases::own());
-        intro(s, Duration::ZERO);
+        s.app.replay_update_intro();
     }),
     scene(Group::Startup, "Slow intro", "The app needs 3 seconds to load", |s| intro(s, SLOW_START)),
     scene(Group::Startup, "First welcome", "What a new user sees", |s| tour(s, true, false)),
