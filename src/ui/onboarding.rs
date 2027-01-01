@@ -702,7 +702,7 @@ pub fn status(step: Step, app: &App) -> Vec<(Tone, String)> {
                     if app.pixel_supported() {
                         "Tip: the Spicy Lyrics preset switches everything to the Spicy Lyrics look at once."
                     } else {
-                        "Tip: the Spicy Lyrics preset brings the Spicy Lyrics colours, glow and gliding page to text at once."
+                        "Tip: the Spicy Lyrics preset brings the Spicy Lyrics colours and glow to text at once."
                     }
                     .into(),
                 ));
