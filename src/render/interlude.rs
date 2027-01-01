@@ -42,6 +42,7 @@ pub struct InterludeSpace {
 pub struct Spacing {
     pub tops: Vec<f64>,
     spaces: Vec<(usize, f64, bool)>,
+    closed: Vec<usize>,
     hidden: Vec<f64>,
     shown: Vec<f64>,
 }
@@ -53,6 +54,10 @@ impl Spacing {
 
     pub fn hidden_total(&self) -> f64 {
         self.hidden.last().copied().unwrap_or(0.0)
+    }
+
+    pub fn has_room(&self, item: usize) -> bool {
+        !self.closed.contains(&item)
     }
 
     pub fn is_open(&self, item: usize) -> bool {
@@ -91,6 +96,7 @@ impl InterludeSpace {
         let mut spacing = Spacing {
             tops: Vec::with_capacity(n),
             spaces: Vec::new(),
+            closed: Vec::new(),
             hidden: Vec::with_capacity(n + 1),
             shown: Vec::new(),
         };
@@ -108,7 +114,9 @@ impl InterludeSpace {
                 continue;
             };
             let space = tops.get(i + 1).copied().unwrap_or(end) - top;
-            let open = i == target || process::state(t, start, stop) == State::Active;
+            let active = process::state(t, start, stop) == State::Active;
+            let was_open = self.glides.get(&i).is_some_and(|g| g.to > 0.0);
+            let open = i == target || (active && (i > target || was_open));
             let goal = if open { 1.0 } else { 0.0 };
             let glide = self.glides.entry(i).or_insert_with(|| Glide::at(goal));
             if glide.to != goal {
@@ -117,6 +125,9 @@ impl InterludeSpace {
                     to: goal,
                     start: now,
                 };
+            }
+            if !open {
+                spacing.closed.push(i);
             }
             let counted = open && i >= target;
             if !counted {
@@ -236,6 +247,19 @@ mod tests {
         assert_eq!(s.tops[2], interlude_top);
         space.show(&mut s, 2.0);
         assert_eq!(s.shift(2), 2.0);
+    }
+
+    #[test]
+    fn an_interlude_above_the_followed_line_never_opens() {
+        let p = prepared();
+        let tops = [0.0, 2.0, 4.0, 6.0];
+        let mut space = InterludeSpace::default();
+        space.settle(&p, &tops, 8.0, 1.0, 2, 0.0, false);
+        let mut s = space.settle(&p, &tops, 8.0, 5.0, 2, 1.0, false);
+        space.show(&mut s, 1.5);
+        assert_eq!(s.shift(2), 2.0);
+        assert!(!s.has_room(1));
+        assert!(!space.is_animating());
     }
 
     #[test]
