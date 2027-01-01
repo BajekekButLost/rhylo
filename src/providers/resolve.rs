@@ -96,7 +96,7 @@ pub async fn resolve(
                 let started = Instant::now();
                 let cacheable = super::cacheable(p.id());
                 let cached = if bypass_cache || !cacheable { None } else { cache.get_lookup(p.id(), key) };
-                let source = if cached.is_some() { "cache" } else { "network" };
+                let source = if cached.is_some() { "cached" } else { "fresh" };
                 let looked = match cached {
                     Some(hit) => Ok(hit),
                     None => {
@@ -113,6 +113,7 @@ pub async fn resolve(
                 match &looked {
                     Ok(Some((c, l))) => log::debug!("{} ({source}, {took} ms): {}", p.name(), describe(c, l)),
                     Ok(None) | Err(ProviderError::NotFound) => log::debug!("{} ({source}, {took} ms): nothing", p.name()),
+                    Err(e @ ProviderError::Network(_)) => log::debug!("{} failed after {took} ms: {e}", p.name()),
                     Err(e) => log::warn!("{} failed after {took} ms: {e}", p.name()),
                 }
                 Some(looked)

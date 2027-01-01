@@ -301,6 +301,7 @@ impl Shell {
         #[cfg(not(windows))]
         {
             self.drops = drops::Drops::new(&window, self.proxy.clone());
+            log::debug!("dropping files on the window is {}", if self.drops.is_some() { "ready" } else { "not available here" });
         }
         #[cfg(windows)]
         if let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) {

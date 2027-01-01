@@ -1707,7 +1707,7 @@ impl App {
     fn on_log_copied(&mut self, previous: bool, result: Result<(u64, Copied), String>) {
         let which = if previous { "previous" } else { "current" };
         match result {
-            Ok((size, Copied::Done)) => self.notify(format!("Copied the {which} log ({})", crate::covers::store::human_size(size))),
+            Ok((size, Copied::Done)) => self.notify(format!("Copied the {which} log ({})", crate::logs::size_text(size))),
             Ok((_, Copied::Terminal { text, cut })) => {
                 self.terminal_copy = Some(text);
                 let what = if cut { "newest part of the " } else { "" };

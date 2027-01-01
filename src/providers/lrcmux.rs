@@ -280,7 +280,10 @@ impl Lrcmux {
             .await;
         match fetched {
             Ok(ids) => ids.clone(),
-            Err(_) => FALLBACK_SOURCES.iter().map(|s| s.to_string()).collect(),
+            Err(e) => {
+                log::debug!("lrcmux didn't list its sources, using the built-in list: {e}");
+                FALLBACK_SOURCES.iter().map(|s| s.to_string()).collect()
+            }
         }
     }
 
