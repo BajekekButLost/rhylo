@@ -1004,6 +1004,7 @@ impl Ui {
             app.frame.base = out.base;
             app.frame.total = out.total;
             app.frame.viewport = out.viewport;
+            app.frame.target = out.target;
             app.frame.cursor_item = out.cursor_item;
             app.frame.animating = out.animating;
             animating |= out.animating;

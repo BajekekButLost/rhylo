@@ -51,6 +51,7 @@ pub struct Output {
     pub base: f64,
     pub total: f64,
     pub viewport: f64,
+    pub target: Option<usize>,
     pub cursor_item: Option<usize>,
     pub hits: Vec<(Rect, f64)>,
     pub marks: Vec<(Rect, f64)>,
@@ -253,6 +254,7 @@ impl LyricsView {
             base: info.base,
             total: info.total,
             viewport: info.viewport,
+            target: info.target,
             cursor_item: info.cursor_item,
             hits: info
                 .hits
