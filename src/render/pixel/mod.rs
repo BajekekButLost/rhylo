@@ -15,7 +15,7 @@ use self::raster::{Canvas, Mask};
 use super::effects::{self, EdgeWord, bloom, spring};
 use super::interlude::InterludeSpace;
 use super::lineanim::LineAnims;
-use super::scroll::{ScrollInput, ScrollPhysics, Scroller};
+use super::scroll::{ScrollInput, Scroller};
 use super::{FrameInfo, FrameInput, Mark, TextAlign, push_px_hit};
 use crate::config::ClickSeek;
 use crate::anim::{Rgb, Spring, lerp, physical};
@@ -1076,13 +1076,10 @@ impl PixelRenderer {
             mode: input.scroll_mode(),
             silence,
             viewport: lh as f64,
+            unit_px: 1.0,
             manual,
             direct: input.follow.direct,
             speed: input.scroll.speed,
-            physics: (style == VisualStyle::Flow).then_some(ScrollPhysics {
-                spring: bloom::LINE_CHANGE_SPRING,
-                line_delay: bloom::LINE_DELAY,
-            }),
         });
         if self.scroller.jumped() {
             self.space.snap();

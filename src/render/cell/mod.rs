@@ -19,6 +19,7 @@ use crate::lyrics::process::{self, ItemKind, Prepared, State};
 use crate::lyrics::{SyncKind, VocalGroup};
 
 const BLOOM_FADE_COLS: f64 = 2.0;
+const ROW_PX: f64 = 20.0;
 
 #[derive(Default)]
 pub struct CellRenderer {
@@ -200,10 +201,10 @@ impl CellRenderer {
             mode: input.scroll_mode(),
             silence,
             viewport: area.height as f64,
+            unit_px: ROW_PX,
             manual,
             direct: input.follow.direct,
             speed: input.scroll.speed,
-            physics: None,
         });
         if self.scroller.jumped() {
             self.space.snap();
