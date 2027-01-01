@@ -983,6 +983,7 @@ impl Ui {
             }
         } else {
             self.last_item = None;
+            app.frame.animating = false;
             let mut pen = Pen {
                 text,
                 layer: &mut frame.scene,

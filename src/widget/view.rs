@@ -337,6 +337,7 @@ impl View {
         self.reveal.set_goal(if ready { 1.0 } else { 0.0 });
         self.reveal.step(ctx.dt * pace);
         animating |= !self.reveal.is_settled();
+        app.frame.animating = false;
         if let Some((prepared, id)) = app.prepared() {
             let mut theme = app.theme;
             theme.text = ink_text;
