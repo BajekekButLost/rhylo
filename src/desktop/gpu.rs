@@ -17,6 +17,8 @@ pub struct Gpu {
     pub config: wgpu::SurfaceConfiguration,
     pub translucent: bool,
     pub adapter: String,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub pci: String,
     pub host: Host,
     presents: Vec<wgpu::PresentMode>,
 }
@@ -112,6 +114,7 @@ impl Gpu {
         log::info!("the surface is {}x{}, {:?}, {:?}, {:?}", config.width, config.height, config.format, config.present_mode, config.alpha_mode);
         Ok(Self {
             adapter: format!("{} · {:?}", info.name, info.backend),
+            pci: info.device_pci_bus_id,
             surface: Some(surface),
             device,
             queue,
@@ -134,6 +137,7 @@ impl Gpu {
         log::info!("drawing off screen with {}", describe(&info));
         Ok(Self {
             adapter: format!("{} · {:?}", info.name, info.backend),
+            pci: info.device_pci_bus_id,
             surface: None,
             device,
             queue,

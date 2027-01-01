@@ -1,9 +1,11 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Instant;
 
 use anyhow::Result;
 
+use super::meter::Meter;
 use crate::desktop::gpu::Gpu;
 use crate::desktop::renderer::{Frame, Renderer};
 use crate::desktop::text::Text;
@@ -39,11 +41,13 @@ struct InFlight {
     size: (u32, u32),
     stride: u32,
     state: Arc<AtomicU8>,
+    started: Instant,
 }
 
 pub struct Capture {
     pub gpu: Gpu,
     pub renderer: Renderer,
+    pub meter: Meter,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     slots: Vec<Slot>,
@@ -103,6 +107,7 @@ impl Capture {
         Ok(Self {
             gpu,
             renderer,
+            meter: Meter::new(Instant::now()),
             texture,
             view,
             slots: Vec::new(),
@@ -144,7 +149,10 @@ impl Capture {
         let size = self.gpu.size();
         let stride = stride(size.0);
         let bytes = stride as u64 * size.1 as u64;
-        let Some(slot) = self.take_slot(bytes, send) else { return };
+        let Some(slot) = self.take_slot(bytes, send) else {
+            self.meter.lost();
+            return;
+        };
         let buffer = &self.slots[slot].buffer;
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ndi-copy") });
         encoder.copy_texture_to_buffer(
@@ -170,7 +178,8 @@ impl Capture {
         buffer.map_async(wgpu::MapMode::Read, ..bytes, move |r| {
             done.store(if r.is_ok() { MAPPED } else { FAILED }, Ordering::Release);
         });
-        self.flight.push_back(InFlight { slot, size, stride, state });
+        let started = self.meter.started();
+        self.flight.push_back(InFlight { slot, size, stride, state, started });
     }
 
     pub fn collect(&mut self, send: &mut impl FnMut(u32, u32, &[u8])) {
@@ -185,11 +194,18 @@ impl Capture {
             }
             let Some(f) = self.flight.pop_front() else { break };
             let buffer = &self.slots[f.slot].buffer;
+            let mut sent = false;
             if state == MAPPED {
                 if let Ok(view) = buffer.get_mapped_range(..f.stride as u64 * f.size.1 as u64) {
                     send(f.size.0, f.size.1, &view[..]);
+                    sent = true;
                 }
                 buffer.unmap();
+            }
+            if sent {
+                self.meter.done(f.started, Instant::now());
+            } else {
+                self.meter.lost();
             }
             self.free.push(f.slot);
         }

@@ -44,6 +44,10 @@ pub fn catch_signals() {
     }
 }
 
+pub fn stop() {
+    STOP.store(true, Ordering::Relaxed);
+}
+
 pub fn stopped() -> bool {
     STOP.load(Ordering::Relaxed)
 }
@@ -173,12 +177,16 @@ impl Core {
         self.compose(gpu, renderer, scale, (dt, false), now);
     }
 
+    pub fn scroll_time(&mut self, now: Instant) -> f64 {
+        self.app.song_time(now) + self.app.follow.held + self.app.cfg.scroll.lead_ms as f64 / 1000.0
+    }
+
     pub fn next_scroll(&mut self, now: Instant) -> Option<Instant> {
         if !self.app.clock.is_playing() {
             return None;
         }
         let (prepared, _) = self.app.prepared()?;
-        let t = self.app.song_time(now) + self.app.follow.held + self.app.cfg.scroll.lead_ms as f64 / 1000.0;
+        let t = self.scroll_time(now);
         let rate = self.app.snapshot.as_ref().map_or(1.0, |s| s.rate);
         let wait = Duration::try_from_secs_f64((prepared.next_stop(t)? - t) / rate).ok()?;
         now.checked_add(wait + SCROLL_MARGIN)

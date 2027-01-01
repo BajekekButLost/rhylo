@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 
+pub const FORMAT_NAME: &str = "BGRA with alpha";
 const CONNECTION_WAIT: Duration = Duration::from_millis(250);
 const FOURCC_BGRA: u32 = u32::from_le_bytes(*b"BGRA");
 const PROGRESSIVE: c_int = 1;
@@ -46,6 +47,31 @@ struct Api {
     send_destroy: unsafe extern "C" fn(Instance),
     send_video_async: unsafe extern "C" fn(Instance, *const VideoFrame),
     connections: unsafe extern "C" fn(Instance, u32) -> c_int,
+    tally: unsafe extern "C" fn(Instance, *mut Tally, u32) -> bool,
+    source_name: unsafe extern "C" fn(Instance) -> *const Source,
+    version: unsafe extern "C" fn() -> *const c_char,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub program: bool,
+    pub preview: bool,
+}
+
+#[repr(C)]
+struct Source {
+    name: *const c_char,
+    url: *const c_char,
+}
+
+unsafe fn text(s: *const c_char) -> Option<String> {
+    (!s.is_null()).then(|| unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned())
+}
+
+fn short_version(full: &str) -> String {
+    let number = full.split_whitespace().rev().find(|w| w.contains('.') && w.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    number.unwrap_or(full).to_string()
 }
 
 fn candidates() -> Vec<PathBuf> {
@@ -89,6 +115,9 @@ impl Api {
                 send_destroy: symbol(lib, c"NDIlib_send_destroy")?,
                 send_video_async: symbol(lib, c"NDIlib_send_send_video_async_v2")?,
                 connections: symbol(lib, c"NDIlib_send_get_no_connections")?,
+                tally: symbol(lib, c"NDIlib_send_get_tally")?,
+                source_name: symbol(lib, c"NDIlib_send_get_source_name")?,
+                version: symbol(lib, c"NDIlib_version")?,
             })
         }
     }
@@ -203,6 +232,20 @@ impl Sender {
         Watcher::start(self.link.clone(), changed)
     }
 
+    pub fn tally(&self) -> Tally {
+        let mut tally = Tally::default();
+        unsafe { (self.link.api.tally)(self.link.instance, &mut tally, 0) };
+        tally
+    }
+
+    pub fn full_name(&self) -> Option<String> {
+        unsafe { (self.link.api.source_name)(self.link.instance).as_ref().and_then(|s| text(s.name)) }
+    }
+
+    pub fn runtime(&self) -> String {
+        short_version(&unsafe { text((self.link.api.version)()) }.unwrap_or_default())
+    }
+
     pub fn send(&mut self, width: u32, height: u32, fill: impl FnOnce(&mut [u8])) {
         let frame = &mut self.frames[self.back];
         frame.resize(width as usize * height as usize * 4, 0);
@@ -229,5 +272,16 @@ impl Sender {
 impl Drop for Sender {
     fn drop(&mut self) {
         unsafe { (self.link.api.send_video_async)(self.link.instance, ptr::null()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_runtime_version_is_only_its_number() {
+        assert_eq!(short_version("NDI SDK LINUX 14:01:53 Nov 17 2026 6.4.0.2"), "6.4.0.2");
+        assert_eq!(short_version("NDI SDK LINUX 10:00:00 Jan 1 2022 v5"), "NDI SDK LINUX 10:00:00 Jan 1 2022 v5");
     }
 }

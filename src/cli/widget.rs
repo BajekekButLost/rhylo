@@ -215,6 +215,14 @@ pub struct Ndi {
     pub ndi_fps: Option<String>,
     #[arg(long, value_name = "MULTIPLE", help = "Stream at this multiple of --size, 0.25 to 4, like a display scale: 2 sends a 900x200 widget as 1800x400 with everything twice as big [default: 1]")]
     pub ndi_scale: Option<String>,
+    #[arg(
+        long,
+        value_name = "on|off",
+        num_args = 0..=1,
+        default_missing_value = "on",
+        help = "Show a live overview of the stream when started in a terminal: frame rate, receivers, system usage, the song and its lyrics. q stops the widget, r resets the counters. Pipes, services and background jobs never show it [default: on]"
+    )]
+    pub ndi_overview: Option<String>,
 }
 
 #[cfg(not(windows))]
@@ -282,6 +290,7 @@ impl WidgetArgs {
             ("ndi", n.ndi.clone()),
             ("ndi-fps", n.ndi_fps.clone()),
             ("ndi-scale", n.ndi_scale.clone()),
+            ("ndi-overview", n.ndi_overview.clone()),
         ]
         .into_iter()
         .filter_map(|(n, v)| v.map(|v| (n, v)))
