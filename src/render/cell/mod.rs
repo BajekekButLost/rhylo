@@ -9,7 +9,7 @@ use ratatui::style::{Modifier, Style};
 
 use self::layout::{Group, Layout, LayoutOptions, Row, RowKind, build, row_x};
 use super::effects::{self, EdgeWord, bloom, spring};
-use super::interlude::InterludeSpace;
+use super::interlude::{InterludeSpace, travel};
 use super::lineanim::{LineAnims, LineLook};
 use super::scroll::{ScrollInput, Scroller};
 use super::{FrameInfo, FrameInput, Hit, LinkSpan};
@@ -19,6 +19,7 @@ use crate::lyrics::process::{self, ItemKind, Prepared, State};
 use crate::lyrics::{SyncKind, VocalGroup};
 
 const BLOOM_FADE_COLS: f64 = 2.0;
+const ROW_PX: f64 = 20.0;
 
 #[derive(Default)]
 pub struct CellRenderer {
@@ -183,8 +184,10 @@ impl CellRenderer {
         {
             self.scroller.shift(by);
         }
-        let motion = input.scroll_motion(None);
-        let (target, silence) = input.scroll_target(t, &motion);
+        let motion = input.scroll_motion();
+        let (target, silence) = input.scroll_target(t, &motion, |from, to| {
+            travel(prepared, &layout.item_tops, input.lyrics.reserve_interlude_space, from, to) * ROW_PX
+        });
         let mut spacing = self.space.settle(
             prepared,
             &layout.item_tops,
@@ -211,6 +214,7 @@ impl CellRenderer {
             motion,
             silence,
             viewport: area.height as f64,
+            unit_px: ROW_PX,
             manual,
             direct: input.follow.direct,
         });

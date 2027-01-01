@@ -310,13 +310,6 @@ impl Default for UpdatesConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ScrollAnimation {
-    Staggered,
-    Smooth,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum ClickSeek {
     Off,
     Lines,
@@ -326,7 +319,8 @@ pub enum ClickSeek {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ScrollConfig {
-    pub animation: ScrollAnimation,
+    pub staggered: bool,
+    pub smooth: bool,
     pub speed: f64,
     pub lead_ms: u32,
     pub hold_background: bool,
@@ -336,7 +330,8 @@ pub struct ScrollConfig {
 impl Default for ScrollConfig {
     fn default() -> Self {
         Self {
-            animation: ScrollAnimation::Staggered,
+            staggered: false,
+            smooth: false,
             speed: 1.0,
             lead_ms: 250,
             hold_background: false,
@@ -750,7 +745,6 @@ impl Preset {
             d.appearance.font_scale = 2.2;
             d.appearance.glow = true;
             d.appearance.syllable_spacing = SyllableSpacing::Separate;
-            d.scroll.animation = ScrollAnimation::Smooth;
             d.scroll.lead_ms = 0;
         }
         let a = &mut cfg.appearance;
@@ -771,7 +765,8 @@ impl Preset {
         a.glow = da.glow;
         a.emphasis = da.emphasis;
         a.syllable_spacing = da.syllable_spacing;
-        cfg.scroll.animation = d.scroll.animation;
+        cfg.scroll.staggered = d.scroll.staggered;
+        cfg.scroll.smooth = d.scroll.smooth;
         cfg.scroll.speed = d.scroll.speed;
         cfg.scroll.lead_ms = d.scroll.lead_ms;
         cfg.lyrics.background_vocals = d.lyrics.background_vocals;
@@ -969,6 +964,9 @@ impl Config {
         if raw["providers"]["spicyLyrics"].get("useOwnKey").is_none() {
             cfg.providers.spicy_lyrics.use_own_key = !cfg.providers.spicy_lyrics.api_key.trim().is_empty();
         }
+        if raw["scroll"].get("smooth").is_none() {
+            cfg.scroll.smooth = raw["scroll"]["animation"] == "smooth";
+        }
         let checked = &mut cfg.providers.spicy_lyrics.checked_results;
         *checked = (*checked).clamp(*SPICY_CHECKED_RESULTS.start(), *SPICY_CHECKED_RESULTS.end());
         let keep = &mut cfg.providers.spicy_lyrics.keep_check_hours;
@@ -1045,6 +1043,22 @@ mod tests {
     }
 
     #[test]
+    fn scroll_toggles_start_off_and_read_the_old_animation() {
+        let read = |scroll: &str| {
+            let s = Config::parse(&format!(r#"{{"scroll": {scroll}}}"#)).unwrap().scroll;
+            (s.staggered, s.smooth, s.speed)
+        };
+        assert_eq!(read("{}"), (false, false, 1.0));
+        assert_eq!(read(r#"{"animation": "staggered", "speed": 0.6}"#), (false, false, 0.6));
+        assert_eq!(read(r#"{"animation": "smooth", "speed": 0.6}"#), (false, true, 0.6));
+        assert_eq!(read(r#"{"animation": "smooth", "smooth": false, "staggered": true}"#), (true, false, 1.0));
+        assert_eq!(read(r#"{"staggered": true, "smooth": true}"#), (true, true, 1.0));
+        let saved = serde_json::to_value(Config::default()).unwrap();
+        assert!(saved["scroll"].get("animation").is_none());
+        assert_eq!(Config::parse("{}").unwrap().scroll.smooth, Config::default().scroll.smooth);
+    }
+
+    #[test]
     fn source_in_header_defaults_on_and_reads_off() {
         assert!(Config::parse("{}").unwrap().appearance.source_in_header);
         let off = Config::parse(r#"{"appearance": {"sourceInHeader": false}}"#).unwrap();
@@ -1117,7 +1131,7 @@ mod tests {
         assert_eq!(Preset::detect(&cfg, true), Some(Preset::SpicyLyrics));
         assert_eq!(cfg.appearance.renderer, Renderer::Pixel);
         assert_eq!(cfg.appearance.syllable_spacing, SyllableSpacing::Separate);
-        assert_eq!(cfg.scroll.animation, ScrollAnimation::Smooth);
+        assert!(!cfg.scroll.staggered && !cfg.scroll.smooth);
         assert_eq!(cfg.scroll.lead_ms, 0);
         assert_eq!(cfg.appearance.font_scale, 2.2);
         assert!(cfg.appearance.glow);
