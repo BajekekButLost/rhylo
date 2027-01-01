@@ -87,6 +87,7 @@ fn leave() {
     {
         errors.release();
     }
+    crate::logs::silence_stdout(false);
 }
 
 fn leave_between_frames() {
@@ -194,9 +195,12 @@ impl Screen {
         let thread = std::thread::Builder::new()
             .name(THREAD.into())
             .spawn(move || {
+                crate::logs::silence_stdout(true);
                 let result = show(&feed, &closed);
                 leave_between_frames();
+                crate::logs::silence_stdout(false);
                 if let Err(e) = result {
+                    log::warn!("the overview in the terminal stopped: {e}");
                     eprintln!("rhylo: the overview stopped, the stream goes on: {e}");
                 }
             })

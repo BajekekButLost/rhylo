@@ -60,7 +60,10 @@ impl App {
                 album: &subject.album,
                 title: &subject.title,
             };
-            CoverMsg::Auto(covers::lookup(&client, &Store::default(), &q, days, true).await.ok().flatten())
+            CoverMsg::Auto(covers::lookup(&client, &Store::default(), &q, days, true).await.unwrap_or_else(|e| {
+                log::warn!("could not look up the animated cover: {e:#}");
+                None
+            }))
         });
         self.search_covers(term, terms);
     }
@@ -80,7 +83,10 @@ impl App {
     fn search_covers(&self, term: String, terms: Vec<String>) {
         let client = self.client.clone();
         self.spawn_covers(async move {
-            let result = covers::apple::browse(&client, &Store::default(), &terms).await.map_err(|_| "Could not reach Apple Music".to_string());
+            let result = covers::apple::browse(&client, &Store::default(), &terms).await.map_err(|e| {
+                log::warn!("could not search Apple Music for covers: {e:#}");
+                "Could not reach Apple Music".to_string()
+            });
             CoverMsg::Offers { term, result }
         });
     }
@@ -305,16 +311,20 @@ impl App {
                     }
                     self.notify(format!("Using your artwork for “{}”", art.album));
                 }
-                Err(e) => match picker {
-                    Some(p) => {
-                        p.saving = false;
-                        p.error = Some(e);
+                Err(e) => {
+                    log::warn!("could not save your artwork: {e}");
+                    match picker {
+                        Some(p) => {
+                            p.saving = false;
+                            p.error = Some(e);
+                        }
+                        None => self.notify(e),
                     }
-                    None => self.notify(e),
-                },
+                }
             },
             CoverMsg::Removed { id, result } => {
                 if let Err(e) = result {
+                    log::warn!("could not remove your artwork: {e}");
                     self.notify(format!("Could not remove the artwork: {e}"));
                     return;
                 }

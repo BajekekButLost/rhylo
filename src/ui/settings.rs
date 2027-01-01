@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{
-    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, FPS_LIMITS, GraphicsCard, HoverHighlight, ImmersiveCover, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
+    Alignment, Background, COVER_CACHE_LIMITS_MB, COVER_LOOKUP_DAYS, ClickSeek, Config, CoverCache, CoverShape, FPS_LIMITS, GraphicsCard, HoverHighlight, ImmersiveCover, KEEP_LOG_DAYS, LogLevel, MatchTier, PlayerMode, Preset, Processor, Renderer, SPICY_CHECKED_RESULTS, SPICY_KEEP_CHECK_HOURS,
     SCENERY_LIMITS, SPICY_KEY_ENV, SQUARE_QUALITIES, Scenery, SceneryQuality, ScrollAnimation, SongSide, SyllableSpacing, TALL_QUALITIES, ToastPosition, UNFOCUSED_LIMITS, VisualStyle, WindowLayout,
 };
 use crate::providers::cache::MAX_TTL_DAYS;
@@ -38,6 +38,9 @@ pub enum SettingsAction {
     Onboarding,
     Update,
     ClearSpicyCheck,
+    CopyLog,
+    CopyPreviousLog,
+    ClearLogs,
 }
 
 pub const UPDATES_SECTION: &str = "Updates";
@@ -1724,6 +1727,41 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                         set: |c, v| c.general.live_reload = v,
                     },
                 ),
+                setting(
+                    "logs.level",
+                    "Log level",
+                    "How much Rhylo writes to its log. Info covers starting up, players, songs, lyrics and every problem. Debug and Trace add details that help with tracking down a bug.",
+                    Kind::Choice {
+                        options: &["Off", "Errors only", "Warnings", "Info", "Debug", "Trace"],
+                        get: |c| LogLevel::ALL.iter().position(|l| *l == c.logs.level).unwrap_or(3),
+                        set: |c, i| c.logs.level = LogLevel::ALL[i.min(5)],
+                    },
+                ),
+                setting(
+                    "logs.keepDays",
+                    "Keep logs for",
+                    "Every launch writes a log of its own. Older ones are deleted when Rhylo starts.",
+                    Kind::Choice {
+                        options: &["1 day", "3 days", "1 week", "2 weeks", "1 month", "3 months", "Forever"],
+                        get: |c| if c.logs.keep_days == 0 { 6 } else { nearest(&KEEP_LOG_DAYS[..6], c.logs.keep_days) },
+                        set: |c, i| c.logs.keep_days = KEEP_LOG_DAYS[i.min(6)],
+                    },
+                ),
+                item(
+                    "Current log",
+                    "Copy everything Rhylo logged since it started, for example to paste into a bug report. API keys are left out; song titles and player names are not.",
+                    Kind::Action(SettingsAction::CopyLog),
+                ),
+                item(
+                    "Previous log",
+                    "Copy the log of the launch before this one, for example after Rhylo crashed.",
+                    Kind::Action(SettingsAction::CopyPreviousLog),
+                ),
+                item(
+                    "Clear logs",
+                    "Delete the logs of earlier launches. The current log and those of other running Rhylo windows and widgets stay.",
+                    Kind::Action(SettingsAction::ClearLogs),
+                ),
                 item(
                     "Welcome tour",
                     "Walk through setting up the player and providers again, then try the main looks on a song that is playing.",
@@ -2153,7 +2191,7 @@ pub fn handle_key(state: &mut SettingsState, cfg: &mut Config, key: KeyEvent) ->
                 }
             }
             Kind::Action(a) => match a {
-                SettingsAction::PickPlayer | SettingsAction::Onboarding | SettingsAction::Update => return SettingsOutcome::Action(*a),
+                SettingsAction::PickPlayer | SettingsAction::Onboarding | SettingsAction::Update | SettingsAction::CopyLog | SettingsAction::CopyPreviousLog => return SettingsOutcome::Action(*a),
                 _ => state.confirm = Some(*a),
             },
             Kind::Number { .. } | Kind::Info => {}

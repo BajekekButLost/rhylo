@@ -45,8 +45,10 @@ pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
 }
 
 fn serve(core: Core, events: channel::Channel<Event>, source: String, stopped: impl Fn() -> bool) -> Result<()> {
-    let sender = Sender::new(&source, core.opts.ndi_fps)?;
-    let capture = Capture::new(core.opts.ndi_size())?;
+    let (size, fps) = (core.opts.ndi_size(), core.opts.ndi_fps);
+    let sender = Sender::new(&source, fps)?;
+    let capture = Capture::new(size)?;
+    log::info!("streaming “{source}” over NDI at {}x{} and {fps} fps", size.0, size.1);
     let (counts, connections) = channel::channel::<u32>();
     let _watcher = sender.watch(move |count| {
         let _ = counts.send(count);
@@ -253,6 +255,7 @@ impl Ndi {
     }
 
     fn on_connections(&mut self, count: u32) {
+        log::info!("NDI receivers connected: {count}");
         match self.monitor.connected(count, Instant::now()) {
             Change::Woke => self.woken = true,
             Change::Joined => self.core.app.dirty = true,
