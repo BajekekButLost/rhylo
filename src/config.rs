@@ -23,6 +23,7 @@ pub struct Config {
     pub cache: CacheConfig,
     pub updates: UpdatesConfig,
     pub general: GeneralConfig,
+    pub logs: LogsConfig,
     pub desktop: DesktopConfig,
 }
 
@@ -289,6 +290,68 @@ pub struct GeneralConfig {
 impl Default for GeneralConfig {
     fn default() -> Self {
         Self { live_reload: true }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogLevel {
+    Off,
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl LogLevel {
+    pub const ALL: [LogLevel; 6] = [Self::Off, Self::Error, Self::Warn, Self::Info, Self::Debug, Self::Trace];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Error => "error",
+            Self::Warn => "warn",
+            Self::Info => "info",
+            Self::Debug => "debug",
+            Self::Trace => "trace",
+        }
+    }
+
+    pub fn filter(self) -> crate::logs::Filter {
+        use crate::logs::Filter;
+        match self {
+            Self::Off => Filter::Off,
+            Self::Error => Filter::Error,
+            Self::Warn => Filter::Warn,
+            Self::Info => Filter::Info,
+            Self::Debug => Filter::Debug,
+            Self::Trace => Filter::Trace,
+        }
+    }
+}
+
+pub const KEEP_LOG_DAYS: [u32; 7] = [1, 3, 7, 14, 30, 90, 0];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LogsConfig {
+    pub level: LogLevel,
+    pub keep_days: u32,
+}
+
+impl Default for LogsConfig {
+    fn default() -> Self {
+        Self {
+            level: LogLevel::Info,
+            keep_days: 7,
+        }
+    }
+}
+
+impl LogsConfig {
+    pub fn keep(&self) -> Option<std::time::Duration> {
+        (self.keep_days > 0).then(|| std::time::Duration::from_secs(u64::from(self.keep_days) * 86_400))
     }
 }
 
@@ -799,6 +862,8 @@ static STATE_FILE: OnceLock<PathBuf> = OnceLock::new();
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static LIBRARY_DIR: OnceLock<PathBuf> = OnceLock::new();
 static SOCKET: OnceLock<PathBuf> = OnceLock::new();
+static LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
+static LOG_STDOUT: OnceLock<bool> = OnceLock::new();
 
 pub fn set_base_dir(dir: PathBuf) {
     let _ = BASE_DIR.set(dir);
@@ -836,6 +901,26 @@ pub fn set_socket(path: PathBuf) {
     let _ = SOCKET.set(path);
 }
 
+pub fn set_log_file(path: PathBuf) {
+    let _ = LOG_FILE.set(path);
+}
+
+pub fn log_file() -> Option<PathBuf> {
+    LOG_FILE.get().cloned()
+}
+
+pub fn set_log_stdout(on: bool) {
+    let _ = LOG_STDOUT.set(on);
+}
+
+pub fn log_stdout() -> Option<bool> {
+    LOG_STDOUT.get().copied()
+}
+
+pub fn logs_dir() -> PathBuf {
+    state_dir().join("logs")
+}
+
 #[cfg(windows)]
 pub fn socket_path() -> PathBuf {
     let path = SOCKET.get().cloned().unwrap_or_else(|| state_dir().join("rhylo.sock"));
@@ -867,6 +952,10 @@ pub fn relaunch_args() -> Vec<std::ffi::OsString> {
     add("--cache-dir", CACHE_DIR.get());
     add("--library-dir", LIBRARY_DIR.get());
     add("--socket", SOCKET.get());
+    add("--log-file", LOG_FILE.get());
+    if let Some(on) = log_stdout() {
+        args.extend(["--log-stdout".into(), if on { "on" } else { "off" }.into()]);
+    }
     args
 }
 
@@ -1040,6 +1129,17 @@ mod tests {
         assert_eq!(shape.desktop.animated_covers.expanded_shape, CoverShape::Tall);
         assert!(Config::parse("{}").unwrap().desktop.immersive_vignette);
         assert!(!Config::parse(r#"{"desktop": {"immersiveVignette": false}}"#).unwrap().desktop.immersive_vignette);
+    }
+
+    #[test]
+    fn logs_default_to_info_for_a_week() {
+        let logs = Config::parse("{}").unwrap().logs;
+        assert_eq!(logs.level, LogLevel::Info);
+        assert_eq!(logs.keep(), Some(std::time::Duration::from_secs(7 * 86_400)));
+        let set = Config::parse(r#"{"logs": {"level": "trace", "keepDays": 0}}"#).unwrap();
+        assert_eq!(set.logs.level, LogLevel::Trace);
+        assert_eq!(set.logs.keep(), None);
+        assert_eq!(Preset::detect(&set, true), Some(Preset::Rhylo));
     }
 
     #[test]

@@ -8,7 +8,7 @@ pub mod widget;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::config::Config;
+use crate::config::{Config, LogLevel};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -114,6 +114,27 @@ pub struct GlobalArgs {
     pub library_dir: Option<String>,
     #[arg(long, global = true, value_name = "FILE", value_parser = non_empty, help = "Socket the running app listens on, used by now-playing and to tell the app about changes")]
     pub socket: Option<String>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "LEVEL",
+        value_parser = log_level,
+        help = "How much to log in this session: off, error, warn, info, debug or trace. Commands print their log to stderr, and only with this flag"
+    )]
+    pub log_level: Option<LogLevel>,
+    #[arg(long, global = true, value_name = "on|off", value_parser = on_off, help = "Print the log to stdout as well; on for the window and widgets, off for commands")]
+    pub log_stdout: Option<bool>,
+    #[arg(long, global = true, value_name = "FILE", value_parser = non_empty, help = "Write this session's log to FILE instead of a new file in the log folder; an older Rhylo log in FILE is replaced")]
+    pub log_file: Option<String>,
+}
+
+fn log_level(s: &str) -> Result<LogLevel, String> {
+    let want = s.trim().to_lowercase();
+    LogLevel::ALL.into_iter().find(|l| l.name() == want).ok_or_else(|| "use off, error, warn, info, debug or trace".into())
+}
+
+fn on_off(s: &str) -> Result<bool, String> {
+    crate::setting_keys::parse_bool(s).ok_or_else(|| "use on or off".into())
 }
 
 impl Cli {
@@ -194,6 +215,8 @@ pub fn non_empty(s: &str) -> Result<String, String> {
 }
 
 pub fn fail(msg: impl std::fmt::Display) -> ! {
+    log::error!("{msg}");
+    crate::logs::flush();
     #[cfg(windows)]
     if !crate::win::console::attached() && !crate::win::console::has_stderr() {
         crate::win::alert(&msg.to_string());

@@ -12,6 +12,7 @@ mod front;
 mod ipc;
 mod launch;
 mod library;
+mod logs;
 mod lyrics;
 mod migrate;
 mod now_playing;
@@ -77,6 +78,51 @@ fn setup_base(global: &cli::GlobalArgs) {
     if let Some(file) = &global.socket {
         config::set_socket(file_arg("--socket", file));
     }
+    if let Some(file) = &global.log_file {
+        config::set_log_file(file_arg("--log-file", file));
+    }
+    if let Some(on) = global.log_stdout {
+        config::set_log_stdout(on);
+    }
+}
+
+fn log_app(name: String) {
+    let mut cfg = config::Config::load().unwrap_or_default();
+    overrides::apply(&mut cfg);
+    let spicy = &cfg.providers.spicy_lyrics;
+    logs::hide(&spicy.api_key);
+    logs::hide(&spicy.effective_key());
+    let options = logs::Options {
+        name,
+        level: cfg.logs.level.filter(),
+        keep: cfg.logs.keep(),
+        target: config::log_file().map_or(logs::Target::Folder, logs::Target::File),
+        echo: if config::log_stdout().unwrap_or(true) { logs::Echo::Stdout } else { logs::Echo::Off },
+    };
+    if let Err(e) = logs::init(options) {
+        cli::fail(e);
+    }
+}
+
+fn log_command(global: &cli::GlobalArgs) {
+    let (file, stdout) = (config::log_file(), config::log_stdout().unwrap_or(false));
+    if global.log_level.is_none() && file.is_none() && !stdout {
+        return;
+    }
+    let options = logs::Options {
+        name: "command".into(),
+        level: global.log_level.unwrap_or(config::LogLevel::Info).filter(),
+        keep: None,
+        echo: match (stdout, global.log_level) {
+            (true, _) => logs::Echo::Stdout,
+            (false, Some(_)) => logs::Echo::Stderr,
+            (false, None) => logs::Echo::Off,
+        },
+        target: file.map_or(logs::Target::Nowhere, logs::Target::File),
+    };
+    if let Err(e) = logs::init(options) {
+        cli::fail(e);
+    }
 }
 
 fn dir_arg(flag: &str, value: &str) -> std::path::PathBuf {
@@ -135,7 +181,17 @@ fn start() -> Result<()> {
             )
             .exit();
     }
-    match launch.overrides() {
+    if matches!(command, Some(cli::Entry::Tui)) && args.global.log_stdout == Some(true) {
+        cli::Cli::command()
+            .error(clap::error::ErrorKind::ArgumentConflict, "rhylo tui draws on the terminal, so its log can't be printed there")
+            .exit();
+    }
+    let level = args.global.log_level.filter(|_| !matches!(command, Some(cli::Entry::Command(_))));
+    let level = level.map(|l| overrides::make("logs.level", l.name(), "--log-level")).transpose();
+    match launch.overrides().and_then(|mut list| {
+        list.extend(level?);
+        Ok(list)
+    }) {
         Ok(list) => overrides::set(list),
         Err(e) => {
             cli::Cli::command().error(clap::error::ErrorKind::InvalidValue, e).exit();
@@ -151,18 +207,30 @@ fn start() -> Result<()> {
         _ => {}
     }
     setup_base(&args.global);
+    let result = enter(command, &args.global);
+    if let Err(e) = &result {
+        log::error!("{e:#}");
+    }
+    logs::flush();
+    result
+}
+
+fn enter(command: Option<cli::Entry>, global: &cli::GlobalArgs) -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     match command {
         Some(cli::Entry::Command(command)) => {
+            log_command(global);
             #[cfg(unix)]
             unsafe {
                 libc::signal(libc::SIGPIPE, libc::SIG_DFL);
             }
             let code = runtime.block_on(cli::run(*command));
-            std::process::exit(code);
+            logs::quit(code)
         }
         Some(cli::Entry::Tui) => {
-            let launch = launch::prepare(args.global.temp_base_directory, migrate::detect());
+            logs::silence_stdout(true);
+            log_app("tui".into());
+            let launch = launch::prepare(global.temp_base_directory, migrate::detect());
             runtime.block_on(tui::run(launch))
         }
         Some(cli::Entry::SpicyBridge) => Ok(()),
@@ -171,11 +239,13 @@ fn start() -> Result<()> {
         #[cfg(not(windows))]
         Some(cli::Entry::Widget(widget)) => {
             let options = widget.options().unwrap_or_else(|e| cli::Cli::command().error(clap::error::ErrorKind::InvalidValue, e).exit());
-            let launch = launch::prepare(args.global.temp_base_directory, None);
+            log_app(format!("widget-{}", options.name));
+            let launch = launch::prepare(global.temp_base_directory, None);
             widget::run(options, launch, &runtime)
         }
         None => {
-            let launch = launch::prepare(args.global.temp_base_directory, migrate::detect());
+            log_app("window".into());
+            let launch = launch::prepare(global.temp_base_directory, migrate::detect());
             desktop::run(launch, &runtime)
         }
     }
