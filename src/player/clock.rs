@@ -196,6 +196,26 @@ impl PlaybackClock {
         self.playing
     }
 
+    pub fn agrees(&self, other: &Self) -> bool {
+        self.anchor_pos == other.anchor_pos
+            && self.anchor_at == other.anchor_at
+            && self.rate == other.rate
+            && self.playing == other.playing
+            && self.duration == other.duration
+            && self.smoothing == other.smoothing
+            && self.snap_threshold == other.snap_threshold
+    }
+
+    pub fn follow(&mut self, other: &Self) {
+        self.anchor_pos = other.anchor_pos;
+        self.anchor_at = other.anchor_at;
+        self.rate = other.rate;
+        self.playing = other.playing;
+        self.duration = other.duration;
+        self.smoothing = other.smoothing;
+        self.snap_threshold = other.snap_threshold;
+    }
+
     pub fn raw(&self, now: Instant) -> f64 {
         let elapsed = if self.playing { secs(now, self.anchor_at) * self.rate } else { 0.0 };
         let p = (self.anchor_pos + elapsed).max(0.0);

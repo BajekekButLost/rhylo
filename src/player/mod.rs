@@ -197,7 +197,7 @@ impl Repeat {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub player: PlayerInfo,
     pub track: Option<TrackMeta>,
