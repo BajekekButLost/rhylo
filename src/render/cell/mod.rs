@@ -173,7 +173,8 @@ impl CellRenderer {
         let style = input.style();
         let t = if style == VisualStyle::Flow { input.t - bloom::CLOCK_LAG } else { input.t };
         let anchor = (area.height as f64 * 0.4).floor();
-        let (target, silence) = input.scroll_target(t);
+        let motion = input.scroll_motion(None);
+        let (target, silence) = input.scroll_target(t, &motion);
         let mut spacing = self.space.settle(
             prepared,
             &layout.item_tops,
@@ -197,13 +198,11 @@ impl CellRenderer {
             desired,
             target,
             tops: &spacing.tops,
-            mode: input.scroll_mode(),
+            motion,
             silence,
             viewport: area.height as f64,
             manual,
             direct: input.follow.direct,
-            speed: input.scroll.speed,
-            physics: None,
         });
         if self.scroller.jumped() {
             self.space.snap();

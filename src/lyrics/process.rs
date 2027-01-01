@@ -50,10 +50,17 @@ pub struct PrepareOptions {
     pub background_interludes: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScrollStep {
+    at: f64,
+    item: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct Prepared {
     pub lyrics: Lyrics,
     pub items: Vec<Item>,
+    steps: Vec<ScrollStep>,
 }
 
 #[derive(Debug, Clone)]
@@ -199,7 +206,7 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
                 opposite: false,
             });
         }
-        return Prepared { lyrics, items };
+        return Prepared::new(lyrics, items);
     }
     let n = lyrics.lines.len();
     if let Some(max) = opts.extend_lines {
@@ -242,10 +249,56 @@ pub fn prepare(source: &Lyrics, opts: PrepareOptions) -> Prepared {
             opposite: line.opposite,
         });
     }
-    Prepared { lyrics, items }
+    Prepared::new(lyrics, items)
 }
 
 impl Prepared {
+    fn new(lyrics: Lyrics, items: Vec<Item>) -> Self {
+        let mut prepared = Self { lyrics, items, steps: Vec::new() };
+        prepared.steps = prepared.scroll_steps();
+        prepared
+    }
+
+    fn scroll_steps(&self) -> Vec<ScrollStep> {
+        let mut times: Vec<f64> = self.items.iter().flat_map(|it| [it.start, it.end]).collect();
+        times.sort_by(f64::total_cmp);
+        times.dedup();
+        let mut steps = vec![ScrollStep { at: f64::NEG_INFINITY, item: self.scroll_target(f64::NEG_INFINITY) }];
+        for at in times {
+            let item = self.scroll_target(at);
+            if steps.last().is_some_and(|s| s.item != item) {
+                steps.push(ScrollStep { at, item });
+            }
+        }
+        steps
+    }
+
+    pub fn scroll_landing(&self, t: f64, arrival: impl Fn(usize) -> f64) -> usize {
+        let mut from = 0;
+        loop {
+            let Some(step) = self.steps.get(from) else { return 0 };
+            let mut land = from;
+            if self.items.get(step.item).is_some_and(|it| it.start < step.at) {
+                while let Some(next) = self.steps.get(land + 1)
+                    && next.item > self.steps[land].item
+                    && next.at - step.at < arrival(self.steps[land].item)
+                {
+                    land += 1;
+                }
+            }
+            match self.steps.get(land + 1) {
+                Some(next) if next.at <= t => from = land + 1,
+                _ => return self.steps[land].item,
+            }
+        }
+    }
+
+    pub fn silence_before(&self, item: usize) -> f64 {
+        let Some(it) = self.items.get(item) else { return 0.5 };
+        let prev_end = item.checked_sub(1).map_or(0.0, |p| self.items[p].end);
+        (it.start - prev_end).max(0.0)
+    }
+
     pub fn active_items(&self, t: f64) -> impl Iterator<Item = usize> + '_ {
         self.items
             .iter()
@@ -324,6 +377,75 @@ mod tests {
         assert!(matches!(p.items[3].kind, ItemKind::Interlude { .. }));
         assert_eq!(p.scroll_target(7.2), 1);
         assert_eq!(p.scroll_target(10.0), 3);
+    }
+
+    fn sung(times: &[(f64, f64)]) -> Prepared {
+        let l = Lyrics {
+            kind: SyncKind::Line,
+            lines: times.iter().map(|&(start, end)| line(start, end, "a")).collect(),
+            credits: Credits::default(),
+            language: None,
+            instrumental: false,
+        };
+        prepare(&l, opts())
+    }
+
+    fn landings(p: &Prepared, arrival: f64, times: &[f64]) -> Vec<usize> {
+        times.iter().map(|t| p.scroll_landing(*t, |_| arrival)).collect()
+    }
+
+    #[test]
+    fn a_line_that_ends_during_the_scroll_is_skipped() {
+        let p = sung(&[(0.0, 2.0), (1.0, 2.3), (2.2, 5.0)]);
+        assert_eq!(p.scroll_target(2.1), 1);
+        assert_eq!(landings(&p, 0.5, &[1.9, 2.0, 2.2, 2.3, 4.0]), [0, 2, 2, 2, 2]);
+        assert_eq!(landings(&p, 0.2, &[1.9, 2.0, 2.2, 2.3, 4.0]), [0, 1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn the_next_line_may_start_during_the_scroll() {
+        let soon = sung(&[(0.0, 2.0), (1.0, 2.2), (2.4, 5.0)]);
+        assert_eq!(landings(&soon, 0.5, &[1.9, 2.0, 2.3, 2.4]), [0, 2, 2, 2]);
+        let later = sung(&[(0.0, 2.0), (1.0, 2.2), (3.0, 5.0)]);
+        assert_eq!(landings(&later, 0.5, &[1.9, 2.0, 2.5, 3.0]), [0, 1, 1, 2]);
+    }
+
+    #[test]
+    fn one_scroll_passes_every_line_that_ends_during_it() {
+        let p = sung(&[(0.0, 2.0), (1.0, 2.1), (2.05, 2.3), (2.25, 2.45), (2.4, 6.0), (6.0, 7.0)]);
+        assert_eq!(landings(&p, 0.5, &[1.9, 2.0, 2.1, 2.35, 2.5, 6.0]), [0, 4, 4, 4, 4, 5]);
+    }
+
+    #[test]
+    fn short_lines_sung_one_after_another_are_not_skipped() {
+        let p = sung(&[(0.0, 2.0), (2.0, 2.3), (2.3, 2.6), (2.6, 5.0)]);
+        assert_eq!(landings(&p, 0.5, &[1.9, 2.0, 2.3, 2.6]), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_short_line_before_a_break_is_skipped() {
+        let p = sung(&[(0.0, 2.0), (1.0, 2.3), (9.0, 10.0)]);
+        assert!(matches!(p.items[2].kind, ItemKind::Interlude { .. }));
+        assert_eq!(landings(&p, 0.5, &[1.9, 2.0, 2.3, 9.0]), [0, 2, 2, 3]);
+    }
+
+    #[test]
+    fn landings_never_flicker() {
+        let p = sung(&[(0.0, 2.0), (1.0, 2.3), (2.2, 2.5), (2.4, 2.9), (2.8, 3.0), (2.9, 6.0), (5.0, 6.4), (6.3, 9.0)]);
+        for arrival in [0.1, 0.3, 0.5, 1.0, 4.0] {
+            let mut changes: Vec<(f64, usize)> = vec![(f64::NEG_INFINITY, 0)];
+            for i in 0..9000 {
+                let t = i as f64 / 1000.0;
+                let item = p.scroll_landing(t, |_| arrival);
+                let (at, last) = changes[changes.len() - 1];
+                if item != last {
+                    assert!(item > last);
+                    assert!(t - at >= arrival - 2e-3, "{arrival}: {changes:?} then {item} at {t}");
+                    changes.push((t, item));
+                }
+            }
+            assert_eq!(changes.last().unwrap().1, 7);
+        }
     }
 
     #[test]

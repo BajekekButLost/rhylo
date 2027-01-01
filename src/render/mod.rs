@@ -9,6 +9,7 @@ use crate::anim::Rgb;
 use crate::config::{AppearanceConfig, LyricsConfig, ScrollAnimation, ScrollConfig, VisualStyle};
 use crate::lyrics::process::Prepared;
 use crate::theme::Theme;
+use scroll::{ScrollMotion, ScrollPhysics};
 
 #[derive(Debug, Clone, Default)]
 pub struct Follow {
@@ -89,7 +90,7 @@ impl FrameInput<'_> {
         unsynced_offset(self.t, self.length, extent, total, viewport, margin)
     }
 
-    pub fn scroll_mode(&self) -> scroll::ScrollMode {
+    fn scroll_mode(&self) -> scroll::ScrollMode {
         if self.prepared.lyrics.kind == crate::lyrics::SyncKind::Static {
             return scroll::ScrollMode::Rigid;
         }
@@ -99,22 +100,20 @@ impl FrameInput<'_> {
         }
     }
 
-    pub fn scroll_target(&self, t: f64) -> (usize, f64) {
+    pub fn scroll_motion(&self, physics: Option<ScrollPhysics>) -> ScrollMotion {
+        ScrollMotion {
+            mode: self.scroll_mode(),
+            speed: self.scroll.speed,
+            physics,
+        }
+    }
+
+    pub fn scroll_target(&self, t: f64, motion: &ScrollMotion) -> (usize, f64) {
         let prepared = self.prepared;
-        let target = prepared.scroll_target(t + self.scroll.lead_ms as f64 / 1000.0);
-        let silence = prepared
-            .items
-            .get(target)
-            .map(|it| {
-                let prev_end = target
-                    .checked_sub(1)
-                    .and_then(|p| prepared.items.get(p))
-                    .map(|p| p.end)
-                    .unwrap_or(0.0);
-                (it.start - prev_end).max(0.0)
-            })
-            .unwrap_or(0.5);
-        (target, silence)
+        let share = motion.arrival_share();
+        let arrival = |item: usize| share * motion.duration(prepared.silence_before(item));
+        let target = prepared.scroll_landing(t + self.scroll.lead_ms as f64 / 1000.0, arrival);
+        (target, prepared.silence_before(target))
     }
 }
 
