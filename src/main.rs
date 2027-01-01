@@ -7,6 +7,7 @@ mod config;
 mod covers;
 mod demo;
 mod desktop;
+mod dev;
 mod front;
 mod ipc;
 mod launch;
@@ -124,7 +125,7 @@ fn unsupported(what: &str) -> ! {
 }
 
 fn start() -> Result<()> {
-    let mut args = cli::Cli::parse();
+    let mut args = cli::Cli::parse_from(dev::take_flag(std::env::args_os()));
     let (command, launch) = args.split();
     if matches!(command, Some(cli::Entry::Command(_))) && launch.any() {
         cli::Cli::command()
