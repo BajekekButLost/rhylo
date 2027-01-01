@@ -1317,7 +1317,7 @@ fn all_sections(cfg: &Config, pixel: bool) -> Vec<Section> {
                 setting(
                     "scroll.staggered",
                     "Staggered scrolling",
-                    "Each line follows the one above it with a short delay, rippling down the screen. Flow always ripples in its own way.",
+                    "Each line follows the one above it with a short delay, rippling down the screen, or up it when you go back. Flow always ripples in its own way.",
                     Kind::Toggle {
                         get: |c| c.scroll.staggered,
                         set: |c, v| c.scroll.staggered = v,
