@@ -1989,6 +1989,43 @@ mod tests {
     }
 
     #[test]
+    fn resizing_keeps_the_followed_line_in_place() {
+        let prepared = prepare(&crate::lyrics::process::jumble::jumbled(3), PrepareOptions { interludes: true, interlude_threshold: 3.0, extend_lines: None, join_split_words: false, fix_background: false, background_interludes: true });
+        let appearance = AppearanceConfig::default();
+        let theme = Theme::build(&appearance, None, None);
+        let lyrics_cfg = LyricsConfig::default();
+        let scroll_cfg = crate::config::ScrollConfig::default();
+        let follow = Follow::default();
+        for focus in [None, Some(0.5)] {
+            let look = crate::render::TextLook { focus, ..crate::render::TextLook::APP };
+            let mut renderer = PixelRenderer::new(load_fonts());
+            for (i, height) in [16, 30, 20, 21].into_iter().enumerate() {
+                let area = Rect::new(0, 0, 60, height);
+                let input = FrameInput {
+                    look: &look,
+                    prepared: &prepared,
+                    t: 40.0,
+                    length: 0.0,
+                    wall: i as f64 / 60.0,
+                    dt: 1.0 / 60.0,
+                    theme: &theme,
+                    appearance: &appearance,
+                    lyrics: &lyrics_cfg,
+                    scroll: &scroll_cfg,
+                    follow: &follow,
+                    screen_height: height,
+                    show_cursor: false,
+                    hover: &[],
+                    press: None,
+                    credit_source: None,
+                };
+                renderer.render(&input, 1, area, area, (10.0, 22.0));
+                assert!(!renderer.scroller.is_animating(), "focus {focus:?}, {height} rows");
+            }
+        }
+    }
+
+    #[test]
     #[ignore]
     fn render_transition_strips() {
         let lyrics = sample();
