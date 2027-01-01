@@ -1,4 +1,5 @@
 mod covers;
+pub mod sandbox;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -168,6 +169,7 @@ pub enum AppMsg {
     UpdateChecked { manual: bool, result: Result<Option<Release>, String> },
     UpdateProgress { done: u64, total: u64 },
     UpdateInstalled(Result<std::path::PathBuf, String>),
+    Pretend(u64, Box<AppMsg>),
 }
 
 pub struct App {
@@ -243,6 +245,7 @@ pub struct App {
     selection: u64,
     layers: (Vec<crate::overrides::Override>, Vec<crate::overrides::Override>),
     pub persist: bool,
+    pub sandbox: Option<Box<sandbox::Sandbox>>,
 }
 
 impl App {
@@ -337,6 +340,7 @@ impl App {
             selection: 0,
             layers: (Vec::new(), Vec::new()),
             persist: true,
+            sandbox: None,
         };
         app.ensure_fonts();
         app
@@ -532,6 +536,7 @@ impl App {
         self.update_dialog_tick();
         self.covers_tick(now);
         self.demo_tick(now);
+        self.sandbox_tick(now);
         self.watch_config(now);
     }
 
@@ -660,6 +665,12 @@ impl App {
     }
 
     pub fn on_player(&mut self, ev: PlayerEvent) {
+        if let Some(ev) = self.hold_player(ev) {
+            self.take_player(ev);
+        }
+    }
+
+    fn take_player(&mut self, ev: PlayerEvent) {
         self.dirty = true;
         let ev = match (self.demo.as_mut(), ev) {
             (Some(d), PlayerEvent::Active(s)) => {
@@ -785,8 +796,10 @@ impl App {
     }
 
     pub fn on_msg(&mut self, msg: AppMsg) {
+        let Some(msg) = self.admit(msg) else { return };
         self.dirty = true;
         match msg {
+            AppMsg::Pretend(..) => {}
             AppMsg::Library { seq, result } => self.on_library(seq, result),
             AppMsg::Resolved { generation, outcome } => {
                 if generation != self.generation {
@@ -916,6 +929,10 @@ impl App {
     }
 
     pub fn on_ipc(&mut self, msg: crate::ipc::Incoming) {
+        if let Some(answer) = self.hold_ipc(&msg.request) {
+            let _ = msg.reply.send(answer);
+            return;
+        }
         let answer = match msg.request {
             crate::ipc::Request::UseEntry { id } => return self.use_entry(&id, msg.reply),
             crate::ipc::Request::NowPlaying => crate::ipc::ok(crate::now_playing::snapshot(self, Instant::now())),
@@ -1573,6 +1590,8 @@ impl App {
                     let _ = tx.send(AppMsg::CacheCleared(r));
                 });
             }
+            SettingsAction::ClearCovers if self.sandbox.is_some() => self.on_msg(AppMsg::CoversCleared(Ok(()))),
+            SettingsAction::ClearSpicyCheck if self.sandbox.is_some() => self.on_msg(AppMsg::SpicyCheckCleared(Ok(()))),
             SettingsAction::ClearCovers => {
                 self.covers_cleared += 1;
                 let tx = self.msg_tx.clone();
@@ -1608,6 +1627,7 @@ impl App {
 
     fn update_tick(&mut self, now: Instant) {
         if !self.update_checks
+            || self.sandbox.is_some()
             || !self.cfg.updates.check
             || !matches!(self.update, UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Failed(_))
             || self.next_update_check.is_some_and(|at| now < at)
@@ -1691,6 +1711,9 @@ impl App {
         }
         self.update = UpdateStatus::Checking;
         self.dirty = true;
+        if self.pretend_check(manual) {
+            return;
+        }
         let client = self.client.clone();
         let tx = self.msg_tx.clone();
         tokio::spawn(async move {
@@ -1751,6 +1774,9 @@ impl App {
             total: release.asset.as_ref().map(|a| a.size).unwrap_or(0),
         };
         self.dirty = true;
+        if self.pretend_install(&release) {
+            return;
+        }
         let client = self.client.clone();
         let tx = self.msg_tx.clone();
         tokio::spawn(async move {
@@ -1773,6 +1799,7 @@ impl App {
             UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Failed(_) => self.check_updates(true),
             UpdateStatus::Available(_) => self.install_update(),
             UpdateStatus::Checking | UpdateStatus::Downloading { .. } => {}
+            UpdateStatus::Installed { .. } if self.sandbox.is_some() => self.notify("Rhylo would restart into the new version now"),
             UpdateStatus::Installed { path, .. } => {
                 self.restart_into = Some(path.clone());
                 self.quit = true;
@@ -1838,7 +1865,7 @@ impl App {
     }
 
     fn watch_config(&mut self, now: Instant) {
-        if !self.cfg.general.live_reload || now < self.next_config_check {
+        if !self.cfg.general.live_reload || self.sandbox.is_some() || now < self.next_config_check {
             return;
         }
         self.next_config_check = now + CONFIG_CHECK_EVERY;
@@ -1858,7 +1885,7 @@ impl App {
         let json = |v: &dyn erased::Json| v.json();
         let providers_changed = json(&self.cfg.providers) != json(&old.providers);
         if providers_changed {
-            self.registry = Registry::from_config(&self.cfg, &self.client);
+            self.registry = self.make_registry();
             if matches!(self.lyrics, LyricsState::NotFound | LyricsState::Ready { .. }) && self.track.is_some() {
                 let manual = matches!(&self.lyrics, LyricsState::Ready { resolution, .. } if resolution.manual);
                 let order_changed = ordered_ids(&self.cfg) != ordered_ids(old) || self.cfg.providers.disabled != old.providers.disabled;
@@ -1868,7 +1895,7 @@ impl App {
                 }
             }
         }
-        if json(&self.cfg.player) != json(&old.player) {
+        if json(&self.cfg.player) != json(&old.player) && self.sandbox.is_none() {
             let _ = self.player_tx.send(PlayerCommand::Reconfigure(self.cfg.player.clone()));
         }
         if self.cfg.updates.check && !old.updates.check {
@@ -1878,7 +1905,7 @@ impl App {
             self.install_update();
         }
         if json(&self.cfg.cache) != json(&old.cache) {
-            self.cache = Cache::new(crate::config::cache_dir(), self.cfg.cache.ttl_days, self.cfg.cache.enabled);
+            self.cache = self.make_cache();
         }
         if json(&self.cfg.sync) != json(&old.sync) {
             self.clock.smoothing = self.cfg.sync.smoothing;
@@ -2024,10 +2051,10 @@ impl App {
         F: std::future::Future<Output = Result<LibraryDone, String>> + Send + 'static,
     {
         let Some(seq) = self.library_busy(what) else { return };
-        let tx = self.msg_tx.clone();
+        let (tag, tx) = (self.tagger(), self.msg_tx.clone());
         tokio::spawn(async move {
             let result = task.await;
-            let _ = tx.send(AppMsg::Library { seq, result });
+            let _ = tx.send(tag(AppMsg::Library { seq, result }));
         });
     }
 
@@ -2314,7 +2341,11 @@ impl App {
 
     fn command(&mut self, cmd: PlayerCommand) {
         if self.demo.is_none() {
-            let _ = self.player_tx.send(cmd);
+            if self.sandbox.is_some() {
+                self.sim_command(cmd);
+            } else {
+                let _ = self.player_tx.send(cmd);
+            }
             return;
         }
         match cmd {
@@ -2639,7 +2670,7 @@ impl App {
         self.begin_onboarding(false, false);
     }
 
-    fn begin_onboarding(&mut self, welcome: bool, again: bool) {
+    pub fn begin_onboarding(&mut self, welcome: bool, again: bool) {
         self.set_overlay(Overlay::None);
         if !again && self.state.onboarding != OnboardingStatus::Started {
             self.state.onboarding = OnboardingStatus::Started;
@@ -2704,7 +2735,7 @@ impl App {
         self.clock.reset(0.0, Instant::now(), false, 1.0);
         self.clock.duration = None;
         self.on_track_change(None);
-        self.on_player(PlayerEvent::Active(d.held));
+        self.take_player(PlayerEvent::Active(d.held));
         if matches!(self.lyrics, LyricsState::Waiting) {
             self.fetch_due = Some(Instant::now());
         }
@@ -2717,6 +2748,9 @@ impl App {
     }
 
     fn import_lyrminal(&mut self, found: &crate::migrate::Found, wanted: crate::migrate::Parts) {
+        if self.sandbox.is_some() {
+            return;
+        }
         let done = crate::migrate::import_now(found, wanted);
         if done.state {
             self.state = State::load();
