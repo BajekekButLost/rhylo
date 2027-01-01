@@ -736,7 +736,7 @@ impl Shell {
     fn copy(&mut self, text: String, done: &'static str) {
         let proxy = self.proxy.clone();
         tokio::task::spawn_blocking(move || {
-            let msg = match input::copy(&text) {
+            let msg = match crate::clipboard::copy(&text) {
                 Ok(()) => done.to_string(),
                 Err(e) => e,
             };
@@ -821,7 +821,9 @@ impl Shell {
     fn flush_outbox(&mut self) {
         if let Some(text) = self.app().clipboard_out.take() {
             std::thread::spawn(move || {
-                let _ = input::copy(&text);
+                if let Err(e) = crate::clipboard::copy(&text) {
+                    log::warn!("{e}");
+                }
             });
         }
         if let Some(url) = self.app().open_link.take() {

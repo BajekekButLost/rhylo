@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::clipboard::{self, Copied};
 use crate::config::{Config, MatchTier, PlayerMode, Renderer, VisualStyle};
 use crate::demo::{self, Demo};
 use crate::library::{self, Entry, Library, Source};
@@ -163,6 +164,9 @@ pub enum AppMsg {
     SpicyCheckCleared(Result<(), String>),
     CoversCleared(Result<(), String>),
     CoversUsage(u64),
+    Copied(Copied),
+    LogCopied { previous: bool, result: Result<(u64, Copied), String> },
+    LogsCleared(crate::logs::Cleared),
     Covers { seq: u64, msg: covers::CoverMsg },
     Fonts(Box<Fonts>),
     UpdateChecked { manual: bool, result: Result<Option<Release>, String> },
@@ -213,6 +217,7 @@ pub struct App {
     spicy_checks: u64,
     pub clipboard_out: Option<String>,
     pub open_link: Option<String>,
+    pub terminal_copy: Option<String>,
     pub quit: bool,
     start: Instant,
     last_frame: Instant,
@@ -311,6 +316,7 @@ impl App {
             start: now,
             last_frame: now,
             next_prepared_id: 1,
+            terminal_copy: None,
             frame: FrameInfo::default(),
             dirty: true,
             progress_bar: None,
@@ -939,6 +945,13 @@ impl App {
         };
         let Some(track) = self.playing_track() else {
             let _ = reply.send(crate::ipc::error("nothing is playing"));
+            AppMsg::Copied(copied) => {
+                if let Copied::Terminal { text, .. } = copied {
+                    self.terminal_copy = Some(text);
+                }
+            }
+            AppMsg::LogCopied { previous, result } => self.on_log_copied(previous, result),
+            AppMsg::LogsCleared(done) => self.notify(done.describe()),
             return;
         };
         let (q, identity) = (track.query(), track.identity_key());
@@ -1664,9 +1677,57 @@ impl App {
             return;
         }
         self.update_action();
+            SettingsAction::CopyLog => self.copy_log(false),
+            SettingsAction::CopyPreviousLog => self.copy_log(true),
+            SettingsAction::ClearLogs => {
+                let tx = self.msg_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _ = tx.send(AppMsg::LogsCleared(crate::logs::clear()));
+                });
+            }
     }
 
     fn copy_update_command(&mut self) {
+    fn copy_log(&mut self, previous: bool) {
+        let remote = (!crate::front::desktop()).then_some(self.caps.remote);
+        let tx = self.msg_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = crate::logs::text(previous).and_then(|text| {
+                let size = text.len() as u64;
+                let copied = match remote {
+                    Some(remote) => clipboard::copy_from_terminal(text, remote),
+                    None => clipboard::copy(&text).map(|()| Copied::Done)?,
+                };
+                Ok((size, copied))
+            });
+            let _ = tx.send(AppMsg::LogCopied { previous, result });
+        });
+    }
+
+    fn on_log_copied(&mut self, previous: bool, result: Result<(u64, Copied), String>) {
+        let which = if previous { "previous" } else { "current" };
+        match result {
+            Ok((size, Copied::Done)) => self.notify(format!("Copied the {which} log ({})", crate::covers::store::human_size(size))),
+            Ok((_, Copied::Terminal { text, cut })) => {
+                self.terminal_copy = Some(text);
+                let what = if cut { "newest part of the " } else { "" };
+                self.notify(format!("Sent the {what}{which} log to your terminal's clipboard"));
+            }
+            Err(e) => {
+                log::warn!("could not copy the {which} log: {e}");
+                self.notify(e);
+            }
+        }
+    }
+
+    pub fn copy_in_terminal(&self, text: String) {
+        let remote = self.caps.remote;
+        let tx = self.msg_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = tx.send(AppMsg::Copied(clipboard::copy_from_terminal(text, remote)));
+        });
+    }
+
         let Overlay::Update(release) = &self.overlay else { return };
         let Some(command) = release.command() else { return };
         self.clipboard_out = Some(command);

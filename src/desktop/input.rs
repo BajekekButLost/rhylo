@@ -61,59 +61,20 @@ pub fn is_paste(key: &Key, mods: ModifiersState) -> bool {
 }
 
 #[cfg(windows)]
-pub fn copy(text: &str) -> Result<(), String> {
-    if crate::win::clipboard::write(text) { Ok(()) } else { Err("Could not copy to the clipboard".into()) }
-}
-
-#[cfg(windows)]
 pub fn open_url(url: &str) {
     crate::win::open(url);
 }
 
 #[cfg(not(windows))]
-pub fn copy(text: &str) -> Result<(), String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    let mut cmds: Vec<&[&str]> = Vec::new();
-    if cfg!(target_os = "macos") {
-        cmds.push(&["pbcopy"]);
-    } else {
-        if wayland {
-            cmds.push(&["wl-copy"]);
-        }
-        cmds.push(&["xclip", "-selection", "clipboard"]);
-        cmds.push(&["xsel", "--clipboard", "--input"]);
-        if !wayland {
-            cmds.push(&["wl-copy"]);
-        }
-    }
-    let mut missing = Vec::new();
-    for cmd in cmds {
-        let child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-        let Ok(mut child) = child else {
-            missing.push(cmd[0]);
-            continue;
-        };
-        let wrote = child.stdin.take().map(|mut i| i.write_all(text.as_bytes()).is_ok()).unwrap_or(false);
-        let ok = child.wait().is_ok_and(|s| s.success());
-        if wrote && ok {
-            return Ok(());
-        }
-    }
-    if missing.is_empty() {
-        return Err("Could not copy to the clipboard".into());
-    }
-    Err(format!("Could not copy: install {}", missing.join(" or ")))
-}
-
-#[cfg(not(windows))]
 pub fn open_url(url: &str) {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = std::process::Command::new(opener)
+    let opened = std::process::Command::new(opener)
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
+    if let Err(e) = opened {
+        log::warn!("could not run {opener}: {e}");
+    }
 }
