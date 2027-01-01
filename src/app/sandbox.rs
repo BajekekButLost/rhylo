@@ -19,6 +19,15 @@ use crate::render::Follow;
 use crate::state::State;
 use crate::update::{Release, Status as UpdateStatus};
 
+const ABLE: Capabilities = Capabilities {
+    can_control: true,
+    can_seek: true,
+    can_go_next: true,
+    can_go_previous: true,
+    can_play: true,
+    can_pause: true,
+};
+const VOLUME: f64 = 0.7;
 const PLAYLIST: usize = 3;
 const STOPPED: f64 = 1e-6;
 const SONG_END: f64 = 0.05;
@@ -94,6 +103,11 @@ fn playlist() -> Vec<Song> {
 }
 
 impl Simulated {
+    pub fn repair(&mut self) {
+        self.caps = ABLE;
+        self.volume = self.volume.or(Some(VOLUME));
+    }
+
     pub fn refill(&mut self) {
         self.songs = playlist();
         self.at = 0;
@@ -104,17 +118,10 @@ impl Simulated {
             songs: playlist(),
             at: 0,
             info: player("Test player", "rhylo-test"),
-            caps: Capabilities {
-                can_control: true,
-                can_seek: true,
-                can_go_next: true,
-                can_go_previous: true,
-                can_play: true,
-                can_pause: true,
-            },
+            caps: ABLE,
             shuffle: Some(false),
             repeat: Some(Repeat::Off),
-            volume: Some(0.7),
+            volume: Some(VOLUME),
             speed: 1.0,
             pace: 1.0,
         }

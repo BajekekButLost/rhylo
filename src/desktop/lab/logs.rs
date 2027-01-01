@@ -124,7 +124,7 @@ impl Logs {
 fn fetch(seen: u64) -> Vec<Line> {
     let line = |r: crate::logs::Record| Line {
         seq: r.seq,
-        time: r.time,
+        time: r.time.rsplit(' ').next().unwrap_or_default().to_string(),
         level: (r.level as usize).saturating_sub(1),
         target: r.target,
         text: r.text,

@@ -228,25 +228,9 @@ pub const SCENES: &[Scene] = &[
     scene(Group::Messages, "Controls not allowed", "The player refuses them", |s| {
         s.app.sim(|p| p.caps.can_control = false);
         s.act(Action::PlayPause);
-        s.app.sim(|p| p.caps.can_control = true);
     }),
 
-    scene(Group::Player, "Playing", "Everything works", |s| {
-        s.app.sim(|p| {
-            p.caps = crate::player::Capabilities {
-                can_control: true,
-                can_seek: true,
-                can_go_next: true,
-                can_go_previous: true,
-                can_play: true,
-                can_pause: true,
-            };
-            p.volume = Some(0.7);
-            p.shuffle = Some(false);
-            p.repeat = Some(crate::player::Repeat::Off);
-        });
-        s.app.sim_status(Status::Playing);
-    }),
+    scene(Group::Player, "Playing", "Everything works", |s| s.app.sim_status(Status::Playing)),
     scene(Group::Player, "Paused", "", |s| s.app.sim_status(Status::Paused)),
     scene(Group::Player, "Stopped", "", |s| s.app.sim_status(Status::Stopped)),
     scene(Group::Player, "No player", "", |s| {

@@ -23,6 +23,10 @@ pub fn take_flag(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     args
 }
 
+pub fn without_flag(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+    split_flag(args).0
+}
+
 fn split_flag(args: impl IntoIterator<Item = OsString>) -> (Vec<OsString>, bool) {
     let mut found = false;
     let mut literal = false;

@@ -36,7 +36,7 @@ pub fn header(name: &str, file: &Path, level: Filter) -> String {
 }
 
 fn arguments() -> String {
-    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    let args: Vec<String> = crate::dev::without_flag(std::env::args_os()).into_iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if args.is_empty() { "no options".into() } else { args.join(" ") }
 }
 

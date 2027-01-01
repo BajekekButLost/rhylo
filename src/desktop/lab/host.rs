@@ -202,6 +202,7 @@ impl Shell {
             if let Some(at) = replay {
                 self.app().sim_song(at);
             }
+            self.app().sim(|p| p.repair());
             if let Some(lab) = self.lab.as_mut() {
                 lab.scene = Some(index);
             }
@@ -432,7 +433,7 @@ impl Shell {
                 ("Lyrics time", format!("{t:.3} s")),
                 ("Length", app.clock.duration.map_or("unknown".into(), |d| format!("{d:.3} s"))),
                 ("Offset", format!("{offset} ms")),
-                ("Smoothing", format!("{:+.1} ms", (t - position) * 1000.0 - offset as f64)),
+                ("Smoothing", format!("{:.0} ms", ((t - position) * 1000.0 - offset as f64).abs())),
                 ("Playing", yes(app.clock.is_playing())),
             ],
         });
@@ -448,7 +449,7 @@ impl Shell {
             LyricsState::Ready { resolution, prepared, .. } => {
                 rows.push(("Kind", prepared.lyrics.kind.label().to_string()));
                 rows.push(("Provider", crate::providers::provider_name(&resolution.candidate.provider).to_string()));
-                rows.push(("Chosen by hand", yes(resolution.manual)));
+                rows.push(("Manual pick",yes(resolution.manual)));
                 rows.push(("Lines", prepared.lyrics.lines.len().to_string()));
                 let pauses = prepared.items.iter().filter(|i| matches!(i.kind, ItemKind::Interlude { .. })).count();
                 rows.push(("Interludes", pauses.to_string()));
