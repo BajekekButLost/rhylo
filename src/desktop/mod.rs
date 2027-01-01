@@ -285,6 +285,8 @@ impl Shell {
             self.fullscreen_pending = Some(Instant::now());
         }
         let window = Arc::new(event_loop.create_window(attrs).context("creating the window")?);
+        let opened = window.inner_size();
+        log::info!("opened a window of {}x{} pixels with a scale of {}", opened.width, opened.height, window.scale_factor());
         let touring = self.core.as_ref().is_some_and(|c| c.app.guide.is_some());
         self.intro = Some(intro::Intro::new(window.scale_factor() as f32, if touring { intro::TOUR_STRETCH } else { 1.0 }, !touring));
         let card = self.app().cfg.desktop.graphics_card;
@@ -321,7 +323,11 @@ impl Shell {
 
     fn measure_refresh(&mut self) {
         let hz = self.window.as_ref().and_then(|w| w.current_monitor()).and_then(|m| m.refresh_rate_millihertz());
-        self.interval = hz.filter(|mhz| *mhz >= 20_000).map(|mhz| 1000.0 / mhz as f64).unwrap_or(DEFAULT_INTERVAL);
+        let interval = hz.filter(|mhz| *mhz >= 20_000).map(|mhz| 1000.0 / mhz as f64).unwrap_or(DEFAULT_INTERVAL);
+        if interval != self.interval {
+            log::info!("the screen runs at {:.1} Hz with a scale of {}", 1.0 / interval, self.scale());
+        }
+        self.interval = interval;
     }
 
     fn scale(&self) -> f32 {
@@ -1173,6 +1179,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.measure_refresh();
             }
             WindowEvent::Occluded(o) => {
+                log::debug!("the window is {}", if o { "hidden" } else { "visible" });
                 self.occluded = o;
                 self.app().dirty = true;
             }

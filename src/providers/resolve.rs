@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::time::Instant;
 
 use futures::StreamExt;
 use futures::stream::FuturesOrdered;
@@ -13,6 +14,18 @@ pub struct Resolution {
     pub candidate: Candidate,
     pub lyrics: Lyrics,
     pub manual: bool,
+}
+
+impl Resolution {
+    pub fn describe(&self) -> String {
+        describe(&self.candidate, &self.lyrics)
+    }
+}
+
+fn describe(c: &Candidate, l: &Lyrics) -> String {
+    let kind = if l.instrumental { "instrumental".into() } else { l.kind.label().to_lowercase() };
+    let tier = c.tier.map(|t| format!(", {} match", t.label())).unwrap_or_default();
+    format!("{kind} from {} with {} lines for “{}” by {}{tier}", super::provider_name(&c.provider), l.lines.len(), c.title, c.artists.join(", "))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -60,7 +73,10 @@ pub async fn resolve(
                 });
                 return out;
             }
-            Err(e) => out.rate_limits.extend(e.rate_limit(super::provider_name(&c.provider))),
+            Err(e) => {
+                log::warn!("your choice for this song from {} could not be loaded, looking for another: {e}", super::provider_name(&c.provider));
+                out.rate_limits.extend(e.rate_limit(super::provider_name(&c.provider)));
+            }
         }
     }
     let key = q.key();
@@ -73,11 +89,14 @@ pub async fn resolve(
             let key = &key;
             let limits = &limits;
             async move {
-                if p.ready().is_err() {
+                if let Err(e) = p.ready() {
+                    log::debug!("{} is skipped: {e}", p.name());
                     return None;
                 }
+                let started = Instant::now();
                 let cacheable = super::cacheable(p.id());
                 let cached = if bypass_cache || !cacheable { None } else { cache.get_lookup(p.id(), key) };
+                let source = if cached.is_some() { "cache" } else { "network" };
                 let looked = match cached {
                     Some(hit) => Ok(hit),
                     None => {
@@ -90,6 +109,12 @@ pub async fn resolve(
                         r
                     }
                 };
+                let took = started.elapsed().as_millis();
+                match &looked {
+                    Ok(Some((c, l))) => log::debug!("{} ({source}, {took} ms): {}", p.name(), describe(c, l)),
+                    Ok(None) | Err(ProviderError::NotFound) => log::debug!("{} ({source}, {took} ms): nothing", p.name()),
+                    Err(e) => log::warn!("{} failed after {took} ms: {e}", p.name()),
+                }
                 Some(looked)
             }
         })
@@ -131,7 +156,7 @@ fn trusted_local(registry: &Registry, c: &Candidate) -> bool {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use futures::future::BoxFuture;
 

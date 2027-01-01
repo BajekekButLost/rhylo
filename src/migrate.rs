@@ -112,18 +112,26 @@ pub fn import(found: &Found, wanted: Parts, dest: &Dest) -> Parts {
     let legacy = &found.legacy;
     let mut done = Parts::default();
     if wanted.config && have.config {
-        done.config = copy_file(&legacy.config, dest.config).is_ok();
+        done.config = copied("settings", copy_file(&legacy.config, dest.config));
     }
     if wanted.state && have.state {
-        done.state = copy_file(&legacy.state, dest.state).is_ok();
+        done.state = copied("sync choices and offsets", copy_file(&legacy.state, dest.state));
     }
     if wanted.library && have.library && !dest.library.join("index.json").exists() {
-        done.library = copy_dir(&legacy.library, dest.library, true).is_ok();
+        done.library = copied("library", copy_dir(&legacy.library, dest.library, true));
     }
     if wanted.cache && have.cache {
-        done.cache = copy_dir(&legacy.cache, dest.cache, false).is_ok();
+        done.cache = copied("lyrics cache", copy_dir(&legacy.cache, dest.cache, false));
     }
     done
+}
+
+fn copied(what: &str, result: io::Result<()>) -> bool {
+    match &result {
+        Ok(()) => log::info!("copied the Lyrminal {what}"),
+        Err(e) => log::warn!("could not copy the Lyrminal {what}: {e}"),
+    }
+    result.is_ok()
 }
 
 fn copy_file(from: &Path, to: &Path) -> io::Result<()> {

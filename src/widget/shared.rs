@@ -84,6 +84,7 @@ impl Core {
         let Some(server) = ipc::serve(path.clone(), ipc_tx) else {
             return Err(anyhow!("a widget named “{}” is already running, or its socket {} can't be made; pick another --name", opts.name, path.display()));
         };
+        log::info!("widget options: {}", opts.describe());
         let effective = launch.effective();
         let (player_tx, player_rx) = player::spawn(effective.player.clone());
         let (msg_tx, msg_rx) = mpsc::unbounded_channel();
@@ -120,6 +121,7 @@ impl Core {
     }
 
     pub fn close(&mut self) {
+        log::info!("the widget is closing");
         self.server = None;
     }
 
@@ -253,6 +255,7 @@ impl Core {
                 }),
             };
             if let Err(e) = result {
+                log::warn!("socket: could not set {key}: {e}");
                 return (ipc::error(e), Outcome::Done);
             }
         }
@@ -263,6 +266,7 @@ impl Core {
             return (ipc::error(e), Outcome::Done);
         }
         let before = std::mem::replace(&mut self.opts, opts);
+        log::debug!("socket: set {}", pairs.iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join(", "));
         let layers = |o: &Options| (socket::defaults(o), socket::forced(o));
         let (defaults, forced) = layers(&self.opts);
         if runtime != self.runtime || layers(&before) != (defaults.clone(), forced.clone()) {
