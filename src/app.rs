@@ -623,6 +623,13 @@ impl App {
         });
     }
 
+    #[cfg(not(windows))]
+    pub fn terminal_theme(&self, background: Option<crate::anim::Rgb>) -> Theme {
+        let mut appearance = self.cfg.appearance.clone();
+        appearance.background = self.base.appearance.background;
+        Theme::build(&appearance, self.artwork.as_ref().map(|a| a.palette), background)
+    }
+
     pub fn retheme(&mut self) {
         self.theme = Theme::build(
             &self.cfg.appearance,

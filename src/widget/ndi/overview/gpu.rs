@@ -116,11 +116,12 @@ fn engines(raw: &str, pci: &str) -> Option<(String, HashMap<String, u64>)> {
             Some((name.to_string(), nanos))
         })
         .collect::<HashMap<_, _>>();
-    (!times.is_empty()).then_some((client, times))
+    let hides_unused = field("drm-driver") == Some("amdgpu");
+    (hides_unused || !times.is_empty()).then_some((client, times))
 }
 
 fn busiest(before: &HashMap<String, u64>, after: &HashMap<String, u64>, nanos: f64) -> f32 {
-    let most = after.iter().map(|(name, t)| t.saturating_sub(before.get(name).copied().unwrap_or(*t))).max().unwrap_or(0);
+    let most = after.iter().map(|(name, t)| t.saturating_sub(before.get(name).copied().unwrap_or(0))).max().unwrap_or(0);
     (most as f64 / nanos.max(1.0) * 100.0).clamp(0.0, 100.0) as f32
 }
 
@@ -187,11 +188,12 @@ impl Meter {
     }
 
     pub fn sample(&mut self, now: Instant) -> (Option<f32>, Option<f32>) {
-        match &mut self.0 {
+        let (own, everyone) = match &mut self.0 {
             Source::Nvidia(nvml) => (nvml.own(), nvml.everyone()),
             Source::Kernel(drm) => (drm.own(now), drm.everyone()),
             Source::Unknown => (None, None),
-        }
+        };
+        (own, everyone.map(|all| all.max(own.unwrap_or(0.0))))
     }
 }
 
@@ -209,14 +211,19 @@ mod tests {
         assert_eq!(times["gfx"], 1_500_000);
         assert!(engines(INFO, "0000:01:00.0").is_none());
         assert!(engines("pos:\t0\n", "0000:07:00.0").is_none());
+        let unused = "drm-driver:\tamdgpu\ndrm-client-id:\t7\ndrm-pdev:\t0000:07:00.0\n";
+        assert!(engines(unused, "0000:07:00.0").unwrap().1.is_empty());
+        assert!(engines(&unused.replace("amdgpu", "nouveau"), "0000:07:00.0").is_none());
     }
 
     #[test]
-    fn the_busiest_engine_counts_and_new_ones_start_at_nothing() {
+    fn the_busiest_engine_counts() {
         let map = |list: &[(&str, u64)]| list.iter().map(|(n, t)| (n.to_string(), *t)).collect::<HashMap<_, _>>();
         let before = map(&[("gfx", 100), ("compute", 100)]);
-        let after = map(&[("gfx", 350), ("compute", 150), ("dec", 9_000)]);
+        let after = map(&[("gfx", 350), ("compute", 150)]);
         assert_eq!(busiest(&before, &after, 1000.0), 25.0);
+        assert_eq!(busiest(&map(&[]), &after, 1000.0), 35.0);
+        assert_eq!(busiest(&map(&[]), &map(&[]), 1000.0), 0.0);
         assert_eq!(busiest(&after, &before, 1000.0), 0.0);
     }
 }
