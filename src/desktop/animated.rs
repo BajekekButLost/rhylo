@@ -358,7 +358,7 @@ impl Animated {
         let aspect = spec.meta.width as f32 / spec.meta.height.max(1) as f32;
         let wake = self.wake.clone();
         let pending = self.wake_pending.clone();
-        let player = Player::start(spec, move || {
+        let player = Player::share(spec, move || {
             if !pending.swap(true, Ordering::Relaxed) {
                 wake(CoverEvent::Frame);
             }

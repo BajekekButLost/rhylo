@@ -4,6 +4,9 @@ pub mod own;
 pub mod player;
 pub mod store;
 
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+
 use serde::{Deserialize, Serialize};
 use store::{Found, Store};
 
@@ -61,9 +64,25 @@ impl Subject {
     }
 }
 
+type Turns = HashMap<String, Arc<tokio::sync::Mutex<()>>>;
+
+static TURNS: LazyLock<Mutex<Turns>> = LazyLock::new(Mutex::default);
+
+async fn turn(key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let lock = match TURNS.lock() {
+        Ok(mut turns) => {
+            turns.retain(|_, l| Arc::strong_count(l) > 1);
+            turns.entry(key.to_string()).or_default().clone()
+        }
+        Err(_) => Arc::default(),
+    };
+    lock.lock_owned().await
+}
+
 pub async fn lookup(client: &reqwest::Client, store: &Store, q: &apple::Query<'_>, missing_days: u32, keep: bool) -> anyhow::Result<Option<Found>> {
     let artist = q.artists.first().map(String::as_str).unwrap_or_default();
     let key = lookup_key(artist, q.album);
+    let _turn = turn(&key).await;
     if let Some(saved) = store.get(&key, missing_days) {
         return Ok(saved);
     }
