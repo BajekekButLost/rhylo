@@ -51,14 +51,18 @@ impl Backdrop {
     }
 }
 
+pub fn forget_backdrop() {
+    if BACKDROP_SET.swap(false, Ordering::Relaxed) {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(b"\x1b]111\x1b\\");
+        let _ = out.flush();
+    }
+}
+
 pub fn reset_backdrop_on_panic() {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        if BACKDROP_SET.swap(false, Ordering::Relaxed) {
-            let mut out = std::io::stdout();
-            let _ = out.write_all(b"\x1b]111\x1b\\");
-            let _ = out.flush();
-        }
+        forget_backdrop();
         hook(info);
     }));
 }

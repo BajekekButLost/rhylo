@@ -1,5 +1,7 @@
 mod activity;
 mod capture;
+mod meter;
+mod overview;
 mod sdk;
 
 use std::time::{Duration, Instant};
@@ -10,9 +12,11 @@ use smithay_client_toolkit::reexports::calloop::{self, EventLoop, channel};
 
 use self::activity::{Activity, Change, Mode, Monitor};
 use self::capture::{Capture, pack};
+use self::overview::{Feed, Lines, PUBLISH_EVERY, Pace, Rendering, Screen, Snapshot, Song, Stream, System};
 use self::sdk::Sender;
 use super::options::Options;
 use super::shared::{self, Core, Event, Outcome};
+use crate::desktop::frame_step;
 use crate::launch::Launch;
 
 const CONNECTION_CHECK: Duration = Duration::from_millis(250);
@@ -26,6 +30,10 @@ struct Ndi {
     monitor: Monitor,
     next_check: Instant,
     next_frame: Instant,
+    started: Instant,
+    feed: Option<Feed>,
+    screen: Option<Screen>,
+    next_publish: Instant,
 }
 
 pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
@@ -53,6 +61,10 @@ pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
         monitor: Monitor::default(),
         next_check: now,
         next_frame: now,
+        started: now,
+        feed: None,
+        screen: None,
+        next_publish: now,
     };
     n.apply();
     let result = loop {
@@ -66,6 +78,7 @@ pub fn run(opts: Options, launch: Launch, source: String) -> Result<()> {
         }
         n.after();
     };
+    n.screen = None;
     n.core.close();
     result
 }
@@ -101,10 +114,88 @@ impl Ndi {
         if self.capture.busy() {
             self.wake(now + SLACK);
         }
+        if now >= self.next_publish {
+            self.next_publish = now + PUBLISH_EVERY;
+            self.publish(now);
+        }
+    }
+
+    fn step(&self) -> Duration {
+        let interval = self.core.interval;
+        frame_step(self.core.app.cfg.desktop.max_fps, interval).unwrap_or(Duration::from_secs_f64(interval))
+    }
+
+    fn moving(&self) -> bool {
+        self.monitor.mode() == Mode::Active && (self.core.animating || self.core.app.needs_animation())
+    }
+
+    fn publish(&mut self, now: Instant) {
+        let Some(feed) = self.feed.as_ref() else { return };
+        if feed.take_reset() {
+            self.capture.meter.reset();
+        }
+        feed.publish(self.snapshot(now), &self.core.app);
+    }
+
+    fn snapshot(&self, now: Instant) -> Snapshot {
+        let activity = self.activity();
+        let tally = self.sender.tally();
+        let meter = &self.capture.meter;
+        let pace = match activity.mode {
+            Mode::Idle => Pace::Idle,
+            Mode::Active if self.moving() => Pace::Moving,
+            Mode::Active => Pace::Still,
+        };
+        Snapshot {
+            at: now,
+            stream: Stream {
+                source: self.sender.full_name().unwrap_or_else(|| self.source.clone()),
+                runtime: self.sender.runtime(),
+                format: sdk::FORMAT_NAME,
+                uptime: now.saturating_duration_since(self.started),
+                receivers: activity.connections,
+                addresses: Vec::new(),
+                program: tally.program,
+                preview: tally.preview,
+                sent: meter.sent,
+            },
+            rendering: Rendering {
+                size: self.capture.gpu.size(),
+                pace,
+                fps: activity.measured_fps,
+                target_fps: match activity.mode {
+                    Mode::Idle => activity.target_fps,
+                    Mode::Active => 1.0 / self.step().as_secs_f32(),
+                },
+                frame: meter.average(),
+                worst: meter.worst,
+                late: meter.late,
+                dropped: meter.dropped,
+                adapter: self.capture.gpu.adapter.clone(),
+            },
+            song: Song::of(&self.core.app, now),
+            lines: Lines::of(&self.core.app, now),
+            system: System::default(),
+        }
+    }
+
+    fn oversee(&mut self) {
+        if !self.core.opts.ndi_overview {
+            if self.screen.take().is_some() {
+                self.feed = None;
+            }
+        } else if self.screen.is_none() && Screen::available() {
+            let feed = Feed::start(self.capture.gpu.pci.clone());
+            self.feed = Some(feed.clone());
+            self.publish(Instant::now());
+            self.screen = Screen::open(feed);
+        }
     }
 
     fn draw(&mut self, now: Instant) {
+        let step = self.step();
         let Self { core, capture, sender, monitor, .. } = self;
+        capture.meter.begin(now, step);
         core.build(&capture.gpu, &mut capture.renderer, core.opts.ndi_scale, now);
         capture.render(&mut core.view.frame, &mut core.text, &mut |w, h, data: &[u8]| {
             sender.send(w, h, |dst| pack(data, w, h, dst));
@@ -114,6 +205,8 @@ impl Ndi {
         let next = self.next_frame + step;
         self.next_frame = if next > now { next } else { now + step };
         self.core.paced(now);
+        let moving = self.moving();
+        self.capture.meter.settle(moving);
     }
 
     fn on_event(&mut self, ev: Event) {
@@ -131,6 +224,7 @@ impl Ndi {
         self.capture.resize(opts.ndi_size());
         self.sender.set_fps(opts.ndi_fps);
         self.core.interval = 1.0 / opts.ndi_fps as f64;
+        self.oversee();
     }
 
     fn activity(&self) -> Activity {

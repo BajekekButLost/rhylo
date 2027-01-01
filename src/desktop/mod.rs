@@ -23,7 +23,7 @@ mod notes_view;
 mod pacing;
 pub(crate) mod paint;
 pub(crate) mod parts;
-mod perf;
+pub(crate) mod perf;
 mod player_menu;
 mod players_view;
 mod posters;

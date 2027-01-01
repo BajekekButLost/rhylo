@@ -254,7 +254,7 @@ fn ticks_per_second() -> f32 {
 }
 
 #[cfg(not(windows))]
-fn read_self_stat() -> Option<(u64, u32)> {
+pub fn read_self_stat() -> Option<(u64, u32)> {
     let raw = std::fs::read_to_string("/proc/self/stat").ok()?;
     let rest = raw.get(raw.rfind(')')? + 2..)?;
     let f: Vec<&str> = rest.split_whitespace().collect();
@@ -265,7 +265,7 @@ fn read_self_stat() -> Option<(u64, u32)> {
 }
 
 #[cfg(not(windows))]
-fn read_total_stat() -> Option<(u64, u64)> {
+pub fn read_total_stat() -> Option<(u64, u64)> {
     let raw = std::fs::read_to_string("/proc/stat").ok()?;
     let line = raw.lines().next()?;
     let v: Vec<u64> = line.split_whitespace().skip(1).filter_map(|n| n.parse().ok()).collect();
@@ -275,7 +275,7 @@ fn read_total_stat() -> Option<(u64, u64)> {
 }
 
 #[cfg(not(windows))]
-fn read_rss_mb() -> Option<f32> {
+pub fn read_rss_mb() -> Option<f32> {
     let raw = std::fs::read_to_string("/proc/self/statm").ok()?;
     let pages: u64 = raw.split_whitespace().nth(1)?.parse().ok()?;
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };

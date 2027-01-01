@@ -40,6 +40,7 @@ pub const NAMES: &[&str] = &[
     "ndi",
     "ndi-fps",
     "ndi-scale",
+    "ndi-overview",
     "full",
     "interactive",
     "cover",
@@ -196,6 +197,7 @@ pub struct Options {
     pub ndi: Option<String>,
     pub ndi_fps: f32,
     pub ndi_scale: f32,
+    pub ndi_overview: bool,
     pub full: bool,
     pub interactive: Input,
     parts: Vec<Show>,
@@ -240,6 +242,7 @@ impl Default for Options {
             ndi: None,
             ndi_fps: 60.0,
             ndi_scale: 1.0,
+            ndi_overview: true,
             full: false,
             interactive: Input::Off,
             parts: Part::ALL.iter().map(|p| p.preset(false)).collect(),
@@ -496,6 +499,7 @@ impl Options {
             },
             "ndi-fps" => trim(self.ndi_fps),
             "ndi-scale" => trim(self.ndi_scale),
+            "ndi-overview" => if self.ndi_overview { "on" } else { "off" }.into(),
             "full" => if self.full { "on" } else { "off" }.into(),
             "interactive" => match self.interactive {
                 Input::Off => "off",
@@ -640,6 +644,7 @@ impl Options {
             }
             "ndi-fps" => self.ndi_fps = number(flag, v, 1.0, 240.0, "frames per second")?,
             "ndi-scale" => self.ndi_scale = number(flag, v, 0.25, 4.0, "a multiple of the size")?,
+            "ndi-overview" => self.ndi_overview = switch(flag, v)?,
             "full" => self.full = switch(flag, v)?,
             "interactive" => {
                 self.interactive = match parse_bool(v) {
@@ -725,6 +730,10 @@ mod tests {
         o.set("ndi-scale", "2").unwrap();
         assert_eq!(o.ndi_size(), (1280, 240));
         assert!(o.set("ndi-fps", "0").is_err());
+        assert!(o.ndi_overview);
+        o.set("ndi-overview", "off").unwrap();
+        assert_eq!((o.ndi_overview, o.show("ndi-overview").as_str()), (false, "off"));
+        assert!(o.set("ndi-overview", "maybe").is_err());
         o.set("ndi", "off").unwrap();
         assert_eq!(o.ndi_source(), None);
     }

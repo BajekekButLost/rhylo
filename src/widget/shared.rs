@@ -41,6 +41,10 @@ pub fn catch_signals() {
     }
 }
 
+pub fn stop() {
+    STOP.store(true, Ordering::Relaxed);
+}
+
 pub fn stopped() -> bool {
     STOP.load(Ordering::Relaxed)
 }
